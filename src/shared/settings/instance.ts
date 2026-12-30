@@ -1,5 +1,6 @@
 import { isDocumentNavigating, registerNavigationOwner } from '@/shared/lib/navigation/documentNavigation';
 import { SettingsStore, type AppStateApi } from './settingsStore';
+import type { RuntimeAppStateApi } from './runtimeAppStateApi';
 
 /** Unit tests run without a Runtime: every read is "unreachable" until a test installs its own store. */
 const unreachableApi: AppStateApi = {
@@ -8,15 +9,37 @@ const unreachableApi: AppStateApi = {
 };
 
 /** The Runtime client loads on first use, so importing the store stays cheap. */
-let runtimeApi: Promise<AppStateApi> | null = null;
-const lazyRuntimeApi: AppStateApi = {
-  async get(key) {
+let runtimeApi: Promise<RuntimeAppStateApi> | null = null;
+const lazyRuntimeApi: RuntimeAppStateApi = {
+  async authority() {
     runtimeApi ??= import('./runtimeAppStateApi').then((module) => module.createRuntimeAppStateApi());
-    return (await runtimeApi).get(key);
+    return (await runtimeApi).authority!();
   },
-  async put(key, content, expectedVersion) {
+  async get(key, expectedAuthority) {
+    const authority = expectedAuthority === undefined ? undefined : Object.freeze({ ...expectedAuthority });
     runtimeApi ??= import('./runtimeAppStateApi').then((module) => module.createRuntimeAppStateApi());
-    return (await runtimeApi).put(key, content, expectedVersion);
+    return (await runtimeApi).get(key, authority);
+  },
+  async put(key, content, expectedVersion, expectedAuthority) {
+    // Preserve the supplied condition across the first lazy import as well.
+    const authority = expectedAuthority === undefined ? undefined : Object.freeze({ ...expectedAuthority });
+    runtimeApi ??= import('./runtimeAppStateApi').then((module) => module.createRuntimeAppStateApi());
+    return (await runtimeApi).put(key, content, expectedVersion, authority);
+  },
+  async getProjectSettings(projectId, expectedAuthority) {
+    const authority = Object.freeze({ ...expectedAuthority });
+    runtimeApi ??= import('./runtimeAppStateApi').then((module) => module.createRuntimeAppStateApi());
+    return (await runtimeApi).getProjectSettings!(projectId, authority);
+  },
+  async putProjectSettings(projectId, content, version, expectedAuthority) {
+    const authority = Object.freeze({ ...expectedAuthority });
+    runtimeApi ??= import('./runtimeAppStateApi').then((module) => module.createRuntimeAppStateApi());
+    return (await runtimeApi).putProjectSettings!(projectId, content, version, authority);
+  },
+  async history(projectId, expectedAuthority) {
+    const authority = Object.freeze({ ...expectedAuthority });
+    runtimeApi ??= import('./runtimeAppStateApi').then((module) => module.createRuntimeAppStateApi());
+    return (await runtimeApi).history!(projectId, authority);
   },
 };
 

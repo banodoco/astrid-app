@@ -438,6 +438,40 @@ describe('AstridStatusSection repair follows the install type', () => {
   });
 });
 
+describe('AstridStatusSection Windows ComfyUI note (#725)', () => {
+  beforeEach(resetMocks);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function useBrowser(platform: string, userAgent: string) {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+  }
+
+  it('shows the own-ComfyUI note and portable download link on Windows', () => {
+    useBrowser('Win32', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36');
+    render(<AstridStatusSection isOpen />);
+
+    expect(screen.getByText(/does not install ComfyUI on Windows/)).toBeInTheDocument();
+    expect(document.body.textContent).toContain('portable');
+    expect(screen.getByRole('link', { name: /ComfyUI/i })).toHaveAttribute('href', 'https://github.com/comfyanonymous/ComfyUI/releases');
+  });
+
+  it.each([
+    ['macOS', 'MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36'],
+    ['Linux', 'Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36'],
+  ])('does not show the own-ComfyUI note on %s', (_name, platform, userAgent) => {
+    useBrowser(platform, userAgent);
+    render(<AstridStatusSection isOpen />);
+
+    expect(screen.queryByText(/does not install ComfyUI on Windows/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /ComfyUI/i })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('https://github.com/comfyanonymous/ComfyUI/releases');
+  });
+});
+
 describe('AstridStatusSection schema mismatch install type', () => {
   beforeEach(() => {
     mocks.connection.state = { status: 'update_needed' } as typeof mocks.connection.state;

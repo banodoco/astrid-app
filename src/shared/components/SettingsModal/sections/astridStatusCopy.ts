@@ -12,6 +12,10 @@ export const ASTRID_STATUS_COPY = {
   degradedSource: "Part of Astrid isn't working.",
   /** Pinokio's Update reruns Astrid's installer and restarts it: the repair the install command is for everyone else. */
   degradedPinokio: "Part of Astrid isn't working. Update it in Pinokio to repair it.",
+  /** Windows only: Astrid does not install the managed ComfyUI engine there, so the user runs their own. */
+  windowsComfyUiNote: 'Astrid does not install ComfyUI on Windows. Run your own ComfyUI (portable build) and connect it.',
+  windowsComfyUiLinkLabel: 'Get the official ComfyUI portable download',
+  windowsComfyUiDownloadUrl: 'https://github.com/comfyanonymous/ComfyUI/releases',
   /** The Updates entry for a degraded direct install: the plain install line, which repairs and needs no --update. */
   repairTitle: 'Repair Astrid',
   repairDescription: 'Run this command to repair Astrid. Your workspace and saved setup choices stay as they are.',

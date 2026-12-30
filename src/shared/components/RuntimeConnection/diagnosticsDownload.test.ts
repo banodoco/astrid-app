@@ -64,4 +64,29 @@ describe('the downloaded diagnostics file', () => {
     const file = await fetchDiagnosticsReport(fetchImpl);
     expect(file.split('\n')[0]).toBe('Latest available: unknown');
   });
+
+  it('shows the App half\'s own update log tail, including a failed npm ci under its label', async () => {
+    // The Runtime tails the App half's log (astrid-app-update.log, written beside the selected
+    // install's records) under its own label; the App shows that tail verbatim, label lines included.
+    const report = [
+      'Astrid diagnostics: NOT OK. Installed: Release 10. Latest: Release 10. Last update: none recorded',
+      '',
+      '--- Raw detail ---',
+      'App update log (astrid-app-update.log, last 80 lines):',
+      'prepare-install: /usr/bin/node /usr/lib/node_modules/npm/bin/npm-cli.js ci',
+      'prepare-install: failed: npm ci failed: EACCES',
+      'update: failed: Could not install dependencies for the update: npm ci failed: EACCES',
+    ].join('\n');
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === '/build.json') return respond(JSON.stringify({ app: 'served-app-build', release: 10 }));
+      if (url === '/install-manifest.json') return respond(servedManifest);
+      if (url.endsWith('/v1/diagnostics')) return respond(JSON.stringify({ report }));
+      throw new Error(`unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+    const file = await fetchDiagnosticsReport(fetchImpl);
+    expect(file.split('\n').slice(0, 3)).toEqual(['Latest available: 10', 'App release: 10', 'App build: served-app-build']);
+    expect(file).toContain('prepare-install: failed: npm ci failed: EACCES');
+    expect(file).toContain('update: failed: Could not install dependencies for the update: npm ci failed: EACCES');
+  });
 });

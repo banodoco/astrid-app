@@ -12,6 +12,8 @@ export interface RuntimeTaskSpec {
   family: string;
   params: Record<string, unknown>;
   output_policy: Record<string, unknown>;
+  /** Immutable producer classification; never authenticated identity or permission. */
+  readonly producer_origin?: 'astrid-app.edit-images.v1';
 }
 
 /** Runtime's explicit storage reservation estimate for one admission. */

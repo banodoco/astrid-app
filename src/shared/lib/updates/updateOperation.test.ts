@@ -25,7 +25,7 @@ describe('installerUpdateStatusMessage', () => {
     [{ state: 'recovery-needed', result: 'repair_required' }, 'Astrid needs repair before it can update.'],
     [{ state: 'none', reason: 'busy' }, 'Astrid is busy. Wait for the current operation to finish before trying again.'],
     [{ state: 'none', reason: 'autostart-off' }, 'Start at sign-in is off, so update from a terminal. This command updates Astrid and starts it; your choice stays off.'],
-    [{ state: 'none', reason: 'unsupported-service-manager' }, 'In-app updates require user systemd 254 or newer on Linux.'],
+    [{ state: 'none', reason: 'unsupported-service-manager' }, 'In-app updates require user systemd 249 or newer on Linux.'],
     [{ state: 'none', reason: 'source' }, 'This Astrid runs from source, so update those checkouts to their main branches and restart Astrid.'],
     [{ state: 'none', reason: 'updater-unavailable' }, GENERIC_LINE],
     [{ state: 'none', reason: 'needs-repair' }, GENERIC_LINE],
@@ -60,6 +60,8 @@ describe('installerUpdateReasonOf', () => {
     ['source', 'source'],
     ['needs-repair', 'self-update-unavailable'],
     ['managed-elsewhere', 'self-update-unavailable'],
+    // The Runtime's status-only name for a source Astrid its local launcher started (Plan 30 LA-5): kept, never the generic line.
+    ['local-launcher', 'local-launcher'],
   ];
 
   it.each(RUNTIME_REASON_MAPPING)('maps the Runtime reason %s', (reason, expected) => {

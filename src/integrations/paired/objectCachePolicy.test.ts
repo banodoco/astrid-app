@@ -50,7 +50,11 @@ describe('dev runtime discovery proxy', () => {
   const listen = (server: Server) => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)));
   const close = (server: Server) => async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); };
 
-  async function venue(handler: Parameters<typeof createServer>[1], timeouts: { connectTimeoutMs?: number; idleTimeoutMs?: number } = {}) {
+  async function venue(handler: Parameters<typeof createServer>[1], timeouts: { connectTimeoutMs?: number; idleTimeoutMs?: number; stallTimeoutMs?: number } = {}) {
+    return (await venueParts(handler, timeouts)).get;
+  }
+
+  async function venueParts(handler: Parameters<typeof createServer>[1], timeouts: { connectTimeoutMs?: number; idleTimeoutMs?: number; stallTimeoutMs?: number } = {}) {
     const runtime = createServer(handler);
     const runtimePort = await listen(runtime);
     cleanup.push(close(runtime));
@@ -61,7 +65,7 @@ describe('dev runtime discovery proxy', () => {
     const proxy = createRuntimeProxyServer({ discoveryPath: join(directory, 'discovery.json'), ...timeouts });
     const port = await listen(proxy);
     cleanup.push(close(proxy));
-    return (path: string, method = 'GET', headers: Record<string, string> = {}) => new Promise<{ status: number; headers: IncomingHttpHeaders; body: string; error?: Error }>((resolve) => {
+    const get = (path: string, method = 'GET', headers: Record<string, string> = {}) => new Promise<{ status: number; headers: IncomingHttpHeaders; body: string; error?: Error }>((resolve) => {
       const call = request({ hostname: '127.0.0.1', port, path, method, headers }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk) => chunks.push(chunk));
@@ -72,6 +76,7 @@ describe('dev runtime discovery proxy', () => {
       });
       call.end();
     });
+    return { get, port };
   }
 
   // Mirrors the Runtime: always no-store, strong digest ETag, byte ranges.
@@ -153,6 +158,104 @@ describe('dev runtime discovery proxy', () => {
     const result = await get(OBJECT);
     expect(result.body).toBe('x');
     expect(result.error).toBeDefined();
+  });
+
+  // A large body floods the loopback buffers, so a paused reader backpressures the proxy,
+  // which in turn pauses the upstream response: the upstream socket then goes silent.
+  const LARGE_OBJECT_BYTES = 64 * 1024 * 1024;
+  function largeObjectRuntime(events?: { closedAt: number }): Parameters<typeof createServer>[1] {
+    return (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(LARGE_OBJECT_BYTES) });
+      const chunk = Buffer.alloc(64 * 1024, 0x78);
+      let offset = 0;
+      let closed = false;
+      res.on('close', () => { closed = true; if (events) events.closedAt = Date.now(); });
+      const pump = () => {
+        while (offset < LARGE_OBJECT_BYTES && !closed) {
+          const slice = chunk.subarray(0, Math.min(chunk.length, LARGE_OBJECT_BYTES - offset));
+          offset += slice.length;
+          if (!res.write(slice)) { res.once('drain', pump); return; }
+        }
+        if (!closed) res.end();
+      };
+      pump();
+    };
+  }
+
+  function pausedObjectRequest(port: number, pauseMs: number | null) {
+    let received = 0;
+    let ended = false;
+    let pausedAt = 0;
+    let settled = false;
+    let res: import('node:http').IncomingMessage | undefined;
+    let resolvePromise: (value: { status: number; received: number; ended: boolean; error?: Error; timedOut: boolean; elapsedMs: number }) => void = () => {};
+    const promise = new Promise<{ status: number; received: number; ended: boolean; error?: Error; timedOut: boolean; elapsedMs: number }>((resolve) => { resolvePromise = resolve; });
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      resolvePromise({ status: res?.statusCode ?? 0, received, ended, error, timedOut: false, elapsedMs: pausedAt ? Date.now() - pausedAt : 0 });
+    };
+    const call = request({ hostname: '127.0.0.1', port, path: OBJECT }, (reply) => {
+      res = reply;
+      reply.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+        if (!pausedAt) {
+          pausedAt = Date.now();
+          reply.pause();
+          if (pauseMs !== null) setTimeout(() => reply.resume(), pauseMs);
+        }
+      });
+      reply.on('end', () => { ended = true; finish(); });
+      reply.on('error', (error) => finish(error));
+      reply.on('aborted', () => finish(new Error('aborted')));
+      reply.on('close', () => finish(ended ? undefined : new Error('aborted')));
+    });
+    const guard = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      call.destroy();
+      resolvePromise({ status: res?.statusCode ?? 0, received, ended, timedOut: true, elapsedMs: pausedAt ? Date.now() - pausedAt : 0 });
+    }, 15_000);
+    call.on('error', (error) => finish(error));
+    call.end();
+    return { promise, destroy: () => call.destroy(), getPausedAt: () => pausedAt };
+  }
+
+  it('keeps a large object flowing to a downstream reader paused beyond the idle window, within the stall limit', async () => {
+    const { port } = await venueParts(largeObjectRuntime(), { idleTimeoutMs: 250, stallTimeoutMs: 30_000 });
+    const result = await pausedObjectRequest(port, 1_200).promise;
+    expect(result.timedOut).toBe(false);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(200);
+    expect(result.ended).toBe(true);
+    expect(result.received).toBe(LARGE_OBJECT_BYTES);
+  });
+
+  it('cuts off a downstream reader that never resumes after the stall limit', async () => {
+    // A paused client stream withholds its own close events, so the cutoff is observed
+    // where it happens: the proxy destroying the upstream connection to the Runtime.
+    const events = { closedAt: 0 };
+    const { port } = await venueParts(largeObjectRuntime(events), { idleTimeoutMs: 250, stallTimeoutMs: 700 });
+    const handle = pausedObjectRequest(port, null);
+    const deadline = Date.now() + 10_000;
+    while (!events.closedAt && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    const upstreamClosedAfterPauseMs = events.closedAt && handle.getPausedAt() ? events.closedAt - handle.getPausedAt() : -1;
+    handle.destroy();
+    const result = await handle.promise;
+    expect(events.closedAt).toBeGreaterThan(0);
+    // Bounded by the stall limit (700ms from when backpressure stalls the upstream),
+    // not by the 250ms idle window and never unbounded.
+    expect(upstreamClosedAfterPauseMs).toBeGreaterThanOrEqual(500);
+    expect(upstreamClosedAfterPauseMs).toBeLessThan(10_000);
+    expect(result.ended).toBe(false);
+    expect(result.received).toBeLessThan(LARGE_OBJECT_BYTES);
+  });
+
+  it('exports a downstream stall limit longer than the idle timeout', async () => {
+    const proxyModule = await import('../../../scripts/runtime-discovery-proxy.mjs');
+    expect(proxyModule.STALL_TIMEOUT_MS).toBeGreaterThan(proxyModule.IDLE_TIMEOUT_MS);
+    expect(proxyModule.STALL_TIMEOUT_MS).toBeGreaterThanOrEqual(5 * 60_000);
   });
 
   it('answers 503 when the Runtime is unreachable', async () => {

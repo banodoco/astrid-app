@@ -492,8 +492,10 @@ describe('V009 public host behavior qualification', () => {
     expect(routes).toContain('<HomeDocumentHandoff replaceDocument={homeDocumentReplacement} />');
     expect(publicShell).not.toContain('PublicAstridQualificationSurface');
     expect(publicShell).toContain('./PublicAstridMountedEditor.tsx');
-    expect(mountedEditor).toContain('<PublicAstridEditorProvider example={example}');
-    expect(mountedEditor).toContain('<PublicAstridPreview transportOutlet={transportOutlet} />');
+    expect(mountedEditor).toContain('useState(() => createJourneySession(example))');
+    expect(mountedEditor).toContain('<PublicAstridEditorProvider example={session.example}');
+    expect(mountedEditor).toContain('<JourneyPublisher session={session} />');
+    expect(mountedEditor).toContain('<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />');
     expect(mountedEditor).toContain('<PublicAstridInspector active={active}');
     expect(mountedEditor).toContain('<PublicAstridTimeline active={active}');
     expect(mountedEditor).toContain("import('./PublicAstridScriptedConversation.tsx')");

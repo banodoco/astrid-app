@@ -1,0 +1,204 @@
+/* The film strip is live in every chapter. Everything around it has a
+   physical edge to open from and return to. A CSS transition, including
+   its first frame, can reverse without replaying the entrance. */
+@media (prefers-reduced-motion: no-preference) {
+  .j-stage {
+    --j-close: 480ms;
+    --j-open: 680ms;
+  }
+  .j-stack .j-work {
+    --dock: -20% 5%;
+    --fold: 0.62 0.72;
+    --hinge: left center;
+    --shut: inset(44% 100% 56% 0 round 14px);
+    --wait: 520ms;
+  }
+  .j-stack .j-agent {
+    --dock: 3% -72%;
+    --fold: 0.91 0.42;
+    --hinge: center;
+    --shut: inset(0 6% 100% round 8px);
+    --wait: 480ms;
+    --j-close: 380ms;
+  }
+  .j-stack .j-runtime {
+    --dock: 5% -114%;
+    --fold: 0.85 0.35;
+    --hinge: center;
+    --shut: inset(0 6% 100% round 8px);
+    --wait: 565ms;
+    --j-close: 460ms;
+  }
+  .j-stack .j-label {
+    --dock: 18px 0;
+    --shut: inset(-8px 0 -8px 100%);
+    --wait: calc(530ms + var(--i) * 70ms);
+    --j-open: 360ms;
+    --j-close: 255ms;
+  }
+  .j-stack :is(.j-wires, .j-analysis-route, .j-model-route) {
+    --shut: inset(50% 0 50% 0);
+    --wait: 720ms;
+    --j-open: 420ms;
+    --j-close: 160ms;
+  }
+
+  /* Lift the contact sheet clear before the expanding timeline can
+     cross it. The same edge clears the first picture on the way back. */
+  .j-tray .j-lakes {
+    --dock: 0 -21%;
+    --fold: 0.94;
+    --shut: inset(100% 0 0 round 14px);
+    --wait: 620ms;
+    --j-close: 405ms;
+    --j-open: 540ms;
+  }
+  .j-tray > .j-readouts {
+    --dock: 0 38%;
+    --fold: 0.92 0.8;
+    --shut: inset(100% 0 0 round 14px);
+    --wait: 650ms;
+    --j-close: 360ms;
+  }
+  .j-edit .j-rhythm {
+    --dock: 0 24%;
+    --fold: 0.82 0.8;
+    --shut: inset(100% 0 0 round 14px);
+    --wait: 390ms;
+  }
+  .j-edit .j-history {
+    --dock: 0 22%;
+    --fold: 0.94 0.8;
+    --shut: inset(100% 0 0 round 14px);
+    --wait: 500ms;
+  }
+  .j-edit :is(.j-caption, .j-project) {
+    --dock: 0 -14px;
+    --shut: inset(0 100% 0 0);
+    --wait: 645ms;
+    --j-close: 240ms;
+  }
+
+  .j-stage
+    .j-illustration
+    :is(
+      .j-label,
+      .j-agent,
+      .j-runtime,
+      .j-work,
+      .j-wires,
+      .j-model-route,
+      .j-analysis-route,
+      .j-tray > .j-readouts,
+      .j-lakes,
+      .j-rhythm,
+      .j-history,
+      .j-project,
+      .j-caption
+    ) {
+    --move: var(--j-open) var(--j-ease) var(--wait);
+    transition:
+      translate var(--move),
+      scale var(--move),
+      clip-path var(--move),
+      --j-phase var(--j-duration) steps(4);
+    transform-origin: var(--hinge, center bottom);
+    translate: 0 0;
+    scale: 1;
+    clip-path: inset(-120px round 14px);
+    @starting-style {
+      translate: var(--dock, 0 0);
+      scale: var(--fold, 1);
+      clip-path: var(--shut);
+    }
+  }
+  /* The timeline and its history scroll out of the viewport together. */
+  .j-stage
+    .j-illustration[data-leaving='true']
+    :is(
+      .j-label,
+      .j-agent,
+      .j-runtime,
+      .j-work,
+      .j-wires,
+      .j-model-route,
+      .j-analysis-route,
+      .j-tray > .j-readouts,
+      .j-lakes,
+      .j-rhythm,
+      .j-history,
+      .j-project,
+      .j-caption
+    ) {
+    --move: var(--j-close) var(--j-ease);
+    translate: var(--dock, 0 0);
+    scale: var(--fold, 1);
+    clip-path: var(--shut);
+  }
+  /* First expose a sliver of the waterline, then its reflection. Keep
+     lettering out of the picture mask so the IDs always read whole. */
+  .j-illustration[data-live='true'] .j-shot .j-frame {
+    animation: j-print 680ms var(--j-rise) calc(740ms + var(--i) * 300ms) backwards;
+  }
+  .j-illustration[data-live='true'] .j-shot > span {
+    animation: j-peek 300ms var(--j-rise) calc(990ms + var(--i) * 300ms) backwards;
+  }
+  .j-route i,
+  .j-machines[data-cloud='true'] i {
+    animation: j-connect 480ms var(--j-ease) backwards;
+  }
+  .j-route i + span,
+  .j-tray .j-readouts > [data-pending='false'] {
+    animation: j-peek 340ms var(--j-rise) 370ms backwards;
+  }
+  .j-shot-mink {
+    animation: j-peek 260ms var(--j-rise) 90ms backwards;
+  }
+  [data-framing='true'] .j-shot-mink {
+    animation-delay: 520ms;
+  }
+  .j-tray .j-lake-mink {
+    animation: j-peek 460ms var(--j-rise) 820ms backwards;
+  }
+  @media (max-width: 1099px) {
+    .j-stack .j-work {
+      --dock: 0 -20%;
+      --fold: 0.78 0.62;
+      --hinge: center top;
+      --shut: inset(0 8% 100% round 14px);
+    }
+    .j-edit .j-history {
+      --wait: 340ms;
+    }
+  }
+}
+
+@keyframes j-print {
+  from {
+    clip-path: inset(56% 0 44% round 7px);
+    translate: calc((2 - var(--i)) * 5%) 12%;
+    scale: 0.93;
+  }
+  to {
+    clip-path: inset(0 round 7px);
+    scale: 1;
+  }
+}
+@keyframes j-connect {
+  from {
+    clip-path: inset(-8px 100% -8px 0);
+  }
+  to {
+    clip-path: inset(-8px);
+  }
+}
+@keyframes j-peek {
+  from {
+    translate: 0 80%;
+    clip-path: inset(0 0 100%);
+  }
+  to {
+    translate: 0 0;
+    clip-path: inset(0);
+  }
+}

@@ -23,6 +23,14 @@ const TIMELINE_ID = 'timeline-retained-output';
 const OBJECT_ID = `sha256:${'a'.repeat(64)}`;
 const ASSOCIATION_ID = 'managed-output-retained-output';
 
+// The vendored client binds `GET /v1/tasks/<id>` and the project task list to the verified session authority.
+const EXPECTED_AUTHORITY_QUERY = `expected_authority=${encodeURIComponent(JSON.stringify({
+  actor_id: 'astrid-product-connector',
+  realm_id: 'realm-retained-output',
+  runtime_instance_id: 'runtime-instance-retained-output',
+  runtime_session_id: 'runtime-session-retained-output',
+}))}`;
+
 function json(value: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
 }
@@ -102,7 +110,7 @@ describe('Runtime final-video hydration boundary', () => {
     const transport: Transport = async (method, path) => {
       requests.push(`${method} ${path}`);
       if (path === '/v1/health') {
-        return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 4, runtime_instance_id: 'runtime-instance-retained-output' }) };
+        return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 4, runtime_instance_id: 'runtime-instance-retained-output', runtime_session_id: 'runtime-session-retained-output' }) };
       }
       if (path === '/v1/handshake') {
         return { status: 200, headers: {}, body: json({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 'session-retained-output', actor_id: 'astrid-product-connector', realm_id: 'realm-retained-output', scopes: [...RUNTIME_CLIENT_SCOPES], capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }) };
@@ -110,10 +118,10 @@ describe('Runtime final-video hydration boundary', () => {
       if (path === '/v1/realm') {
         return { status: 200, headers: {}, body: json({ realm_id: 'realm-retained-output', display_name: 'Retained output fixture', version: 1, created_at: '2026-09-13T00:00:00Z' }) };
       }
-      if (path === `/v1/projects/${PROJECT_ID}/tasks?limit=200`) {
+      if (path === `/v1/projects/${PROJECT_ID}/tasks?limit=200&${EXPECTED_AUTHORITY_QUERY}`) {
         return { status: 200, headers: {}, body: json({ items: [retainedTask], next_cursor: null }) };
       }
-      if (path === `/v1/tasks/${TASK_ID}`) {
+      if (path === `/v1/tasks/${TASK_ID}?${EXPECTED_AUTHORITY_QUERY}`) {
         return { status: 200, headers: {}, body: json(retainedTask) };
       }
       if (path === `/v1/tasks/${TASK_ID}/managed-outputs?limit=50`) {
@@ -136,8 +144,11 @@ describe('Runtime final-video hydration boundary', () => {
       'GET /v1/health',
       'POST /v1/handshake',
       'GET /v1/realm',
-      `GET /v1/projects/${PROJECT_ID}/tasks?limit=200`,
-      `GET /v1/tasks/${TASK_ID}`,
+      // The vendored client re-reads health to fence the instance before each authority-bound read.
+      'GET /v1/health',
+      `GET /v1/projects/${PROJECT_ID}/tasks?limit=200&${EXPECTED_AUTHORITY_QUERY}`,
+      'GET /v1/health',
+      `GET /v1/tasks/${TASK_ID}?${EXPECTED_AUTHORITY_QUERY}`,
       `GET /v1/tasks/${TASK_ID}/managed-outputs?limit=50`,
     ]);
   });

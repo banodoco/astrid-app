@@ -7,10 +7,9 @@ import type { PublicAstridAudience } from './publicAstridMotion';
  *  - position: PublicAstridCallouts samples the host's rendered box on every frame and writes the
  *    rider's box from it (`placeRider`), in both audiences, so the rider is glued to the host for as
  *    long as any journey runs (including a mid-journey reversal);
- *  - visibility: the rider carries `data-astrid-rider="<audience it belongs to>"`; the shell CSS
- *    fades it with the same duration, easing and delay variables the panels use, so it fades out
- *    while travelling away and fades in while travelling back. It is never mounted, unmounted or
- *    display/visibility-toggled at a journey boundary, and prefers-reduced-motion swaps it instantly.
+ *  - visibility: the rider carries `data-astrid-rider="<audience it belongs to>"`. The transport stays
+ *    mounted as its two discs close into the centre. Keep the hit areas at full size for touch and
+ *    keyboard input. The inactive audience is inert and reduced motion swaps it instantly.
  */
 export type RiderBox = { left: number; top: number; width: number; height: number };
 

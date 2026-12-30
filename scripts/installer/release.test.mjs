@@ -401,8 +401,7 @@ test('the pin check refuses a manifest runtime.sha that disagrees with the Agent
   );
 });
 
-test('the CLI with --pins refuses a head whose runtime.sha disagrees with the App runtime.lock.json', async (t) => {
-  const SHA_C = 'c'.repeat(40);
+async function pinGuardRepo(t) {
   const repo = await mkdtemp(path.join(os.tmpdir(), 'release-guard-pins-'));
   t.after(() => rm(repo, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
@@ -410,6 +409,7 @@ test('the CLI with --pins refuses a head whose runtime.sha disagrees with the Ap
     const files = {
       'public/install-manifest.json': Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
       'runtime.lock.json': Buffer.from(`${JSON.stringify({ source_commit: appLockSha }, null, 2)}\n`),
+      'config/astrid-cli-surface/vendor.lock.json': JSON.stringify({ producer: 'astrid-agent', source_commit: SHA_A }),
       ...bootstrapDefaults,
     };
     for (const [file, bytes] of Object.entries(files)) {
@@ -423,6 +423,12 @@ test('the CLI with --pins refuses a head whose runtime.sha disagrees with the Ap
 
   git('init', '-q', '-b', 'main');
   const base = await commitState(manifestOf(), SHA_B);
+  return { repo, base, commitState };
+}
+
+test('the CLI with --pins refuses a head whose runtime.sha disagrees with the App runtime.lock.json', async (t) => {
+  const SHA_C = 'c'.repeat(40);
+  const { repo, base, commitState } = await pinGuardRepo(t);
   // Release +1 with a moved runtime.sha, but the App lock still names the old Runtime: the tuple passes, the pin does not.
   await commitState(manifestOf({ release: 4, runtime: { sha: SHA_C, schema_digest: DIGEST } }), SHA_B);
   const result = spawnSync(process.execPath, [releaseGuardPath, '--pins', base, 'HEAD'], { cwd: repo, encoding: 'utf8' });
@@ -431,6 +437,18 @@ test('the CLI with --pins refuses a head whose runtime.sha disagrees with the Ap
     result.stderr.includes(`release guard refused: install-manifest.json runtime.sha ${SHA_C} does not match App runtime.lock.json source_commit ${SHA_B}`),
     result.stderr,
   );
+});
+
+test('--pins checks the requested commit even when the working tree has a repaired CLI lock', async (t) => {
+  const { repo, base, commitState } = await pinGuardRepo(t);
+  const sha = 'c'.repeat(40);
+  const head = await commitState(manifestOf({ release: 4, agent: { sha } }), SHA_B);
+  const lock = 'config/astrid-cli-surface/vendor.lock.json';
+  await writeFile(path.join(repo, lock), JSON.stringify({ producer: 'astrid-agent', source_commit: sha }));
+  const result = spawnSync(process.execPath, [releaseGuardPath, '--pins', base, head], { cwd: repo, encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stdout);
+  assert.ok(result.stderr.includes(`agent.sha ${sha} does not match ${lock} source_commit ${SHA_A}`), result.stderr);
 });
 
 test('rendered floor representations and equivalent tuple encodings agree with the guard', async () => {

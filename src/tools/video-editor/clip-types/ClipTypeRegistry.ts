@@ -525,6 +525,52 @@ export function resolveSnapshotClipType(
 }
 
 // ---------------------------------------------------------------------------
+// Pinned-element inspection state
+// ---------------------------------------------------------------------------
+
+/** A clip's pinned element identity, as saved in `elementRef`. */
+export interface PinnedElementReference {
+  readonly id: string;
+  readonly kind: string;
+  readonly packId?: string;
+  readonly revision: string;
+}
+
+/**
+ * Inspection state for one pinned element clip:
+ * - `source-only`: no elementRef (a managed file); no producer controls exist.
+ * - `current`: the host offers the exact pinned revision.
+ * - `stale`: the host offers the same owner at a different revision.
+ * - `unavailable`: the host offers no descriptor for this owner.
+ *
+ * Pure identity comparison over host-provided descriptors; it never invokes
+ * a renderer or producer. Schema editability and read-only permission stay
+ * with the parameter resolver, so `current` alone does not imply editable.
+ */
+export type ElementInspectionState = 'source-only' | 'current' | 'stale' | 'unavailable';
+
+export function resolveElementInspectionState(
+  reference: PinnedElementReference | null | undefined,
+  descriptors: readonly PinnedElementReference[],
+): ElementInspectionState {
+  if (!reference) return 'source-only';
+
+  let sameOwner = false;
+  for (const candidate of descriptors) {
+    if (
+      candidate.id !== reference.id
+      || candidate.kind !== reference.kind
+      || candidate.packId !== reference.packId
+    ) {
+      continue;
+    }
+    if (candidate.revision === reference.revision) return 'current';
+    sameOwner = true;
+  }
+  return sameOwner ? 'stale' : 'unavailable';
+}
+
+// ---------------------------------------------------------------------------
 // Parameter schema validation
 // ---------------------------------------------------------------------------
 

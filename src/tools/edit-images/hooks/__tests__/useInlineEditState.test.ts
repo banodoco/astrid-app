@@ -425,12 +425,17 @@ describe('useInlineEditState', () => {
     expect(mockUseInpainting).toHaveBeenCalledWith(
       expect.objectContaining({
         toolTypeOverride: 'edit-images',
+        producerOrigin: 'astrid-app.edit-images.v1',
         editMode: 'text',
         annotationMode: null,
         inpaintPrompt: '',
         inpaintNumGenerations: 1,
       }),
     );
+    expect(mockUseMagicEditMode).toHaveBeenCalledWith(expect.objectContaining({ producerOrigin: 'astrid-app.edit-images.v1' }));
+    expect(mockUseImg2ImgMode.mock.calls.at(-1)?.[0]).not.toHaveProperty('producerOrigin');
+    expect(mockUseImg2ImgMode.mock.calls.at(-1)?.[0]).not.toMatchObject({ options: { producerOrigin: 'astrid-app.edit-images.v1' } });
+    expect(mockUseRepositionMode.mock.calls.at(-1)?.[0]).not.toHaveProperty('producerOrigin');
   });
 
   it('passes reposition edit mode through to useInpainting', () => {

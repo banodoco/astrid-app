@@ -10,6 +10,7 @@ import {
   restorePreparedResources,
   validateAppContext,
 } from './local-update-runner.mjs';
+import { APP_UPDATE_LOG_NAME } from './local-update-checkout.mjs';
 
 const OLD_SHA = '1'.repeat(40);
 const TARGET_SHA = '2'.repeat(40);
@@ -118,7 +119,9 @@ test('normal recovery check precedes selection and an up-to-date result is a no-
     editor: {},
     session: {},
     backendUpdate: async ({ action }) => { calls.push(`backend:${action.action}`); return { status: 'clean' }; },
-    selectTarget: async () => { calls.push('select'); return { upToDate: true }; },
+    selectTarget: async () => { calls.push('select'); return { upToDate: true, release: 2 }; },
+    // Both halves current: the installed backend is already at the target release.
+    backendRelease: async () => 2,
     preflight: async () => { calls.push('preflight'); },
     prepare: async () => { calls.push('prepare'); },
   });
@@ -220,7 +223,8 @@ test('the update path recovers with purpose "update"', async (t) => {
   const updater = createLocalUpdater({
     cwd: root.cwd, backend: { root: root.cwd }, editor: {}, session: {},
     backendUpdate: async ({ action }) => { actions.push(action); return { status: 'clean' }; },
-    selectTarget: async () => ({ upToDate: true }),
+    selectTarget: async () => ({ upToDate: true, release: 2 }),
+    backendRelease: async () => 2,
   });
   await updater();
   assert.deepEqual(actions, [{ action: 'recover', purpose: 'update' }]);
@@ -318,4 +322,84 @@ test('a recovery reply whose receipt did not update is not updated even with exi
   assert.equal(result.status, 'not-updated');
   assert.equal(result.exitCode, 3);
   assert.equal(result.message, lines.join('\n'));
+});
+
+/** An updater whose installed backend's release, as the Agent's resolver answers for it, is `release` (or unknown). */
+function currentAppUpdater({ cwd, release, calls, prepared, reply }) {
+  return createLocalUpdater({
+    cwd, backend: { root: '/astrid', python: '/astrid/versions/v1/py/bin/python' }, editor: { mode: 'local' }, session: { end: async () => {} },
+    backendRelease: async () => release,
+    backendUpdate: async ({ action }) => {
+      calls.push(`backend:${action.action}`);
+      return action.action === 'recover' ? { status: 'clean' } : reply;
+    },
+    selectTarget: async () => { calls.push('select'); return { manifest, oldSha: TARGET_SHA, targetSha: TARGET_SHA, release: 2, upToDate: true }; },
+    preflight: async () => { calls.push('preflight'); },
+    prepare: async () => { calls.push('prepare'); return prepared; },
+    release: async () => { calls.push('release'); },
+  });
+}
+
+test('App current but the installed backend is an older release: not up to date, the backend update runs', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const calls = [];
+  const prepared = await createApp(t, root.cwd);
+  const result = await currentAppUpdater({ cwd: root.cwd, release: 1, calls, prepared,
+    reply: { status: 'complete', exitCode: 0, lines: ['Astrid updated: Release 1 → Release 2.'], outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.notEqual(result.status, 'up-to-date');
+  assert.ok(calls.includes('backend:update'), `backend update must run, calls: ${calls.join(',')}`);
+  assert.equal(result.status, 'updated');
+});
+
+test('App current and the installed backend is the target release: up to date with no prepare and no backend update', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const calls = [];
+  const result = await currentAppUpdater({ cwd: root.cwd, release: 2, calls,
+    reply: { status: 'complete', exitCode: 0, outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.equal(result.status, 'up-to-date');
+  assert.equal(result.message, 'Astrid is up to date.');
+  assert.deepEqual(calls, ['backend:recover', 'select']);
+});
+
+test('App current but the backend release cannot be read: never a false up to date; the backend transaction settles it', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const calls = [];
+  const prepared = await createApp(t, root.cwd);
+  const result = await currentAppUpdater({ cwd: root.cwd, release: undefined, calls, prepared,
+    reply: { status: 'complete', exitCode: 0, outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.notEqual(result.status, 'up-to-date');
+  assert.ok(calls.includes('backend:update'), `backend update must run, calls: ${calls.join(',')}`);
+  // Unreadable is not "current": the Agent's own already-current receipt is what reports up to date.
+  const settled = await currentAppUpdater({ cwd: root.cwd, release: undefined, calls: [], prepared: await createApp(t, root.cwd),
+    reply: { status: 'complete', exitCode: 0, lines: ['Astrid is already up to date (Release 2). Nothing was changed.'], outcome: { kind: 'already-current', exit_code: 0 } } })();
+  assert.equal(settled.status, 'up-to-date');
+  assert.equal(settled.message, 'Astrid is already up to date (Release 2). Nothing was changed.');
+});
+
+test('the App half logs the run outcome beside the selected install', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const prepared = await createApp(t, root.cwd);
+  const updater = createLocalUpdater({
+    cwd: root.cwd, backend: { root: root.cwd }, editor: { mode: 'local' }, session: { end: async () => {} },
+    backendUpdate: async ({ action }) => (action.action === 'recover' ? { status: 'clean' }
+      : { status: 'complete', exitCode: 0, lines: ['Astrid updated: Release 1 → Release 2.'], outcome: { kind: 'updated', exit_code: 0 } }),
+    selectTarget: async () => ({ manifest, oldSha: OLD_SHA, targetSha: TARGET_SHA, release: 2, upToDate: false }),
+    preflight: async () => {}, prepare: async () => prepared, release: async () => {},
+  });
+  const result = await updater();
+  assert.equal(result.status, 'updated');
+  assert.match(await readFile(join(root.cwd, APP_UPDATE_LOG_NAME), 'utf8'), /^update: updated$/m);
+});
+
+test('the App half logs a failed prepare under its own label', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const updater = createLocalUpdater({
+    cwd: root.cwd, backend: { root: root.cwd }, editor: { mode: 'local' }, session: {},
+    backendUpdate: async ({ action }) => (action.action === 'recover' ? { status: 'clean' } : { status: 'complete' }),
+    selectTarget: async () => ({ manifest, oldSha: OLD_SHA, targetSha: TARGET_SHA, release: 2, upToDate: false }),
+    preflight: async () => {},
+    prepare: async () => { throw Object.assign(new Error('npm ci failed'), { step: 'prepare-install' }); },
+  });
+  await assert.rejects(updater(), /npm ci failed/);
+  assert.match(await readFile(join(root.cwd, APP_UPDATE_LOG_NAME), 'utf8'), /^update: failed: npm ci failed$/m);
 });

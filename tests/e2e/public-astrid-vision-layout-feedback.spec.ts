@@ -82,7 +82,7 @@ test('gap IDs remain on one line alongside titles on phone and desktop', async (
   }
 });
 
-test('first visit paints stable text skeletons until GitHub content becomes available', async ({page, request}) => {
+test('first visit paints the canonical hero copy and section skeletons until GitHub content becomes available', async ({page, request}) => {
   const response = await request.get(FEED);
   expect(response.ok()).toBeTruthy();
   const data = await response.json();
@@ -96,9 +96,25 @@ test('first visit paints stable text skeletons until GitHub content becomes avai
     });
   });
   await page.goto('/vision', {waitUntil: 'domcontentloaded'});
-  await expect(page.locator('.astrid-vision-skeleton-hero')).toBeVisible();
+  // The hero is never a skeleton: the manifesto paints its canonical headline and
+  // intro on the first frame and announces the pending feed instead.
+  await expect(page.locator('.astrid-vision-hero-text')).toHaveAttribute('role', 'status');
+  await expect(page.locator('.astrid-vision-skeleton-hero, .astrid-vision-skeleton-text')).toHaveCount(0);
+  const title = page.locator('#astrid-vision-manifesto h1');
+  const titleNode = await title.elementHandle();
+  const firstFrameTitle = await title.textContent();
+  expect(firstFrameTitle).toContain('artistic potential');
+  await expect(page.locator('.astrid-vision-hero-copy .astrid-vision-lead')).toContainText('Astrid aims to help individuals');
+  const firstFrameHeight = (await page.locator('#astrid-vision-manifesto').boundingBox())!.height;
+  // The chapters below the hero still paint their loading skeletons until the feed lands.
   await expect(page.locator('.astrid-vision-loading-pillars .astrid-vision-loading-pillar')).toHaveCount(4);
   await expect(page.locator('.astrid-vision-loading-projects')).toHaveCount(0);
+  await expect(page.locator('.astrid-vision-loading-sections')).toHaveCount(1);
+  await expect(page.locator('.astrid-vision-chapters')).toHaveCount(1);
+  // The feed hydrates those same hero nodes: no remount, no copy swap, no shift.
+  expect(await titleNode!.evaluate(el => el === document.querySelector('#astrid-vision-manifesto h1'))).toBe(true);
+  expect(await title.textContent()).toBe(firstFrameTitle);
+  expect((await page.locator('#astrid-vision-manifesto').boundingBox())!.height).toBe(firstFrameHeight);
   await expect(page.locator('.astrid-vision-principles h3')).toHaveCount(4);
   await expect(page.locator('.astrid-vision-loading-sections')).toHaveCount(0);
 });

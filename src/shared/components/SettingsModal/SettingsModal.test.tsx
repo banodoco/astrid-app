@@ -6,19 +6,40 @@ import { RUNTIME_CONNECTION_COPY as COPY, withBrowser } from '@/shared/component
 import { ASTRID_STATUS_COPY as STATUS_COPY } from './sections/astridStatusCopy.ts';
 import { SOURCE_SCHEMA_MISMATCH_ACTION } from '@/integrations/runtime/runtime-update-contract.mjs';
 
-const { connectionMock, readStatusMock, readHealthMock } = vi.hoisted(() => ({
+const {
+  connectionMock, readStatusMock, readHealthMock,
+  packAvailabilityMock, packViewMock, packChoicesMock, packPreviewMock, packCommitMock, packCancelMock,
+} = vi.hoisted(() => ({
   connectionMock: { value: null as unknown },
   readStatusMock: vi.fn(),
   readHealthMock: vi.fn(),
+  packAvailabilityMock: vi.fn(),
+  packViewMock: vi.fn(),
+  packChoicesMock: vi.fn(),
+  packPreviewMock: vi.fn(),
+  packCommitMock: vi.fn(),
+  packCancelMock: vi.fn(),
 }));
 
 vi.mock('@/integrations/runtime/RuntimeConnectionProvider.tsx', () => ({
   useRuntimeConnection: () => connectionMock.value,
 }));
+// The section dials the pack-management door through this class; the refusal-reason helper stays a small stub here
+// (clientPackManagement.test.ts proves the real one).
 vi.mock('@/integrations/runtime/client.ts', () => ({
+  packManagementRefusalReason: (error: unknown) => {
+    const reason = (error as { details?: { reason?: unknown } } | null)?.details?.reason;
+    return typeof reason === 'string' && reason ? reason : undefined;
+  },
   AstridRuntimeClient: class {
     readStatus = readStatusMock;
     readInstallerUpdateHealth = readHealthMock;
+    packManagementAvailability = packAvailabilityMock;
+    readPackManagementView = packViewMock;
+    readPackManagementChoices = packChoicesMock;
+    previewPackManagement = packPreviewMock;
+    commitPackManagement = packCommitMock;
+    cancelPackManagement = packCancelMock;
   },
 }));
 vi.mock('@/shared/hooks/mobile', () => ({ useIsMobile: () => false }));
@@ -74,6 +95,12 @@ beforeEach(() => {
     health: { status: 'ok', protocol: 'workspace.v1', schema_digest: SCHEMA_DIGEST, services: [] },
     realm: { realm_id: 'realm-1', display_name: 'My Studio', version: 1, created_at: '2026-01-01T00:00:00Z' },
   });
+  packAvailabilityMock.mockReset().mockResolvedValue({ available: true });
+  packViewMock.mockReset().mockResolvedValue({ version: 1, revision: 1, transaction_id: null, packs: [], problems: [] });
+  packChoicesMock.mockReset();
+  packPreviewMock.mockReset();
+  packCommitMock.mockReset();
+  packCancelMock.mockReset();
 });
 
 describe('SettingsModal Astrid status', () => {
@@ -105,11 +132,13 @@ describe('SettingsModal Astrid status', () => {
     expect(within(section).queryByRole('button', { name: 'Details' })).toBeNull();
     expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
     expect(readStatusMock).not.toHaveBeenCalled();
-    // The Updates section is the one place to act on it, even without a release reading.
+    // Without a release reading the Updates section cannot tell which side is newer, so it offers diagnosis
+    // rather than an update action for the schema mismatch.
     const updates = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(updates).findByText(COPY.updateNeeded.sentence)).toBeTruthy();
-    // This test page has no separate Runtime origin, so its one path is a source checkout's.
-    expect(within(updates).getByText(SOURCE_SCHEMA_MISMATCH_ACTION)).toBeTruthy();
+    await waitFor(() => expect(within(updates).getByRole('status')).toHaveTextContent(/Could not check/i));
+    expect(within(updates).queryByText(COPY.updateNeeded.sentence)).toBeNull();
+    expect(within(updates).queryByText(SOURCE_SCHEMA_MISMATCH_ACTION)).toBeNull();
+    expect(within(updates).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
   });
 
   it('says Astrid is running but refused this page, while the marks keep looking', () => {
@@ -179,5 +208,47 @@ describe('SettingsModal layout', () => {
     expect(screen.getByRole('button', { name: 'Check for updates' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Diagnostics' })).not.toHaveFocus();
     expect(screen.getByRole('button', { name: 'Download diagnostics' })).not.toHaveFocus();
+  });
+});
+
+describe('SettingsModal pack management', () => {
+  it('mounts the pack view and reads it through the PK-9-app client', async () => {
+    packViewMock.mockResolvedValue({
+      version: 1, revision: 4, transaction_id: null,
+      packs: [{
+        pack_id: 'nkd', installed: true, origin: 'release', source: 'github.com/banodoco/nkd',
+        commit: 'a'.repeat(40), digest: `sha256:${'b'.repeat(64)}`,
+        public_entries: [{ id: 'nkd', active: true }],
+        requires: [], required_by: [], recommends: [], recommended_by: [],
+        extends: [], extended_by: [], calls: [], used_by: [],
+      }],
+      problems: [],
+    });
+
+    render(<SettingsModal isOpen onOpenChange={vi.fn()} />);
+
+    expect(await screen.findByText('nkd')).toBeInTheDocument();
+    expect(packAvailabilityMock).toHaveBeenCalledTimes(1);
+    expect(packViewMock).toHaveBeenCalledTimes(1);
+    expect(packChoicesMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('checkbox', { name: 'Include nkd' })).toBeNull();
+
+    packChoicesMock.mockResolvedValue({ revision: 4, offered: ['ramp'], restorable: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose add-ons' }));
+    expect(await screen.findByRole('checkbox', { name: 'Include ramp' })).toBeInTheDocument();
+    expect(packChoicesMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('checkbox', { name: 'Include nkd' })).toBeNull();
+  });
+
+  it('explains unavailable pack management on an older Runtime instead of hiding it', async () => {
+    packAvailabilityMock.mockResolvedValue({
+      available: false, reason: 'runtime-too-old',
+      message: 'This Astrid Runtime is older than pack management. Update Astrid, then reconnect.',
+    });
+
+    render(<SettingsModal isOpen onOpenChange={vi.fn()} />);
+
+    expect(await screen.findByText(/older than pack management/)).toBeInTheDocument();
+    expect(packViewMock).not.toHaveBeenCalled();
   });
 });

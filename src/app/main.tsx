@@ -1,4 +1,5 @@
-import { entryFor, readWelcomePhase } from '@/app/onboarding/welcomeProgress.ts';
+import { entryFor, localWorkspaceEntryFor, readWelcomePhase } from '@/app/onboarding/welcomeProgress.ts';
+import { isLaunchedLocalWorkspace } from '@/app/localWorkspaceWitness.ts';
 import {
   classifyBrowserEntry,
   prefersAppEntry,
@@ -24,17 +25,12 @@ async function main(): Promise<void> {
     throw new Error("Failed to render app: element with id 'root' was not found.");
   }
 
+  // Which surface owns this visit. On a page their own launcher served, the site root is the workspace, never marketing.
   const currentUrl = new URL(window.location.href);
-  const installConnectEntry = resolveInstallerConnectEntry(currentUrl);
-  if (installConnectEntry) {
-    window.history.replaceState(window.history.state, '', installConnectEntry);
-  }
-
-  const returningAppEntry = installConnectEntry
-    ? null
-    : resolveReturningAppEntry(new URL(window.location.href), prefersAppEntry());
-  if (returningAppEntry) {
-    window.history.replaceState(window.history.state, '', returningAppEntry);
+  const appEntry = resolveInstallerConnectEntry(currentUrl)
+    ?? resolveReturningAppEntry(currentUrl, isLaunchedLocalWorkspace() || prefersAppEntry());
+  if (appEntry) {
+    window.history.replaceState(window.history.state, '', appEntry);
   }
 
   const owner = classifyBrowserEntry(new URL(window.location.href));
@@ -201,8 +197,12 @@ async function startApp(rootElement: HTMLElement): Promise<void> {
     return;
   }
 
+  // Which document or startup step that surface opens. `localBuild` (same-origin) is not proof of a launched workspace.
   const localBuild = runtimeOrigin() === '';
-  const welcomeEntry = entryFor(new URL(window.location.href), readWelcomePhase(localBuild), localBuild);
+  const url = new URL(window.location.href);
+  const welcomeEntry = isLaunchedLocalWorkspace()
+    ? localWorkspaceEntryFor(url)
+    : entryFor(url, readWelcomePhase(localBuild), localBuild);
   if (welcomeEntry !== 'editor') {
     const { renderWelcome } = await import('@/app/onboarding/welcomeBootstrap.tsx');
     clearPreloadReloadAfterRender(rootElement);

@@ -145,6 +145,7 @@ import type {
   ExtensionPendingWorkState,
   ProjectDocumentSurface,
   TimelineVersionConflictError,
+  TimelineSurfaceView,
   TimelineViewSnapshot,
   TimelineViewStore,
 } from '@astrid/editor-sdk';
@@ -416,6 +417,12 @@ export function activateCoverageExtension(
   type _CreateDiagOptions = CreateDiagnosticCollectionOptions;
   void 0 as unknown as [_ProposalExpiry, _ProposalEnv, _ProposalStatus, _ProposalDiag, _ProposalResult, _CreateDiagOptions];
 
+  // ---- TimelineSurfaceView per-surface entry (compile-time coverage only) --
+  // `TimelineViewSnapshot.surfaces` publishes one entry per live surface; this
+  // interface is the public shape of each entry.
+  type _TimelineSurfaceView = TimelineSurfaceView;
+  void 0 as unknown as _TimelineSurfaceView;
+
   // ---- TimelineViewStore primitive (compile-time coverage only) ------------
   // `ctx.creative.timelineView` gives renderer-independent access to the
   // timeline's live UX state (playback, selection, viewport, geometry).
@@ -425,6 +432,8 @@ export function activateCoverageExtension(
     viewport: null,
     geometry: null,
     surfaceMounted: false,
+    surfaces: {},
+    focusedPanelId: null,
   };
   const _timelineViewStore: TimelineViewStore = {
     getSnapshot: () => _timelineViewSnapshot,

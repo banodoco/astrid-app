@@ -6,6 +6,7 @@ import { useTimelineEditorData, useTimelineEditorOps } from '@/tools/video-edito
 import { getPanelKey } from '@/tools/video-editor/runtime/ExtensionPanelHost';
 import { useVideoEditorAssetPanels } from '@/tools/video-editor/runtime/useVideoEditorRenderContext';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext';
+import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider';
 import { defaultPreferences } from '@/tools/video-editor/hooks/useEditorPreferences';
 import { shellRegionAttrs } from '@/tools/video-editor/lib/timeline-dom';
 import { VIDEO_EDITOR_THEME_VARS } from '@/tools/video-editor/lib/themeTokens.ts';
@@ -38,7 +39,16 @@ export interface VideoEditorRightPanelDockProps {
     content: ReactNode;
     activeTab: VideoEditorRightPanelTab;
     onTabChange: (tab: VideoEditorRightPanelTab) => void;
+    /** RS1.10 — the panel this surface shows and hides through the registry. */
+    panelId?: string;
   };
+  /**
+   * RS1.9 — the inspector panel's mount point, when the shell hosts that panel
+   * at shell scope. The dock then only places it, so switching layout branches
+   * moves the inspector instead of unmounting it and discarding a draft.
+   * Omitted (standalone callers) keeps the dock's own `PropertiesPanel`.
+   */
+  readonly inspector?: ReactNode;
 }
 const controlLook = 'flex min-w-0 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const control = `${controlLook} h-8 min-h-10 sm:min-h-8`;
@@ -60,6 +70,7 @@ export function VideoEditorRightPanelDock({
   extensionManagerOpen,
   touch = false,
   video,
+  inspector,
 }: VideoEditorRightPanelDockProps) {
   const panels = useVideoEditorAssetPanels();
   const runtime = useOptionalVideoEditorRuntime();
@@ -100,6 +111,38 @@ export function VideoEditorRightPanelDock({
   const fullscreenTooltipId = useId();
   const selected = preferences.selectedRightPanelId;
   const tab = video?.activeTab ?? (selected ? selected === HOST_PROPERTIES_PANEL_KEY ? 'inspector' : 'extensions' : preferences.rightPanelTab ?? 'inspector');
+
+  // RS1.10 / R1.15 — the dock's Video tab owns the panel's visibility: switching
+  // away hides the live panel through the registry, so PreviewPanelHost and every
+  // layout branch receive the same hide the CSS already performs and the player
+  // pauses at its frame; switching back shows it in one step, with no
+  // prior-layout capture. The dock tracks the hide it set, so a branch change to a
+  // dock with no `videoPanelId` (condensed Inspector → desktop) releases that hide
+  // instead of leaving the desktop preview suppressed, while a panel hidden by
+  // anyone else is never revealed.
+  const panelRegistry = useOptionalPanelRegistry();
+  const videoPanelId = video?.panelId;
+  const dockHiddenPanelRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!panelRegistry) return;
+    const owned = dockHiddenPanelRef.current;
+    // Release the dock's own hide before re-applying: on a tab change to Video,
+    // on a switch to a different panel, and on a branch with no panel at all.
+    if (owned && (owned !== videoPanelId || tab === 'video')) {
+      panelRegistry.show(owned);
+      dockHiddenPanelRef.current = null;
+    }
+    if (!videoPanelId || tab === 'video') return;
+    panelRegistry.hide(videoPanelId);
+    dockHiddenPanelRef.current = videoPanelId;
+  }, [panelRegistry, videoPanelId, tab]);
+  // A dock that unmounts (the condensed branch is torn down) must not leave its
+  // hide behind either; only the hide it owned is released.
+  useEffect(() => () => {
+    const owned = dockHiddenPanelRef.current;
+    if (owned && panelRegistry) panelRegistry.show(owned);
+    dockHiddenPanelRef.current = null;
+  }, [panelRegistry]);
   const remembered = panels.find((panel) => getPanelKey(panel) === preferences.lastExtensionPanelId) ?? panels[0];
   const tool = panels.find((panel) => getPanelKey(panel) === selected) ?? remembered;
   const toolKey = tool ? getPanelKey(tool) : null;
@@ -215,7 +258,7 @@ export function VideoEditorRightPanelDock({
   const body = <div className="min-h-0 flex-1 overflow-hidden" style={{ minWidth: contentWidth, visibility: open ? undefined : 'hidden' }}>
     {enabled && <>
       {video && <div className="flex h-full min-h-0 flex-col" hidden={tab !== 'video'} style={{ display: tab === 'video' ? undefined : 'none' }}>{video.content}</div>}
-      <div className={`h-full min-h-0 overflow-auto ${touch ? 'px-3' : 'p-3'}`} hidden={tab !== 'inspector'}><PropertiesPanel visible={open && tab === 'inspector'} /></div>
+      <div className={`h-full min-h-0 overflow-auto ${touch ? 'px-3' : 'p-3'}`} hidden={tab !== 'inspector'}>{inspector ?? <PropertiesPanel visible={open && tab === 'inspector'} />}</div>
       <div className="h-full min-h-0 overflow-hidden" hidden={tab !== 'extensions'}>{panels.length === 0 && !infoExtension && tab === 'extensions' && <p data-testid="extensions-empty-state" className="p-4 text-center text-sm text-muted-foreground">No extensions are active for this project yet.</p>}{infoExtension && <ExtensionInfoView extension={infoExtension} commandRegistry={runtime?.commandRegistry} />}{contentReady && <VideoEditorAssetPanelSurface includeBuiltIn={false} activePanelKey={open && tab === 'extensions' && !infoActive ? toolKey : null} settingsByPanelKey={settingsByPanelKey} fullscreenPanelKey={fullscreenPanelKey} onFullscreenPanelKeyChange={setFullscreenPanelKey} />}</div>
     </>}
   </div>;

@@ -32,8 +32,9 @@ export function createPreviewCacheHeadersPlugin(): Plugin {
         const setHeader = response.setHeader.bind(response);
         Object.defineProperty(response, 'setHeader', {
           configurable: true,
+          // A response that says `no-store` is never upgraded to a storable policy.
           value: (name: string, value: string | number | readonly string[]) =>
-            setHeader(name, name.toLowerCase() === 'cache-control' ? cacheControl : value),
+            setHeader(name, name.toLowerCase() === 'cache-control' && value !== 'no-store' ? cacheControl : value),
         });
         response.setHeader('Cache-Control', cacheControl);
         next();

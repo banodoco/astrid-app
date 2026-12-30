@@ -1,10 +1,10 @@
 import { lstat, rename, rm, cp } from 'node:fs/promises';
 import { resolve, join, basename, relative, isAbsolute, sep } from 'node:path';
 import {
-  UpdateError, selectUpdateTarget, preflightUpdate, prepareUpdate,
+  UpdateError, selectUpdateTarget, preflightUpdate, prepareUpdate, appendAppUpdateLog,
   moveCheckout, restoreCheckout, releasePreparation,
 } from './local-update-checkout.mjs';
-import { journalSettled, readUpdateJournal } from './local-update-backend.mjs';
+import { journalSettled, readUpdateJournal, installedBackendRelease } from './local-update-backend.mjs';
 
 const exists = async (path) => lstat(path).then(() => true, (error) => { if (error.code === 'ENOENT') return false; throw error; });
 const containsPath = (parent, child) => {
@@ -82,7 +82,8 @@ function notUpdated({ outcome, lines, exitCode }) {
 /** All mutation callbacks execute under the backend's existing C2 journal. */
 export function createLocalUpdater({ cwd, backend, editor, session, backendUpdate,
   selectTarget = selectUpdateTarget, preflight = preflightUpdate, prepare = prepareUpdate,
-  move = moveCheckout, restore = restoreCheckout, release = releasePreparation }) {
+  move = moveCheckout, restore = restoreCheckout, release = releasePreparation,
+  backendRelease = installedBackendRelease }) {
   let retained;
   const hook = async (message) => {
     const app = validateAppContext(message.app, cwd);
@@ -119,7 +120,7 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
       throw error;
     }
   };
-  return async function update() {
+  const runUpdate = async function update() {
     // The same journal must be recovered before selecting any served target.
     // `purpose: update` makes a recovery here this update's own result: not
     // updated (exit 3). The launcher's start-time recovery does not send it.
@@ -127,9 +128,17 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
     if (settledNotUpdated(recovered)) return notUpdated(recovered);
     if (recovered.status === 'recovered') return { status: 'recovered', message: 'The interrupted update was restored and Astrid is running. Run npm run update again to check for a new release.' };
     const target = await selectTarget({ cwd });
-    if (target.upToDate) return { status: 'up-to-date', message: 'Astrid is up to date.' };
+    // Up to date only when both halves are: the App checkout contains the target
+    // AND the installed backend's release, as the Agent's resolver answers for it
+    // without preparing anything, has reached it. An older or unreadable backend
+    // takes the normal update path, whose backend transaction updates it or
+    // settles it as already current.
+    if (target.upToDate) {
+      const installed = await backendRelease(backend);
+      if (Number.isSafeInteger(installed) && installed >= target.release) return { status: 'up-to-date', message: 'Astrid is up to date.' };
+    }
     await preflight({ cwd, ...target });
-    const prepared = await prepare({ cwd, target });
+    const prepared = await prepare({ cwd, target, preparationDirectory: backend.root });
     let priorBuild;
     try { priorBuild = await editor.captureIdentity?.(); }
     catch (error) { await release({ cwd, state: prepared }); throw error; }
@@ -165,6 +174,17 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
         if (retained) await release({ cwd, state: app }).catch(() => {});
         retained = undefined;
       }
+      throw error;
+    }
+  };
+  // The App half's own log records the run's outcome beside the selected install's records.
+  return async function update() {
+    try {
+      const result = await runUpdate();
+      await appendAppUpdateLog(backend?.root, [`update: ${result.status}`]);
+      return result;
+    } catch (error) {
+      await appendAppUpdateLog(backend?.root, [`update: failed: ${error instanceof Error ? error.message : String(error)}`]);
       throw error;
     }
   };

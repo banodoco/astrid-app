@@ -241,6 +241,45 @@ describe('timeline agent ACP chat', () => {
     expect(saved.status).toBe('processing');
   });
 
+  it('carries the focused panel, its live playhead and the output fps in the turn it captures (R1.12)', async () => {
+    const projectChat = { project_id: 'p', scope_key: 'project:p', revision: 1, selected_session_id: 'chat-focus', sessions: [{ id: 'chat-focus' }], draft: { text: '', revision: 1, queued_messages: [] } };
+    const acp = {
+      connect: vi.fn(async () => ({ connection_id: 'writer-connection' })),
+      projectChat: vi.fn(async () => projectChat),
+      loadSession: vi.fn(async () => ({ _astridSession: { role: 'writer', active: false, activeRequestId: null } })),
+      events: vi.fn(async () => ({ disconnected: false, notifications: [] })),
+      promptProjectSession: vi.fn(async () => ({})),
+    };
+    const store = new AstridAgentSessionStore({ acp } as never);
+    // Panel B holds focus and its own player sits at 7.5 s, while panel A is at 2 s.
+    const positions: Record<string, number> = { 'preview:main': 2, 'preview:side': 7.5 };
+    const editorContext = {
+      tool: 'video-editor' as const,
+      projectId: 'p',
+      projectSlug: null,
+      timelineId: null,
+      timelineName: null,
+      focusedPanelId: 'preview:side',
+      focusedTimeReader: () => positions['preview:side'],
+      fpsReader: () => 30,
+    };
+    const contextOf = (call: number) => (acp.promptProjectSession.mock.calls[call][3] as Array<{ text: string }>)
+      .map(block => block.text).join('\n');
+
+    await store.prompt('chat-focus', { message: 'cut here', requestId: 'focus-1' }, editorContext);
+    expect(contextOf(0)).toContain('<astrid_editor_context>');
+    expect(contextOf(0)).toContain('"focused_panel_id": "preview:side"');
+    expect(contextOf(0)).toContain('"focused_current_time": 7.5');
+    expect(contextOf(0)).toContain('"fps": 30');
+
+    // The next turn resolves the reader again: the captured request must not
+    // freeze the frame the artist had already left.
+    positions['preview:side'] = 12.25;
+    await store.prompt('chat-focus', { message: 'and here', requestId: 'focus-2' }, editorContext);
+    expect(contextOf(1)).toContain('"focused_current_time": 12.25');
+    expect(contextOf(1)).not.toContain('"focused_current_time": 7.5');
+  });
+
   it('allows the active writer to cancel and lets its prompt finish across active control updates', async () => {
     const projectChat = { project_id: 'p', scope_key: 'project:p', revision: 1, selected_session_id: 'chat-active', sessions: [{ id: 'chat-active' }], draft: { text: '', revision: 1, queued_messages: [] } };
     let releasePrompt!: () => void;

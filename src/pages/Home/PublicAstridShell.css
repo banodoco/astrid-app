@@ -489,6 +489,7 @@
      composition shifts as layers rather than as one block. */
   --astrid-surface-ease: cubic-bezier(.5, 0, .15, 1);
   --astrid-surface-start: calc(var(--astrid-surface-delay, 0ms) + var(--astrid-surface-stagger, 0ms));
+  --astrid-surface-focus: calc(var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) * .7) ease var(--astrid-surface-start);
   position: absolute;
   min-width: 0;
   min-height: 0;
@@ -506,8 +507,8 @@
     width var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
     height var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
     transform var(--j-strip-reset, var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start)),
-    opacity calc(var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) * .7) ease var(--astrid-surface-start),
-    filter calc(var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) * .7) ease var(--astrid-surface-start),
+    opacity var(--astrid-surface-focus),
+    filter var(--astrid-surface-focus),
     box-shadow var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
     translate var(--j-return-depth, 0s);
 }

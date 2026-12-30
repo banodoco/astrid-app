@@ -43,15 +43,33 @@
   .j-stack .j-runtime {
     --wait: 565ms;
   }
-  /* Park the gallery inside the live Source strip. On a phone the
-     monitor is taller than the strip, so recess it just far enough for
-     all four corners to disappear behind the editor's actual surface. */
+  /* The gallery and the film share a clock on the way home. The film
+     can move at once, but it must stay opaque until the gallery clears. */
+  .astrid-showcase {
+    --j-gallery-dock: 375ms;
+  }
+  .astrid-public-site[data-journey='1'] .astrid-showcase:has(.j-tray) .astrid-timeline-surface {
+    --astrid-surface-focus: 320ms ease var(--j-gallery-dock);
+    --pull-focus: var(--astrid-surface-focus);
+    --pull-blur: var(--j-gallery-dock);
+  }
+  /* Put the lower edge of the gallery's viewport just inside the film,
+     underneath the real ruler. Tall cards can now slide the full distance
+     without emerging below the shrinking track. Leave the sides and top
+     clear for the shadow. The separate Gallery → Edit flight stays free. */
+  .j-stage:not([data-splice]) .j-illustration:has(> .j-tray) {
+    --ruler: calc((var(--j-panel-top) + var(--j-gallery-height) + var(--j-panel-gap)) * 100%);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --ruler: calc(99% - var(--j-pocket-film) * 100%);
+    }
+    clip-path: inset(-50% -25% calc(100% - var(--ruler) - 6%));
+  }
   .j-tray .j-lakes {
     --park: 0 109%;
     --depth: 0.9;
     --wait: 320ms;
     --j-open: 675ms;
-    --j-close: 375ms;
+    --j-close: var(--j-gallery-dock);
     --j-out: cubic-bezier(0.35, 0, 0.24, 1);
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       --park: 0 75%;
@@ -123,17 +141,12 @@
   .j-stage:not([data-splice]) .j-illustration[data-leaving='true'] .j-tray .j-lakes {
     --wait: var(--j-close);
     visibility: hidden;
-    /* On the way home the tall Source track is already shrinking to
-       one row. Dock inside that smaller silhouette so the gallery
-       cannot peek out underneath the strip as the player opens. */
-    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-      [data-journey='1'] & {
-        --depth: 0.18;
-        --park: 0 60%;
-        @media (max-width: 640px) {
-          --park: 0 64%;
-        }
-      }
+    /* Clear the moving corners before the editor tilts back. Slide the
+       card past the ruler rather than shrinking it down to a thumbnail. */
+    [data-journey='1'] & {
+      --depth: 0.76;
+      --park: 0 123%;
+      --j-out: cubic-bezier(0.36, 0.03, 0.35, 1);
     }
   }
   .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) .astrid-surface.astrid-chat-surface {

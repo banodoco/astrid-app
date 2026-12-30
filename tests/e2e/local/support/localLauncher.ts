@@ -161,6 +161,25 @@ async function waitForPortState(port: number, listening: boolean, timeoutMs: num
 }
 
 /**
+ * The failure a child could not be started with: `spawn` reports a missing executable, a missing working directory or a
+ * bad shebang as an `'error'` event and never an `'exit'`, and the child it could not start has no `pid`. Every wait for
+ * a child to stop has to see it, or a start that failed looks like one that is still coming.
+ */
+const spawnFailures = new WeakMap<ChildProcess, Error>();
+
+/**
+ * Attach the spawn-failure listener every child in this module needs. Without it an `'error'` event has no listener, which
+ * is an uncaught exception that takes the whole process down instead of rolling the failed start back; with it, the
+ * caller's readiness wait and this module's exit waits both see a child that never ran.
+ */
+function watchForSpawnFailure(child: ChildProcess, onFailure: (error: Error) => void): void {
+  child.once('error', (error: Error) => {
+    if (!spawnFailures.has(child)) spawnFailures.set(child, error);
+    onFailure(error);
+  });
+}
+
+/**
  * Signal the child's whole process group. The group outlives the direct child, so the group is signalled even when that
  * child has already exited: a Vite or Runtime that was left behind is in the group, not the direct child.
  */
@@ -185,8 +204,13 @@ function terminateGroup(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM')
  * as `false` rather than being passed off as stopped.
  */
 async function awaitExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
-  if (child.exitCode !== null || child.signalCode !== null) return true;
-  const exited = new Promise<true>((resolve) => child.once('exit', () => resolve(true)));
+  // A child that could not be spawned is not running: it has no `pid` and will never exit. Its `'error'` event is its end,
+  // whether that already happened (the WeakMap) or happens while this wait is outstanding (the listener below).
+  if (child.exitCode !== null || child.signalCode !== null || spawnFailures.has(child)) return true;
+  const exited = new Promise<true>((resolve) => {
+    child.once('exit', () => resolve(true));
+    child.once('error', () => resolve(true));
+  });
   let patient: NodeJS.Timeout | undefined;
   let forced: NodeJS.Timeout | undefined;
   try {
@@ -277,6 +301,8 @@ export class TempRuntime {
 
   private readonly hostedOrigin: 'https://astrid.haus' | 'off';
   private child: ChildProcess | null = null;
+  /** The failure `spawn` reported for the current child, or null: a Runtime whose process never started. */
+  private spawnError: Error | null = null;
   private logPath: string;
   private discovery: DiscoveryRecord | null = null;
   private idempotencyOrdinal = 0;
@@ -359,20 +385,25 @@ export class TempRuntime {
       '-m', 'astrid_runtime', 'run', '--profile', 'astrid', '--data-root', this.dataRoot,
       '--source-manifest', this.manifestPath, '--hosted-origin', this.hostedOrigin, '--door-port', '0',
     ];
-    this.child = spawn(this.launchEnvironment.python, args, {
+    this.spawnError = null;
+    const child = spawn(this.launchEnvironment.python, args, {
       cwd: this.launchEnvironment.runtimeCheckout,
       env: this.childEnvironment(),
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    this.child = child;
+    // An interpreter that cannot be run is an `'error'` event, never an `'exit'`: the readiness wait has to reject on it
+    // and the teardown has to kill nothing, instead of hanging on a process that will never start.
+    watchForSpawnFailure(child, (error) => { this.spawnError = error; });
     let output = '';
     const collect = (chunk: Buffer) => {
       output += chunk.toString('utf8');
       writeFileSync(this.logPath, output);
     };
-    this.child.stdout?.on('data', collect);
-    this.child.stderr?.on('data', collect);
-    this.child.once('exit', (code, signal) => {
+    child.stdout?.on('data', collect);
+    child.stderr?.on('data', collect);
+    child.once('exit', (code, signal) => {
       output += `\n[runtime exited code=${code} signal=${signal}]\n`;
       writeFileSync(this.logPath, output);
     });
@@ -464,6 +495,7 @@ export class TempRuntime {
   private async waitUntilHealthy(timeoutMs = 120_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
+      if (this.spawnError) throw new Error(`The Runtime process could not be started: ${this.spawnError.message}`);
       const record = this.readDiscovery();
       if (record) {
         try {
@@ -625,6 +657,8 @@ export class LocalLauncher {
   private stderrOutput = '';
   private exited = false;
   private disposed = false;
+  /** The failure `spawn` reported for this launcher's child, or null: a launcher whose process never started. */
+  private spawnError: Error | null = null;
 
   private constructor(child: ChildProcess, port: number, appRoot: string, ownsWorktree: boolean, viteCacheDir: string) {
     this.child = child;
@@ -636,17 +670,26 @@ export class LocalLauncher {
   }
 
   static async start(options: LauncherOptions): Promise<LocalLauncher> {
-    const environment = resolveLauncherEnvironment();
-    const port = await freePort();
-    const appRoot = options.appRoot ?? createAppWorktree();
-    const viteCacheDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'astrid-launcher-vite-cache-')));
-    const args = [path.join(appRoot, 'scripts', 'dev-local-workspace.mjs'), '--data-root', options.dataRoot];
+    // The options are checked before anything exists, so a launch that cannot honour them never creates a worktree, a
+    // cache directory or a process it would only have to remove again.
+    const previewArgs: string[] = [];
     if (options.mode === 'preview') {
       if (!options.previewDirectory) throw new Error('A preview launch needs its emitted output directory');
-      args.push('--preview', '--preview-dir', options.previewDirectory);
+      previewArgs.push('--preview', '--preview-dir', options.previewDirectory);
     }
+    const environment = resolveLauncherEnvironment();
+    const port = await freePort();
+    // Every allocation this start makes — the worktree, the Vite cache directory, the process group — is inside this one
+    // rollback, so a failure at any point (a git that refuses the worktree, a cache directory that cannot be made, a
+    // process that cannot be spawned) removes all of them before it rethrows.
+    const ownsWorktree = options.appRoot === undefined;
+    let appRoot: string | null = null;
+    let viteCacheDir: string | null = null;
     let launcher: LocalLauncher | undefined;
     try {
+      appRoot = options.appRoot ?? createAppWorktree();
+      viteCacheDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'astrid-launcher-vite-cache-')));
+      const args = [path.join(appRoot, 'scripts', 'dev-local-workspace.mjs'), '--data-root', options.dataRoot, ...previewArgs];
       const child = spawn(process.execPath, args, {
         cwd: appRoot,
         env: {
@@ -666,15 +709,19 @@ export class LocalLauncher {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
-      launcher = new LocalLauncher(child, port, appRoot, options.appRoot === undefined, viteCacheDir);
+      launcher = new LocalLauncher(child, port, appRoot, ownsWorktree, viteCacheDir);
       const instance = launcher;
       child.stdout?.on('data', (chunk: Buffer) => { instance.stdoutOutput += chunk.toString('utf8'); });
       child.stderr?.on('data', (chunk: Buffer) => { instance.stderrOutput += chunk.toString('utf8'); });
       child.once('exit', () => { instance.exited = true; });
+      // An executable that cannot be run is an `'error'` event, never an `'exit'`: readiness has to reject on it, and the
+      // rollback below has to know no process was ever started, instead of crashing on an event nothing listened for.
+      watchForSpawnFailure(child, (error) => { instance.spawnError = error; });
       instance.url = await instance.waitForPrintedUrl();
       return instance;
     } catch (error) {
-      // Nothing this start made may outlive it: not the Vite process group, not the worktree, not the cache directory.
+      // Nothing this start made may outlive it: not the Vite process group, not the worktree, not the cache directory —
+      // including a worktree and a cache directory that exist only because the spawn itself failed.
       const failures: Error[] = [];
       if (launcher) {
         try {
@@ -683,17 +730,19 @@ export class LocalLauncher {
           failures.push(asError(cleanupError));
         }
       } else {
-        if (options.appRoot === undefined) {
+        if (appRoot !== null && ownsWorktree) {
           try {
             removeAppWorktree(appRoot);
           } catch (cleanupError) {
             failures.push(asError(cleanupError));
           }
         }
-        try {
-          rmSync(viteCacheDir, { recursive: true, force: true });
-        } catch (cleanupError) {
-          failures.push(asError(cleanupError));
+        if (viteCacheDir !== null) {
+          try {
+            rmSync(viteCacheDir, { recursive: true, force: true });
+          } catch (cleanupError) {
+            failures.push(asError(cleanupError));
+          }
         }
       }
       if (failures.length) throw new AggregateError([error, ...failures], `The launcher for ${options.dataRoot} was not ready and its cleanup failed too`);
@@ -722,6 +771,7 @@ export class LocalLauncher {
     for (;;) {
       const match = pattern.exec(this.stdoutOutput);
       if (match) return match[1];
+      if (this.spawnError) throw new Error(`The launcher process could not be started: ${this.spawnError.message}`);
       if (this.exited) throw new Error(`The launcher exited before printing its URL (code ${this.child.exitCode} signal ${this.child.signalCode}):\n${this.log.slice(-4000)}`);
       if (Date.now() >= deadline) throw new Error(`The launcher did not print its URL in ${timeoutMs}ms:\n${this.log.slice(-4000)}`);
       await delay(200);

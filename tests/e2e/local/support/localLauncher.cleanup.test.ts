@@ -7,7 +7,9 @@
  *   - a Runtime that becomes healthy and then refuses to be seeded, so `TempRuntime.start` throws after it has spawned a
  *     detached daemon and written a temp root;
  *   - a launcher that never becomes ready, so `LocalLauncher.start` throws after it has created a git worktree, spawned a
- *     detached process group and started its private Vite cache directory.
+ *     detached process group and started its private Vite cache directory;
+ *   - a Runtime interpreter that removes itself after the Runtime's CLI call, and a launcher executable that does not
+ *     exist, so both spawn paths fail the way a missing executable does — an `'error'` event and never an `'exit'`.
  *
  * `TMPDIR` is pointed at this file's own scratch directory, so every temp root the subjects create lands in one listing:
  * "no leftovers" is then a directory comparison, "no surviving process" is a `ps` search for that path, and the
@@ -198,4 +200,65 @@ test('a launcher that fails readiness removes the real worktree it created', asy
   assert.deepEqual(tempRoots(), rootsBefore, 'the worktree scratch root and the Vite cache must be removed');
   const leftover = readdirSync(TEMP_HOME);
   assert.deepEqual(leftover, [], `nothing may be left in the temp home: ${leftover.join(', ')}`);
+});
+
+test('a preview launch with no preview directory is rejected before anything is allocated', async () => {
+  const rootsBefore = tempRoots();
+  const worktreesBefore = gitWorktrees();
+
+  await assert.rejects(
+    LocalLauncher.start({ dataRoot: fixtures.dataRoot, mode: 'preview', hostedOrigin: 'off' }),
+    /needs its emitted output directory/,
+    'an option the launch cannot honour must be rejected before the launch starts, not after it has made its worktree',
+  );
+
+  assert.deepEqual(gitWorktrees(), worktreesBefore, 'a launch rejected outright may not create a worktree');
+  assert.deepEqual(tempRoots(), rootsBefore, 'nor a launcher scratch root, nor a private Vite cache directory');
+  assert.deepEqual(readdirSync(TEMP_HOME), [], 'nothing may be left in the temp home');
+});
+
+test('a Runtime interpreter that vanishes before its daemon starts leaves no temp root and no unhandled error', async () => {
+  const rootsBefore = tempRoots();
+  const configured = process.env.ASTRID_RUNTIME_PYTHON;
+  const vanishing = path.join(SCRATCH, 'vanishing-python');
+  // It answers the Runtime's CLI call and then removes itself, so the daemon `spawn` straight after it fails the way a
+  // missing executable does: an `'error'` event with no `'exit'`, which the start has to roll back from instead of
+  // hanging on a process that will never run, or crashing on an event nothing listened for.
+  writeFileSync(vanishing, '#!/bin/sh\nif [ "$3" = "workspace" ]; then rm -f "$0"; exit 0; fi\nexit 0\n');
+  chmodSync(vanishing, 0o755);
+  process.env.ASTRID_RUNTIME_PYTHON = vanishing;
+  try {
+    await assert.rejects(TempRuntime.start({ hostedOrigin: 'off' }), /ENOENT/, 'the spawn failure must reject the start');
+  } finally {
+    if (configured === undefined) delete process.env.ASTRID_RUNTIME_PYTHON;
+    else process.env.ASTRID_RUNTIME_PYTHON = configured;
+  }
+
+  assert.equal(existsSync(vanishing), false, 'the fixture interpreter really removed itself, so the Runtime spawn really failed');
+  assert.deepEqual(tempRoots(), rootsBefore, 'the Runtime temp root must be removed');
+  assert.deepEqual(readdirSync(TEMP_HOME), [], 'nothing may be left in the temp home');
+});
+
+test('a launcher whose executable cannot be spawned rolls back the worktree and cache it made', async () => {
+  const rootsBefore = tempRoots();
+  const worktreesBefore = gitWorktrees();
+  const executable = process.execPath;
+  // The launcher runs under this process's own executable, so a path that does not exist is a real spawn failure: ENOENT
+  // on the `'error'` event, no `'exit'` and no `pid`. No `appRoot` is given, so a worktree and a cache directory exist by
+  // the time it fails and both are the rollback's business.
+  process.execPath = path.join(SCRATCH, 'no-such-node');
+  try {
+    await assert.rejects(
+      LocalLauncher.start({ dataRoot: fixtures.dataRoot, mode: 'dev', hostedOrigin: 'off' }),
+      /ENOENT/,
+      'a launcher that could not be started must reject, never be reported as one that is still starting',
+    );
+  } finally {
+    process.execPath = executable;
+  }
+
+  assert.deepEqual(processesMentioning(fixtures.dataRoot), [], 'no process may name the launcher data root');
+  assert.deepEqual(gitWorktrees(), worktreesBefore, 'the worktree and its metadata entry must be removed');
+  assert.deepEqual(tempRoots(), rootsBefore, 'the worktree scratch root and the Vite cache must be removed');
+  assert.deepEqual(readdirSync(TEMP_HOME), [], 'nothing may be left in the temp home');
 });

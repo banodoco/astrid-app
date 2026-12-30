@@ -74,17 +74,31 @@ it('closes around the portrait before travelling, then grows from the corner thr
   expect(animate.mock.calls[1][1].direction).toBe('reverse');
 });
 
-it('gives the gallery fold its own pace and keeps its clock when interrupted', () => {
+it('contracts on the way to the gallery corner and retraces a partial contraction', () => {
   const { page, home, dock, frame, animate, first, second } = opening();
   locateConversation(page);
   moveConversation(frame, dock, false, true, GENERATE);
   const [keys, timing] = animate.mock.calls[0];
   const duration = Number(timing.duration);
-  expect(duration * Number(keys[1].offset)).toBeGreaterThan(300);
+  const seal = keys[1];
+  // The frame should still be closing halfway through the journey.
+  expect(Number(seal.offset)).toBeGreaterThan(.6);
+  expect(duration * Number(seal.offset)).toBeGreaterThan(600);
+  expect(seal.clipPath).toBe(keys.at(-1)!.clipPath);
+  const travel = (key: Keyframe) => String(key.transform).match(/-?[\d.]+(?=px)/g)!.map(Number);
+  for (const axis of [0, 1]) {
+    const start = travel(keys[0])[axis];
+    const distance = travel(keys.at(-1)!)[axis] - start;
+    const fraction = (travel(seal)[axis] - start) / distance;
+    expect(fraction).toBeGreaterThan(.8);
+    expect(fraction).toBeLessThan(1);
+  }
   Object.assign(first, { currentTime: 270 });
   expect(launcherTimeLeft(frame)).toBe(duration - 270);
   refitConversation(page);
   moveConversation(frame, home, true, true, 1);
+  expect(frame.dataset.launcher).toBe('dock');
+  expect(animate.mock.calls[1][0][1].offset).toBe(seal.offset);
   expect(animate.mock.calls[1][1]).toMatchObject({ duration, direction: 'reverse', delay: -duration / 2 });
   second.onfinish!();
   expect(launcherTimeLeft(frame)).toBe(0);

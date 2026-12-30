@@ -3961,6 +3961,34 @@ test('phone notes show previews without shifting the chat, composer or close but
 test.describe('phone toolbar', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+  test('the opening footer holds its first painted layout while the editor loads', async ({ page }) => {
+    // At this height the summary can wrap onto an extra line while the
+    // action row stays put. Check both edges of the copy as well as the bar.
+    await page.setViewportSize({ width: 393, height: 659 });
+    await page.addInitScript(() => {
+      const selectors = ['.j-sheet', '.j-sheet h1', '.j-sheet .astrid-hero-subtitle', '.j-sheet .astrid-button', '.j-page-links a:last-of-type'];
+      let first: number[] | undefined;
+      let worst = 0;
+      function sample() {
+        const elements = selectors.map(selector => document.querySelector(selector)?.getBoundingClientRect());
+        if (elements.every(box => box && box.height > 0)) {
+          const positions = elements.flatMap(box => [innerHeight - box!.top, innerHeight - box!.bottom]);
+          first ??= positions;
+          for (let i = 0; i < first.length; i++) worst = Math.max(worst, Math.abs(positions[i] - first[i]));
+          if (document.fonts.status === 'loaded' && document.querySelector('.astrid-editor-stage[data-astrid-readiness="settled"]')) {
+            document.documentElement.dataset.footerDrift = String(worst);
+            return;
+          }
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await page.goto('/home', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => page.evaluate(() => Number(document.documentElement.dataset.footerDrift)),
+      { timeout: 60_000 }).toBeLessThan(1.5);
+  });
+
   test('the phone editor and chapter sheet keep their size as the toolbar retracts', async ({ page, browserName }) => {
     // Chromium can vary the dynamic and small viewports independently.
     // WebKit exposes a single viewport, so also check a real resize out

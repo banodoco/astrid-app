@@ -1,12 +1,22 @@
 import { GENERATE, type Section } from './JourneyContext';
 
 type Box = { left: number; top: number; width: number; height: number };
-type Route = 'fold' | 'expand';
-type Travel = { from: Box; to: Box; motion: Animation; finish: () => void; route?: Route; duration: number };
+type Route = 'fold' | 'dock' | 'expand';
+type Travel = {
+  from: Box;
+  to: Box;
+  motion: Animation;
+  finish: () => void;
+  route?: Route;
+  duration: number;
+  portrait?: Box;
+  iconScale?: number;
+};
 type Departure = {
   box: Box;
   closed: boolean;
   iconScale: number;
+  layout: Pick<Box, 'width' | 'height'>;
   route?: Route;
   duration?: number;
   progress?: number;
@@ -26,7 +36,8 @@ export function launcherTimeLeft(frame?: HTMLElement | null) {
 
 function travelDuration(home: boolean, route: Route | undefined, gallery: boolean) {
   if (route === 'expand') return 770;
-  if (route === 'fold') return gallery ? 960 : 620;
+  if (route === 'dock') return 960;
+  if (route === 'fold') return 620;
   if (home) return 660;
   return gallery ? 890 : 590;
 }
@@ -55,19 +66,22 @@ function captureConversation(page: HTMLElement) {
   const closed = !!frame.closest('.j-messenger[data-open="false"]');
   const avatar = frame.querySelector('.j-chat-avatar img');
   departures.set(frame, {
-    box, portrait: avatar?.getBoundingClientRect(),
+    box, portrait: trip?.portrait ?? avatar?.getBoundingClientRect(),
+    layout: { width: frame.offsetWidth, height: frame.offsetHeight },
     closed,
-    iconScale: avatar ? parseFloat(getComputedStyle(avatar).scale) || 1 : 1,
+    iconScale: trip?.iconScale ?? (avatar ? parseFloat(getComputedStyle(avatar).scale) || 1 : 1),
     route: trip?.route,
     duration: trip?.route ? trip.duration : undefined,
     progress: trip?.route ? trip.motion.effect?.getComputedTiming().progress ?? undefined : undefined,
   });
 }
 
-// A departure folds first. A fresh return grows out of the corner for
-// the whole trip. Keep both paths in panel-to-icon order so an interruption
+// Keep paths in panel-to-icon order so an interruption
 // can reverse the active path without changing the visible silhouette.
 const growth = 'cubic-bezier(.68, 0, .7, .94)';
+// Move nearly all the way to the corner while contracting. The final
+// tenth of the distance carries the disc in at the same velocity.
+const docking = { offset: .73, easing: 'cubic-bezier(.35, .03, .43, .72)' };
 function launcherPath(route: Route, panel: Box, icon: Box, pose: (box: Box) => Keyframe) {
   if (route === 'expand') return [{ ...pose(panel), easing: growth }, pose(icon)];
   const dot = (x: number, y: number) => pose({
@@ -76,6 +90,11 @@ function launcherPath(route: Route, panel: Box, icon: Box, pose: (box: Box) => K
     left: panel.left + (icon.left - panel.left) * x,
     top: panel.top + (icon.top - panel.top) * y,
   });
+  if (route === 'dock') return [
+    { ...pose(panel), offset: 0, easing: docking.easing },
+    { ...dot(.9, .9), offset: docking.offset, easing: 'cubic-bezier(.33, .54, .56, 1)' },
+    { ...pose(icon), offset: 1 },
+  ];
   return [
     { ...pose(panel), offset: 0, easing: 'cubic-bezier(.36, 0, .35, 1)' },
     { ...dot(.035, .018), offset: .32, easing: 'cubic-bezier(.38, .04, .72, .53)' },
@@ -91,43 +110,91 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
   if (!script) return [];
   const image = script.querySelector<HTMLElement>('.j-chat-avatar img');
   const animations: Animation[] = [];
-  if (image) {
-    const rect = home ? image.getBoundingClientRect() : source.portrait;
-    const panel = home ? target : source.box;
-    const icon = home ? source.box : target;
-    if (rect?.width && rect.height) {
-      const sx = home ? frame.offsetWidth / panel.width : 1;
-      const sy = home ? frame.offsetHeight / panel.height : 1;
-      const dx = (icon.width / 2 - (rect.left + rect.width / 2 - panel.left)) * sx;
-      const dy = (icon.height / 2 - (rect.top + rect.height / 2 - panel.top)) * sy;
-      const portrait = home
-        ? { translate: '0px 0px', scale: 1 }
-        : { translate: `${-dx}px ${-dy}px`, scale: rect.width / icon.width };
-      const dot = home
-        ? { translate: `${dx}px ${dy}px`, scale: source.iconScale * icon.width / rect.width }
-        : { translate: '0px 0px', scale: parseFloat(getComputedStyle(image).scale) || 1 };
-      animations.push(image.animate(route === 'expand'
+  const panel = home ? target : source.box;
+  const icon = home ? source.box : target;
+  // The hero lives in a scaled editor. Keep its actual reading width
+  // while docking so the new host cannot rewrap the first message or
+  // push the composer out of the crop on the very first frame.
+  const dock = route === 'dock';
+  const layout = dock && !home ? source.layout : undefined;
+  const fitX = layout ? Math.min(panel.width, frame.offsetWidth) / layout.width : 1;
+  const fitY = layout ? Math.min(panel.height, frame.offsetHeight) / layout.height : 1;
+  if (layout) {
+    frame.style.setProperty('--opening-width', layout.width + 'px');
+    frame.style.setProperty('--opening-height', layout.height + 'px');
+    frame.style.setProperty('--opening-x', String(fitX));
+    frame.style.setProperty('--opening-y', String(fitY));
+  }
+  const sx = home ? frame.offsetWidth / panel.width : 1 / fitX;
+  const sy = home ? frame.offsetHeight / panel.height : 1 / fitY;
+  const rect = home ? image?.getBoundingClientRect() : source.portrait;
+  if (image && rect?.width && rect.height) {
+    // Convert both centres to the host's local coordinates. The header
+    // stays at reading size while the transcript contracts underneath.
+    const panelX = layout ? layout.width / panel.width : sx;
+    const panelY = layout ? layout.height / panel.height : sy;
+    const px = (rect.left + rect.width / 2 - panel.left) * panelX;
+    const py = (rect.top + rect.height / 2 - panel.top) * panelY;
+    const x = home ? px : icon.width / 2;
+    const y = home ? py : icon.height / 2;
+    const portrait = {
+      translate: `${px - x}px ${py - y}px`,
+      scale: home ? 1 : rect.width / icon.width * panelX,
+    };
+    const dotX = icon.width / 2 * sx - x;
+    const dotY = icon.height / 2 * sy - y;
+    const dot = {
+      translate: `${dotX}px ${dotY}px`,
+      scale: home ? source.iconScale * icon.width / rect.width : (parseFloat(getComputedStyle(image).scale) || 1) / fitX,
+    };
+    let frames: Keyframe[];
+    if (dock) {
+      // As the last words recede, bring the portrait into the centre
+      // of the remaining tenth of the panel, then ride the rim home.
+      const cx = dotX + (panel.width - icon.width) * sx * .05;
+      const cy = dotY + (panel.height - icon.height) * sy * .05;
+      frames = [
+        { ...portrait, easing: docking.easing },
+        { translate: portrait.translate, offset: .3, easing: 'ease-in-out' },
+        { translate: `${cx}px ${cy}px`, offset: .61 },
+        { ...dot, offset: docking.offset },
+        dot,
+      ];
+    } else {
+      frames = route === 'expand'
         ? [{ ...portrait, easing: growth }, dot]
-        : [portrait, { ...dot, offset: .32 }, dot], timing));
+        : [portrait, { ...dot, offset: .32 }, dot];
     }
+    animations.push(image.animate(frames, timing));
   }
   const rows = script.querySelectorAll<HTMLElement>('[data-conversation-presentation] > div:not(:first-child)');
-  if (route === 'expand') {
+  if (route === 'expand' || dock) {
     // Keep the header full size. Grow the log and composer about a common
     // point just beneath it. The composer follows the lower rim instead of
     // waiting for an expanding mask to uncover it at the very end.
+    const end = dock ? docking.offset : 1;
     const top = rows[0]?.offsetTop ?? 0;
     for (const row of rows) {
+      const left = dock ? icon.width / 2 * sx - row.offsetLeft : 0;
+      const folded = { transform: `translate(${left}px, ${top - row.offsetTop}px) scale(0)` };
       animations.push(row.animate([
-        { transform: 'translateY(0px) scale(1)', easing: growth },
-        { transform: `translateY(${top - row.offsetTop}px) scale(0)` },
+        { transform: 'translate(0px, 0px) scale(1)', easing: dock ? docking.easing : growth },
+        ...(dock ? [{ ...folded, offset: end }] : []),
+        folded,
       ], timing));
       animations.push(row.animate([
-        { opacity: 1 }, { opacity: 1, offset: .6 }, { opacity: 0, offset: .89 }, { opacity: 0 },
+        { opacity: 1 }, { opacity: 1, offset: dock ? .28 : .6 }, { opacity: 0, offset: dock ? .63 : .89 }, { opacity: 0 },
       ], timing));
     }
+    if (dock) {
+      for (const item of script.querySelectorAll('.j-chat-heading :is(strong, svg)')) {
+        animations.push(item.animate([
+          { opacity: 1 }, { opacity: 0, offset: item.matches('svg') ? .14 : .46 }, { opacity: 0 },
+        ], timing));
+      }
+    }
     animations.push(script.animate([
-      { visibility: 'visible' }, { visibility: 'hidden', offset: .9 }, { visibility: 'hidden' },
+      { visibility: 'visible' }, { visibility: 'hidden', offset: dock ? end : .9 }, { visibility: 'hidden' },
     ], timing));
     return animations;
   }
@@ -162,7 +229,8 @@ export function moveConversation(
 
   const { box: from } = source;
   const closed = home ? source.closed : !!frame.closest('.j-messenger[data-open="false"]');
-  const route = closed ? source.route ?? (home ? 'expand' : 'fold') : undefined;
+  const gallery = destination === GENERATE;
+  const route = closed ? source.route ?? (home ? 'expand' : gallery ? 'dock' : 'fold') : undefined;
   frame.dataset.travelling = home ? 'home' : 'corner';
   const box = (home ? frame : parent).getBoundingClientRect();
   const to = visibleWindow(frame);
@@ -191,10 +259,18 @@ export function moveConversation(
   let motion: Animation;
   // Give the first fold and the gallery time to trade places. Keep the
   // active clock on a reversal, even if it is now travelling home.
-  const gallery = destination === GENERATE;
   const duration = source.duration ?? travelDuration(home, route, gallery);
+  let portrait: Box | undefined;
+  let iconScale: number | undefined;
   if (route) {
     frame.dataset.launcher = route;
+    // On a reversal use the resting portrait, never the moving image
+    // halfway across the screen, as the opposite end of the new trip.
+    const avatar = frame.querySelector('.j-chat-avatar img');
+    if (avatar) {
+      if (home) portrait = avatar.getBoundingClientRect();
+      else iconScale = parseFloat(getComputedStyle(avatar).scale) || 1;
+    }
     const progress = source.progress ?? (home ? 1 : 0);
     const timing: KeyframeAnimationOptions = {
       duration,
@@ -218,10 +294,13 @@ export function moveConversation(
     trips.delete(frame);
     frame.removeAttribute('data-travelling');
     frame.removeAttribute('data-launcher');
+    if (route === 'dock' && !home) {
+      for (const key of ['width', 'height', 'x', 'y']) frame.style.removeProperty('--opening-' + key);
+    }
     motion.cancel();
     companions.forEach(animation => animation.cancel());
   };
-  trips.set(frame, { from, to, motion, finish, route, duration });
+  trips.set(frame, { from, to, motion, finish, route, duration, portrait, iconScale });
   motion.onfinish = motion.oncancel = finish;
 }
 

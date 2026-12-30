@@ -740,7 +740,11 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
                         : undefined
                     }
                   >
-                    <ConversationComposer active={home && !!opening?.active} home={home}>
+                    <ConversationComposer
+                      active={home && !!opening?.active}
+                      home={home}
+                      keepSuggestion={!open && pocket && !!conversation?.minimizeHero && d.section === GENERATE}
+                    >
                       {draft && (
                         <Draft
                           key={request}

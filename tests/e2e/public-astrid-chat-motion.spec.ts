@@ -39,6 +39,7 @@ test('the Agent conversation keeps one frame and one text layout on the return t
       }).join('|');
       const originalType = typography();
       const originalWidth = innerWidth;
+      const readingWidth = script.clientWidth;
       const widths = new Set<number>();
       let left = false;
       function sample() {
@@ -58,6 +59,8 @@ test('the Agent conversation keeps one frame and one text layout on the return t
         const box = frame.getBoundingClientRect();
         if (frame.hasAttribute('data-launcher')) {
           const direction = away ? 'data-test-flew-out' : 'data-test-flew-home';
+          if (away && Math.abs(script.clientWidth - readingWidth) > 1)
+            root.setAttribute('data-test-reflow', `${readingWidth} → ${script.clientWidth}`);
           // WebKit can coalesce the entire middle of a flight into one
           // paint. Inspect the actual animation on the moving frame in
           // its local coordinates before the editor applies perspective.
@@ -69,7 +72,9 @@ test('the Agent conversation keeps one frame and one text layout on the return t
               // The return grows continuously, without any intermediate
               // launcher-sized stops at or near the destination.
               root.setAttribute(direction, 'true');
-            } else if (away && flight.length > 1 && flight[0].computedOffset < .4) {
+            } else if (away && flight.length > 1 && flight[0].computedOffset > .6) {
+              // Keep contracting for most of the trip. Only the short
+              // final approach to the corner should be a fully closed disc.
               for (const key of flight) {
                 const mask = String(key.clipPath);
                 const inset = mask.match(/inset\(0px ([\d.]+)px ([\d.]+)px 0px round ([\d.]+)px/);
@@ -161,6 +166,7 @@ test('the Agent conversation keeps one frame and one text layout on the return t
       return Math.max(Math.abs(el.scrollTop), area.top - request.top, project.bottom - area.bottom);
     })).toBeLessThan(1.5);
     if (isMobile) {
+      expect(await site.getAttribute('data-test-reflow')).toBeNull();
       expect(await site.getAttribute('data-test-loose-window')).toBeNull();
       expect(await site.getAttribute('data-test-flew-out')).toBe('true');
       expect(await site.getAttribute('data-test-flew-home')).toBe('true');

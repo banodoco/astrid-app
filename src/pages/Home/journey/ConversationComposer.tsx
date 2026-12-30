@@ -47,10 +47,12 @@ function SuggestedRequest() {
 export function ConversationComposer({
   active,
   home,
+  keepSuggestion,
   children,
 }: {
   active: boolean;
   home: boolean;
+  keepSuggestion?: boolean;
   children: ReactNode;
 }) {
   const [draft, setDraft] = useState('');
@@ -74,8 +76,8 @@ export function ConversationComposer({
     hideNoteRef.current = window.setTimeout(() => setNoteVisible(false), COMPOSER_NOTE_MS);
   };
   return (
-    <form className="astrid-composer" onSubmit={submit}>
-      {home && <SuggestedRequest />}
+    <form className="astrid-composer" onSubmit={submit} {...(keepSuggestion ? { inert: '' } : {})}>
+      {(home || keepSuggestion) && <SuggestedRequest />}
       <div className="astrid-composer-field">
         <input
           type="text"
@@ -83,7 +85,7 @@ export function ConversationComposer({
           tabIndex={home ? 0 : -1}
           value={home ? draft : ''}
           onChange={(event) => setDraft(event.target.value)}
-          placeholder={home ? 'Ask Astrid to edit your project…' : undefined}
+          placeholder={home || keepSuggestion ? 'Ask Astrid to edit your project…' : undefined}
           aria-label="Message Astrid"
         />
         {children}

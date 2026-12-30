@@ -582,6 +582,20 @@ export default function VideoEditorPage() {
       : providerSelection.dataProvider;
   }, [providerSelection, tourSelection]);
 
+  // The document this page instance last mounted, provider included. The workspace splash is cold boot's layer — it holds
+  // the boot layer and offers a retry after 15s — so it belongs to a page that never mounted a document.
+  const mountedDocumentRef = useRef<{ selection: ProviderSelection; dataProvider: DataProvider } | null>(null);
+  const selectedDocument = providerSelection
+    ? { selection: providerSelection, dataProvider: pageDataProvider ?? providerSelection.dataProvider }
+    : null;
+  if (selectedDocument) mountedDocumentRef.current = selectedDocument;
+  // The workspace still answering, with a real document up: its project list, the clicked project's timelines, or the
+  // timeline it is about to auto-pick. A discovery error, an unknown project or a project with no timeline to open ends
+  // the hold, and the page falls through to that card.
+  const switchPending = !selectedDocument && !discoveryError
+    && (projectsPending || timelinesPending || (!timelineId && !!selectedProject && (timelines?.some(t => !t.is_shot) ?? false)));
+  const displayedDocument = selectedDocument ?? (switchPending ? mountedDocumentRef.current : null);
+
   const nativeRecovery = useNativeEditorRecovery({
     enabled: !!userProviderSelection,
     scope: connectorScope,
@@ -593,11 +607,13 @@ export default function VideoEditorPage() {
   });
   reportNativeFailure.current = nativeRecovery.reportFailure;
 
+  // These three follow the document on screen, not the URL's own selection: a switch that keeps the old document mounted
+  // must not reset that document's save status, its pending extension work or its recovery banner underneath it.
   useEffect(() => {
     setRuntimeConnectorError(null);
     setNativeRecoveryError(null);
     setRuntimeRetrying(false);
-  }, [providerSelection?.remountKey]);
+  }, [displayedDocument?.selection.remountKey]);
 
   const handleRuntimeRetry = useCallback(async () => {
     if (runtimeRetrying || nativeRecovery.retrying) {
@@ -607,8 +623,8 @@ export default function VideoEditorPage() {
     setRuntimeRetrying(true);
     try {
       await assertNativeEditorConnection();
-      if (providerSelection?.runtimeReconnect)
-        await providerSelection.runtimeReconnect();
+      const reconnectOpenDocument = mountedDocumentRef.current?.selection.runtimeReconnect;
+      if (reconnectOpenDocument) await reconnectOpenDocument();
       await runtimeDiscovery.reconnect();
       nativeRecovery.completeRecovery(attempt);
     } catch (error) {
@@ -618,17 +634,17 @@ export default function VideoEditorPage() {
     } finally {
       setRuntimeRetrying(false);
     }
-  }, [providerSelection, runtimeRetrying, runtimeDiscovery, nativeRecovery]);
+  }, [runtimeRetrying, runtimeDiscovery, nativeRecovery]);
 
   useEffect(() => {
     setMountedSaveStatus("saved");
-  }, [providerSelection?.remountKey]);
+  }, [displayedDocument?.selection.remountKey]);
 
   const [extensionPendingWork, setExtensionPendingWork] = useState<{
     scope: string;
     state: ExtensionPendingWorkState;
   } | null>(null);
-  const scope = providerSelection?.remountKey ?? "";
+  const scope = displayedDocument?.selection.remountKey ?? "";
   const onPendingWorkChange = useCallback(
     (state: ExtensionPendingWorkState) =>
       setExtensionPendingWork((previous) =>
@@ -648,7 +664,8 @@ export default function VideoEditorPage() {
     mountedSaveStatus === "retrying" ||
     extensionWriting;
   const confirmEditorRemount = useCallback(() => {
-    if (!providerSelection) {
+    // The document being replaced is the one on screen, which a switch in progress still shows.
+    if (!displayedDocument) {
       return true;
     }
     // A save round-trip is in flight or a transport retry is scheduled —
@@ -678,7 +695,7 @@ export default function VideoEditorPage() {
       );
     }
     return true;
-  }, [mountedSaveStatus, providerSelection, extensionWriting, extensionUnsaved]);
+  }, [mountedSaveStatus, displayedDocument, extensionWriting, extensionUnsaved]);
 
   const confirmRemountRef = useRef(confirmEditorRemount);
   confirmRemountRef.current = confirmEditorRemount;
@@ -1067,23 +1084,23 @@ export default function VideoEditorPage() {
       {connectionFailed && (
         <RuntimeConnectorRecoveryBanner
           error={recoveryError ?? new Error(nativeRecoveryError ?? "Workspace unavailable")}
-          onRetry={providerSelection ? handleRuntimeRetry : runtimeDiscovery.reconnect}
-          retrying={!!providerSelection && (runtimeRetrying || nativeRecovery.retrying)}
+          onRetry={displayedDocument ? handleRuntimeRetry : runtimeDiscovery.reconnect}
+          retrying={!!displayedDocument && (runtimeRetrying || nativeRecovery.retrying)}
           projectId={projectId}
           timelineId={timelineId}
           connectionUrl={runtimeOrigin() || (typeof location === "undefined" ? null : location.origin)}
         />
       )}
-      {providerSelection ? (
+      {displayedDocument ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <VideoEditorProvider
-            key={providerSelection.remountKey}
-            dataProvider={pageDataProvider ?? providerSelection.dataProvider}
-            projectId={providerSelection.projectId}
-            projectSlug={providerSelection.projectSlug}
-            timelineId={providerSelection.timelineId}
-            timelineName={providerSelection.timelineName}
-            userId={providerSelection.userId}
+            key={displayedDocument.selection.remountKey}
+            dataProvider={displayedDocument.dataProvider}
+            projectId={displayedDocument.selection.projectId}
+            projectSlug={displayedDocument.selection.projectSlug}
+            timelineId={displayedDocument.selection.timelineId}
+            timelineName={displayedDocument.selection.timelineName}
+            userId={displayedDocument.selection.userId}
             onSaveStatusChange={setMountedSaveStatus}
             onPendingWorkChange={onPendingWorkChange}
             extensions={resolvedExtensions}
@@ -1098,7 +1115,7 @@ export default function VideoEditorPage() {
             {tourSelection && <EditorTourTimelineDriver />}
             <AstridVideoEditorShell
               mode="full"
-              timelineId={providerSelection.timelineId}
+              timelineId={displayedDocument.selection.timelineId}
               onCreateTimeline={() => void handleCreateAdditionalTimeline()}
               headerNavigationControls={hasGlobalHeader ? undefined : projectHeaderControls}
               previewNavigationControls={timelinePreviewControls}

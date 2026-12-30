@@ -15,6 +15,7 @@ const harness = vi.hoisted(() => ({
   projectsPending: true,
   projectsError: null as Error | null,
   timelinesPending: false,
+  timelinesError: null as Error | null,
   projects: undefined as Array<Record<string, unknown>> | undefined,
   timelines: undefined as Array<Record<string, unknown>> | undefined,
   reconnect: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock('@/tools/video-editor/hooks/useRuntimeEditorDiscovery.ts', async () => {
           isSuccess: !!project && !harness.timelinesPending,
           isLoading: !!project && harness.timelinesPending,
           isFetching: !!project && harness.timelinesPending,
-          error: null,
+          error: harness.timelinesError,
           refetch: vi.fn(),
         },
         timelineEditQueries: [],
@@ -166,6 +167,7 @@ describe('VideoEditorPage workspace settling', () => {
     harness.projectsPending = true;
     harness.projectsError = null;
     harness.timelinesPending = false;
+    harness.timelinesError = null;
     harness.projects = undefined;
     harness.timelines = undefined;
     harness.reconnect.mockClear();
@@ -213,6 +215,62 @@ describe('VideoEditorPage workspace settling', () => {
     expect(screen.getByTestId('video-editor-provider')).toBeInTheDocument();
     expect(screen.getByText('Editor mounted')).toBeInTheDocument();
     expect(document.querySelector('[data-boot-hold]')).toBeNull();
+  });
+
+  it('keeps the mounted editor through a project switch and swaps to the new timeline without the workspace splash', async () => {
+    harness.mode = 'timelines';
+    harness.projectsPending = false;
+    harness.projects = [
+      { project_id: 'project-1', slug: 'project-1', name: 'Project One', metadata: {} },
+      { project_id: 'project-2', slug: 'project-2', name: 'Project Two', metadata: {} },
+    ];
+    harness.timelines = [{ timeline_id: 'timeline-1', name: 'Main', slug: 'main' }];
+    render(<PageHarness entry="/tools/video-editor?project=project-1&timeline=timeline-1" />);
+    const open = screen.getByTestId('video-editor-provider');
+    expect(screen.getByText('Editor mounted')).toBeInTheDocument();
+
+    // Project two's timelines are a cache miss: they are still being listed while the page picks its timeline.
+    harness.timelinesPending = true;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Choose project two' })[0]);
+
+    // The editor stays up: the splash and its boot hold belong to a workspace that never opened a document.
+    expect(screen.getByTestId('video-editor-provider')).toBe(open);
+    expect(screen.getByText('Editor mounted')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Opening your workspace…' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Still waiting for your workspace' })).toBeNull();
+    expect(document.querySelector('[data-boot-hold]')).toBeNull();
+
+    // The new project's timelines resolve: the page swaps to the new document rather than staying on the old one.
+    harness.timelinesPending = false;
+    harness.timelines = [{ timeline_id: 'timeline-2', name: 'Rough cut', slug: 'rough-cut' }];
+    fireEvent.click(screen.getByRole('button', { name: 'Rerender' }));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(screen.getByTestId('search-params')).toHaveTextContent('project=project-2');
+    expect(screen.getByTestId('search-params')).toHaveTextContent('timeline=timeline-2');
+    expect(screen.getByTestId('video-editor-provider')).not.toBe(open);
+    expect(screen.getByText('Editor mounted')).toBeInTheDocument();
+  });
+
+  it('leaves the mounted editor for the timeline error card when the new project cannot list its timelines', () => {
+    harness.mode = 'timelines';
+    harness.projectsPending = false;
+    harness.projects = [
+      { project_id: 'project-1', slug: 'project-1', name: 'Project One', metadata: {} },
+      { project_id: 'project-2', slug: 'project-2', name: 'Project Two', metadata: {} },
+    ];
+    harness.timelines = [{ timeline_id: 'timeline-1', name: 'Main', slug: 'main' }];
+    render(<PageHarness entry="/tools/video-editor?project=project-1&timeline=timeline-1" />);
+    expect(screen.getByText('Editor mounted')).toBeInTheDocument();
+
+    harness.timelines = undefined;
+    harness.timelinesError = new Error('Timelines refused');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Choose project two' })[0]);
+
+    // The wait ended without a document: the page hands the failure to the card it already had.
+    expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Timelines unavailable' })).toBeInTheDocument();
+    expect(screen.getByText('Timelines refused')).toBeInTheDocument();
   });
 
   it('selects a verified editor project once with workspace scope and selects again after switching projects', async () => {

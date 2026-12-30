@@ -20,6 +20,7 @@ import {
   createLiveDataRegistry,
   type LiveDataRegistry,
 } from '@/tools/video-editor/runtime/liveDataRegistry';
+import { getAdmittedElementReadiness, refreshAdmittedElements, setAdmittedElementScope } from '@/tools/video-editor/runtime/admitted-elements';
 
 const sequenceProps = vi.hoisted((): Array<Record<string, unknown>> => []);
 const visualClipMock = vi.hoisted(() => vi.fn());
@@ -2105,6 +2106,27 @@ describe('TimelineRenderer owner-qualified Astrid references', () => {
     const placeholder = screen.getByTestId('generated-module-placeholder');
     expect(placeholder).toHaveAttribute('data-clip-id', 'needs-slow-element');
     expect(placeholder).toHaveTextContent('Project elements are still loading.');
+    // The migration sentence belongs to a settled answer: while the pack is on its way it must not flash there.
+    expect(placeholder).not.toHaveTextContent('requires its exact admitted pack revision');
+  });
+
+  it('keeps the migration wording off a just-switched project whose elements another project already settled', async () => {
+    const ref = { id: 'switched-element', kind: 'effect' as const, packId: 'project_previous', revision: 'previous-revision' };
+    // The previous project finished admitting: the module's readiness holds its settled answer for that project.
+    setAdmittedElementScope('previous-project', [ref]);
+    await act(async () => { await refreshAdmittedElements(async () => ({ version: 1, projectId: 'previous-project', realmId: 'realm',
+      selectionDigest: 'e'.repeat(64), projects: [], legacy: [], elements: [] })); });
+    expect(getAdmittedElementReadiness()).toMatchObject({ projectId: 'previous-project', phase: 'ready' });
+
+    // The editor has moved to another project; its provider's scope effect has not run yet.
+    render(<VideoEditorRuntimeProvider value={{ ...runtimeWithLiveRegistry(), project: { projectId: 'switched-project' } } as unknown as VideoEditorRuntimeContextValue}>
+      <TimelineRenderer astridElementHost={fixtureAstridElementHost} config={{ ...buildConfig(), clips: [
+        { id: 'switched-clip', track: 'V1', at: 0, hold: 1, clipType: 'effect-layer', elementRef: ref },
+      ] }} />
+    </VideoEditorRuntimeProvider>);
+    const placeholder = screen.getByTestId('generated-module-placeholder');
+    expect(placeholder).toHaveTextContent('Project elements are still loading.');
+    expect(placeholder).not.toHaveTextContent('requires its exact admitted pack revision');
   });
 
   it.each(['local', 'rendering'])('passes the %s owner to the component bridge', (packId) => {

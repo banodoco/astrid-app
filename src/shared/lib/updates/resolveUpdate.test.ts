@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { INSTALLER_UPDATE_REASON_MESSAGES } from '@/integrations/runtime/client.ts';
-import { installTypeOf, resolveUpdate, type InstallType, type UpdateResolution, type UpdateResolutionInput } from './resolveUpdate.ts';
+import { installTypeOf, isSourceCheckoutNotice, resolveUpdate, type InstallType, type UpdateResolution, type UpdateResolutionInput } from './resolveUpdate.ts';
 
 describe('installTypeOf', () => {
   it('takes source from the Runtime identity, after the Pinokio and fully-local modes', () => {
@@ -42,6 +42,28 @@ describe('resolveUpdate', () => {
     expect(resolveUpdate({ installType: 'installer', updateReason: 'source', updateNowAvailable: false })).toMatchObject({
       card: 'notice', body: 'This Astrid runs from source, so update those checkouts to their main branches and restart Astrid.', primary: null, secondary: null, updateReason: 'source',
     });
+  });
+
+  it('keeps a local source checkout off the public release-behind notice', () => {
+    // The launcher reports its own release numbers beside reason `source`: a checkout has no release of its own, so
+    // those numbers can never turn its own line into an offered release.
+    const checkout = { installType: 'fully-local' as const, updateReason: 'source' as const, installedRelease: 0, servedRelease: 12, releaseBehind: true };
+    for (const context of ['page', 'settings'] as const) {
+      expect(resolveUpdate(checkout, context)).toMatchObject({
+        card: 'notice', title: 'Update unavailable', body: INSTALLER_UPDATE_REASON_MESSAGES.source, primary: null, secondary: null, updateReason: 'source',
+      });
+    }
+  });
+
+  it('marks a source checkout notice as the checkout own line, and every other notice as a release', () => {
+    expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'fully-local', updateReason: 'source', installedRelease: 0, servedRelease: 12, releaseBehind: true }))).toBe(true);
+    // The Runtime's own status reason says the same thing about a non-local install.
+    expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'installer', updateReason: 'source' }))).toBe(true);
+    // A checkout the release rules exclude (a Runtime identity of source) reports no notice at all.
+    expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'source', installedRelease: 0, servedRelease: 12, releaseBehind: true }))).toBe(false);
+    expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'fully-local', installedRelease: 9, servedRelease: 10, releaseBehind: true }))).toBe(false);
+    expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'installer', updateReason: 'busy', updateNowAvailable: true }))).toBe(false);
+    expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'installer', updateReason: 'needs-repair' }))).toBe(false);
   });
 
   it('shows Update now disabled for a busy refusal, with the busy line and no command', () => {

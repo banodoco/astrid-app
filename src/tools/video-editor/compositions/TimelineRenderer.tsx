@@ -489,14 +489,21 @@ const AstridAnimationPreviewSequence: FC<{
   );
 };
 
+/** What an element's placeholder says while its pack is on its way: the migration sentence is for a settled answer only. */
+const ELEMENTS_STILL_LOADING = 'Project elements are still loading.';
+
 /** Names the failed project-element list when the editor could not read it, so the placeholder shows why. */
-const elementUnavailableDetail = (ref: NonNullable<ResolvedTimelineClip['elementRef']>) => {
+const elementUnavailableDetail = (ref: NonNullable<ResolvedTimelineClip['elementRef']>, projectId: string | null | undefined) => {
   const exact = `Element ${ref.id}@${ref.revision} requires its exact admitted pack revision. Embedded source is preserved for migration and is not executed.`;
   const admission = getAdmittedElementReadiness();
+  // The module-level readiness is refreshed by a post-render effect, so the first render of a just-switched project still
+  // holds the previous project's settled answer. It says nothing about this element yet: read it as loading, not as a
+  // migration failure (the same condition `isAdmittedElementPreviewPreparing` uses).
+  if (projectId != null && admission.projectId !== projectId) return ELEMENTS_STILL_LOADING;
   if (isLegacyElementRef(ref)) return `${LEGACY_ELEMENT_REASON} ${exact}`;
   const failure = admittedElementFailure(ref);
   if (failure) return `Project elements did not load (${failure}). ${exact}`;
-  if (admission.phase === 'loading') return `Project elements are still loading. ${exact}`;
+  if (admission.phase === 'loading') return ELEMENTS_STILL_LOADING;
   return admission.phase === 'error' && !Object.keys(admission.failures).length ? `Project elements did not load (${admission.error}). ${exact}` : exact;
 };
 
@@ -1456,7 +1463,7 @@ const VisualTrack: FC<VisualTrackProps> = ({
               fps={fps}
               artifactId={clip.elementRef.id}
               reason="element_source_missing"
-              detail={elementUnavailableDetail(clip.elementRef)}
+              detail={elementUnavailableDetail(clip.elementRef, runtime?.project?.projectId)}
             />
           );
         }

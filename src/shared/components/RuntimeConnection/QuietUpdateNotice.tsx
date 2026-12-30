@@ -4,7 +4,7 @@ import { usePageUpdateResolution } from '@/shared/lib/updates/usePageUpdateResol
 import { usePageStale } from './AppBuildProvider.tsx';
 import { UpdateResolutionActions } from './UpdateResolutionActions.tsx';
 import { useInstallerUpdate } from '@/shared/lib/updates/useInstallerUpdate.ts';
-import { RELOAD_ACTION, resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
+import { RELOAD_ACTION, isSourceCheckoutNotice, resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
 import { updatedLine } from '@/shared/lib/updates/liveUpdate.ts';
 import { installerUpdateFailed, installerUpdateLine, pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
 import type { InstallerUpdateView } from '@/shared/lib/updates/useInstallerUpdate.ts';
@@ -47,7 +47,9 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
 
   const current = operation.releaseStatus;
   const displayedStatus = current ?? page?.status;
-  const decision = current ? resolveUpdate({ ...current.resolution, versions: current.versions, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason }) : page?.resolution.updateReason === 'self-update-too-old'
+  // The status carries the reason its own read reported (a local launcher's `source`, for one); the operation's reason is
+  // the installer status's, so only a reported one may replace it — `undefined` must never erase the status's own.
+  const decision = current ? resolveUpdate({ ...current.resolution, versions: current.versions, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason ?? current.resolution.updateReason }) : page?.resolution.updateReason === 'self-update-too-old'
     ? resolveUpdate({ ...page.status.resolution, versions: page.status.versions, installType: 'installer', updateNowAvailable: false })
     : page?.resolution ?? null;
   const attention = updateAttention(operation, localState, decision);
@@ -79,7 +81,7 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
         </div>
       </details>
       : <>
-        {decision.card === 'update'
+        {decision.card === 'update' || isSourceCheckoutNotice(decision)
           ? <div className="space-y-1"><span className="font-medium">{dot}{decision.title}</span><p className="text-muted-foreground">{decision.body}</p></div>
           : <span>{dot}{updateAvailableVersionLine(displayedStatus?.servedRelease, displayedStatus?.versions)}</span>}
         <UpdateResolutionActions resolution={decision} operation={operation} versions={displayedStatus?.versions} />

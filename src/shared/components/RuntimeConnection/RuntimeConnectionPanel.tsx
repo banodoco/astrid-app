@@ -364,7 +364,8 @@ function UpdateNeededCard({ connection, onBack }: { readonly connection: Runtime
   const compatibility = direction === 'behind'
     ? { kind: 'schema' as const, detail: updateNeededSentence(operation.installType === 'pinokio') }
     : { kind: 'capability' as const, detail: 'Astrid versions differ, so this page cannot connect to Astrid on this computer. Download diagnostics below.' };
-  const resolution = resolveUpdate({ ...releaseStatus?.resolution, versions: releaseStatus?.versions, pageStale, compatibility, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
+  // A status reason the installer status does not repeat (a local launcher's `source`) survives the operation's `undefined`.
+  const resolution = resolveUpdate({ ...releaseStatus?.resolution, versions: releaseStatus?.versions, pageStale, compatibility, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason ?? releaseStatus?.resolution.updateReason });
   return <Card title={resolution.card === 'newer' ? 'Astrid on this computer is newer' : resolution.title ?? updateNeeded.title} sentence={resolution.body ?? updateNeeded.sentence} onBack={onBack} action={<><UpdateResolutionActions resolution={resolution} operation={operation} reasonLineShown />{(direction === 'equal' || direction === 'unknown') && <DownloadDiagnosticsButton />}</>} status={COPY.waiting} help={<HelpLink />} />;
 }
 

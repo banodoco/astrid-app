@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cloneElement } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAppEventListener } from '@/shared/lib/typedEvents.ts';
 import { ASTRID_STATUS_COPY } from '@/shared/components/SettingsModal/sections/astridStatusCopy.ts';
@@ -414,5 +414,33 @@ describe('required notice while an update is under way', () => {
     expect(within(notice).getByText(body)).toBeVisible();
     expect(within(notice).getByText('Copy instructions for your agent')).toBeVisible();
     expect(within(notice).getByText('Run it yourself')).toBeVisible();
+  });
+});
+
+describe('local source checkout notice', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllEnvs();
+  });
+
+  it('never names a release a checkout cannot offer, only its own line', async () => {
+    // A local launcher reports the checkout's own release beside `reason: source`: the served release is not this
+    // checkout's to be behind, so the notice must not claim one is available for it.
+    vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1');
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: 0, identity: { managed_by: 'source', release: 0 } } });
+    localCheckMock.mockResolvedValue({
+      release: 0, app: 'checkout-app', servedRelease: 12, servedApp: 'served-app', behind: true, managedBy: 'source',
+      resolution: { installedRelease: 0, servedRelease: 12, releaseBehind: true, updateReason: 'source' },
+    });
+    // The page's status read is cached per module instance, so this page load needs a fresh module graph.
+    vi.resetModules();
+    const { QuietUpdateNotice: LocalCheckoutNotice } = await import('./QuietUpdateNotice.tsx');
+    render(<LocalCheckoutNotice connection={{ isConnected: true, managedByPinokio: false } as never} />);
+    const notice = await screen.findByTestId('quiet-update-notice');
+
+    expect(notice).toHaveTextContent('Update unavailable');
+    expect(notice).toHaveTextContent(INSTALLER_UPDATE_REASON_MESSAGES.source);
+    expect(notice).not.toHaveTextContent('Update available');
+    expect(within(notice).queryByRole('button')).toBeNull();
   });
 });

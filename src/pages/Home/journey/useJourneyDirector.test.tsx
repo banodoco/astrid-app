@@ -145,7 +145,7 @@ describe('chapter playback time', () => {
       expect(scrollY).toBe(0);
       wheelTo(108);
       advance(32);
-      wheelTo(85);
+      wheelTo(scrollY - 23);
       advance(900);
       expect(view.result.current.section).toBe(GENERATE);
       expect(scrollY).toBe(801);

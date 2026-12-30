@@ -22,12 +22,18 @@ test('desktop wheel gestures over the App preview move the page and leave zoom t
     await page.mouse.move(point.x, point.y);
     expect(await pageY()).toBe(0);
     const top = await target.evaluate((node) => node.scrollTop);
-    for (const delta of [40, -40]) {
-      expect(await target.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point)).toBe(true);
-      await page.mouse.wheel(4, delta);
-      await expect.poll(pageY).toBe(delta > 0 ? 40 : 0);
-      expect(await target.evaluate((node) => node.scrollTop)).toBe(top);
-    }
+    expect(await target.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point)).toBe(true);
+    // Observe the actual native displacement, even on a slow paint where
+    // polling would see only the return to the opening.
+    await page.evaluate(() => {
+      delete document.body.dataset.scrolled;
+      window.addEventListener('scroll', () => { document.body.dataset.scrolled = String(scrollY); }, { once: true });
+    });
+    await page.mouse.wheel(4, 40);
+    await expect(page.locator('body')).toHaveAttribute('data-scrolled', '40');
+    await page.mouse.wheel(4, -40);
+    await expect.poll(pageY).toBe(0);
+    expect(await target.evaluate((node) => node.scrollTop)).toBe(top);
   }
 
   for (const key of ['ctrlKey', 'metaKey']) {
@@ -39,7 +45,7 @@ test('desktop wheel gestures over the App preview move the page and leave zoom t
   }
 });
 
-test('desktop release eases the end of a wheel gesture toward a chapter without holding you there', async ({ page }) => {
+test('desktop release carries the scroll into a chapter and recenters a small nudge', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home');
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
@@ -59,11 +65,10 @@ test('desktop release eases the end of a wheel gesture toward a chapter without 
   for (const center of centers) {
     await moveTo(center - 280);
     await waitForPosition(center);
-    // A small wheel step away must not get pulled back after release.
+    // A short nudge can scroll freely but must not strand the reader.
     await page.mouse.wheel(0, 52);
-    await waitForPosition(center + 52);
     await page.waitForTimeout(500);
-    expect(Math.abs(await position() - (center + 52))).toBeLessThanOrEqual(1);
+    await waitForPosition(center);
   }
   const vision = await page.locator('#vision').evaluate(el =>
     Math.min(scrollY + el.getBoundingClientRect().top, document.documentElement.scrollHeight - innerHeight),
@@ -72,10 +77,7 @@ test('desktop release eases the end of a wheel gesture toward a chapter without 
   await moveTo(vision - 512);
   await waitForPosition(vision);
   await page.mouse.wheel(0, -120);
-  await waitForPosition(vision - 120);
   await page.waitForTimeout(500);
-  expect(Math.abs(await position() - (vision - 120))).toBeLessThanOrEqual(1);
-  await moveTo(vision - 80);
   await waitForPosition(vision);
   await moveTo(centers[1] + 250);
   await waitForPosition(centers[1]);
@@ -124,4 +126,12 @@ test('the example that opens also owns the desktop wheel landing in either direc
   await settle(-495, 1);
   // One flick can pass the first example altogether.
   await settle(1098, 3);
+  // Release before the visual handoff, including the long gap from
+  // Vision. Each used to leave the page parked between two headings.
+  await settle(171, 4);
+  await settle(405, 5);
+  await settle(-459, 4);
+  await settle(-324, 3);
+  await settle(-297, 2);
+  await settle(-297, 1);
 });

@@ -366,19 +366,22 @@ export function useJourneyDirector(
       // offset. Allow the rest to catch up only while big jumps continue.
       if (wheelUntil && timestamp < wheelUntil + 240 && Math.abs(travel) > height / 4)
         wheelUntil = timestamp + 128;
-      // The first wheel at the top also measures a previously resized window.
+      // A large wheel packet needs the longer guard only while WebKit
+      // is still delivering its offset. The fast-pass check above still
+      // filters intermediate frames once all the travel is accounted for.
+      if (pull?.caughtUp && desktopStops[next - 1] !== undefined) wheelUntil = 0;
       const wheeling = !phone && !directed && timestamp < wheelUntil;
       const passing = timestamp < coastUntil || (crossing && (wheeling || edge || directed?.smoothHome));
       if (passing) queue();
-      else if (!directed && pull?.active) {
-        // Only a committed frame may choose the wheel's landing point.
-        // Skip the intermediate poses of a fling and replace the target
-        // on reversal, even if the previous glide had already started.
+      if (!directed && pull?.active && (!passing || pull.caughtUp)) {
+        // Supply the physical stop as soon as the browser has delivered
+        // the movement. Expensive intermediate examples can still wait.
+        // A further flick or a reversal replaces the destination.
         const target = desktopStops[next - 1];
         // The extra height of a tall introduction or finale is readable
         // space, even when scrolling back towards the edge of the story.
         const inside = (next === 1 && y < heroOverflow) || (next === 5 && target !== undefined && y > target);
-        pull.present(y, inside ? undefined : target, next !== current.current);
+        pull.present(y, inside ? undefined : target, next !== current.current, desktopStops[next - 1 + pull.direction]);
       }
       // Only a chapter we actually opened can be the departure for the
       // next handoff. A fast pass over a stop must not move its trigger.

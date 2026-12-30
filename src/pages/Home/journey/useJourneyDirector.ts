@@ -491,6 +491,7 @@ export function useJourneyDirector(
       // pixel. Don't give a fitting opening another native snap stop.
       const excess = gridHeight - window.innerHeight;
       heroOverflow = excess > 1 ? excess : 0;
+      page.toggleAttribute('data-tall-finale', finale.offsetHeight > window.innerHeight + 1);
       page.toggleAttribute('data-tall-opening', heroOverflow > 0);
       // Free scrolling keeps even an unusually tall introduction reachable.
       page.toggleAttribute('data-long-opening', gridHeight > 2.8 * window.innerHeight);

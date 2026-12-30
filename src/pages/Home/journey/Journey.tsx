@@ -26,6 +26,16 @@ export { JourneyStage } from './JourneyStage';
 
 const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
 
+function ChapterTag({ tag }: { tag: string }) {
+  const start = tag.lastIndexOf(' ') + 1;
+  return (
+    <>
+      {tag.slice(0, start)}
+      <span className="j-tag-focus">{tag.slice(start)}</span>
+    </>
+  );
+}
+
 function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void }) {
   const page = d.section === 5 ? 4 : d.section;
   const previous = useRef<HTMLAnchorElement>(null);
@@ -62,7 +72,9 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
               accessible label, including when the page becomes a column. */}
           <div className="j-page-index" aria-hidden="true">
             {chapters.map(({ tag }) => (
-              <span key={tag}>{tag}</span>
+              <span key={tag}>
+                <ChapterTag tag={tag} />
+              </span>
             ))}
           </div>
           {onPlayDay && (
@@ -166,7 +178,9 @@ export const JourneyStory = memo(function JourneyStory({
                   }
                 >
                   <div className="j-note">
-                    <div className="j-eyebrow">{tag}</div>
+                    <div className="j-eyebrow">
+                      <ChapterTag tag={tag} />
+                    </div>
                     <h2 id={id + '-title'} tabIndex={-1} aria-label={title + ' ' + accent}>
                       <span>{title} </span>
                       <em>{accent}</em>

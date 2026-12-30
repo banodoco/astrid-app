@@ -54,6 +54,20 @@ describe('chapter swipes', () => {
     expect(step).not.toHaveBeenCalled();
   });
 
+  it('accepts a vertical swipe from either edge and lets an initial sideways drift resolve', () => {
+    const { send, step } = setup(2);
+    for (const x of [6, innerWidth - 6]) {
+      send('touchstart', 440, x);
+      expect(send('touchmove', 413, x)).toBe(true);
+      expect(send('touchend', 390, x)).toBe(true);
+    }
+    send('touchstart', 440);
+    expect(send('touchmove', 444, 136)).toBe(false);
+    expect(send('touchmove', 480, 136)).toBe(true);
+    send('touchend', 510, 136);
+    expect(step.mock.calls).toEqual([[2, 1], [2, 1], [2, -1]]);
+  });
+
   it('accepts short vertical flicks over links in both tablet orientations', () => {
     const { send, step, origin } = setup(4);
     vi.stubGlobal('innerHeight', 1078);

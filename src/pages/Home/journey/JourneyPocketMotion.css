@@ -36,21 +36,13 @@
     scale: 1 0.8;
     transition-duration: 70ms;
   }
-  .j-arrow-face::before {
+  .j-arrow-face {
     transition: scale 160ms var(--j-rise);
   }
-  .j-page-links a svg {
-    transition: translate 160ms var(--j-rise);
-  }
   .j-page-links a:first-of-type {
-    --j-press: -1px;
     transition: color 180ms var(--j-rise);
   }
-  .j-page-links a:active svg {
-    translate: 0 var(--j-press, 1px);
-    transition-duration: 70ms;
-  }
-  .j-page-links a:active .j-arrow-face::before {
+  .j-page-links a:active .j-arrow-face {
     scale: 0.95;
     transition-duration: 70ms;
   }
@@ -172,7 +164,6 @@
         font: 400 clamp(11px, 2.9vw, 14px) / 1.5 var(--j-mono);
         letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
         transition: translate var(--j-page-turn);
       }
       .j-page-index > span {

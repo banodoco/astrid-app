@@ -1,6 +1,56 @@
 import { expect, test } from '@playwright/test';
+import { verticalTouch } from './support/verticalTouch';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, contextOptions: { reducedMotion: 'no-preference' } });
+
+test('a vertical swipe at either edge takes one arrow step without first scrolling the document', async ({
+  page, browserName,
+}) => {
+  await page.goto('/home#generate');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey', '2');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true');
+  await expect(site).toHaveCSS('touch-action', 'pan-x pinch-zoom');
+  for (const x of [6, 384]) {
+    const start = await page.evaluate(() => {
+      document.addEventListener('touchend', () => {
+        document.documentElement.dataset.beforeRelease = String(scrollY);
+      }, { capture: true, once: true });
+      return { y: scrollY, count: history.length };
+    });
+    await verticalTouch(page, browserName, x, [520, 488, 428, 360, 304]);
+    await expect(site).toHaveAttribute('data-journey', '3');
+    await expect(page.locator('html')).toHaveAttribute('data-before-release', String(start.y));
+    await expect(page).toHaveURL('/home#edit');
+    await site.locator('.j-page-links a:first-of-type').tap();
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await expect(page).toHaveURL('/home#generate');
+    expect(await page.evaluate(() => history.length)).toBe(start.count + 2);
+  }
+});
+
+test('each arrow, its painted circle and its tap area have the same centre', async ({ page }) => {
+  await page.goto('/home#edit');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey', '3');
+  for (const viewport of [{ width: 375, height: 667 }, { width: 820, height: 1078 }]) {
+    await page.setViewportSize(viewport);
+    const links = site.locator('.j-page-links a');
+    await expect(links).toHaveCount(2);
+    await expect.poll(() => links.evaluateAll((arrows) => arrows.every((arrow) => {
+      const box = arrow.getBoundingClientRect();
+      const face = arrow.querySelector('.j-arrow-face')!;
+      const circle = getComputedStyle(face, '::before');
+      const svg = face.querySelector('svg')!.getBoundingClientRect();
+      const painted = face.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && svg.width > 0
+        && Math.abs(painted.left + parseFloat(circle.left) + parseFloat(circle.width) / 2 - (svg.x + svg.width / 2)) < 0.5
+        && Math.abs(painted.top + parseFloat(circle.top) + parseFloat(circle.height) / 2 - (svg.y + svg.height / 2)) < 0.5
+        && Math.abs(box.x + box.width / 2 - (svg.x + svg.width / 2)) < 0.5
+        && Math.abs(box.y + box.height / 2 - (svg.y + svg.height / 2)) < 0.5;
+    }))).toBe(true);
+  }
+});
 
 test('the editor, chapter bar and Vision travel together in both directions', async ({ page }) => {
   await page.goto('/home#extend');

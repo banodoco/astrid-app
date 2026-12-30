@@ -52,7 +52,8 @@
     --dock: 0 24%;
     --fold: 0.82 0.8;
     --shut: inset(100% 0 0 round 14px);
-    --wait: 390ms;
+    --wait: 240ms;
+    --j-open: 930ms;
   }
   .j-edit :is(.j-caption, .j-project) {
     --dock: 0 -14px;
@@ -126,7 +127,7 @@
       --fold: 0.26 0.21;
       --wait: 405ms;
       --j-close: 570ms;
-      --j-open: 565ms;
+      --j-open: 900ms;
       --shut: inset(-120px round 14px);
     }
     /* Each offset is the distance from that plate's resting centre to
@@ -164,7 +165,7 @@
           --open-tray: inset(-22px -32px -32px round 10px);
           --wait: 60ms;
           --j-close: 325ms;
-          --j-open: 510ms;
+          --j-open: 940ms;
           --j-open-ease: cubic-bezier(0.35, 0, 0.21, 1);
         }
         .j-project {
@@ -269,11 +270,16 @@
     --wipe: 130ms var(--j-rise);
     clip-path: inset(0 round 14px);
   }
-  .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-rhythm {
-    translate: none;
-    scale: none;
-    clip-path: none;
-    transition: --j-phase var(--j-duration) steps(4);
+  /* Let the gallery uncover the label, then trace the waveform across
+     its time axis while the shots settle. Keep the ticks at full size. */
+  .j-stage[data-splice='edit'] .j-edit .j-rhythm {
+    --dock: 0 8px;
+    --fold: 1;
+    --shut: inset(-20px 100% -30px -20px round 14px);
+    --open-tray: inset(-20px -20px -30px -20px round 14px);
+    --wait: 180ms;
+    --j-open: 1040ms;
+    --j-open-ease: cubic-bezier(0.33, 0.07, 0.23, 1);
   }
   /* On Extend → Edit → Generate the score may still be rising from
      behind the film. Let that move finish under the incoming tray. */

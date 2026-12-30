@@ -1,6 +1,8 @@
 import { tapOrigin, withinTap } from '../publicAstridLinks';
 import type { Section } from './JourneyContext';
 
+const swipeDistance = 28;
+
 type Contact = ReturnType<typeof tapOrigin> & {
   from: Section;
   claimed: boolean;
@@ -41,8 +43,9 @@ export function listenForChapterSwipes(
     const from = origin();
     if (!from) return;
     const finger = event.touches[0];
-    // Reserve the browser's history gesture and text selection.
-    if (finger.clientX < 18 || finger.clientX > innerWidth - 18 || window.getSelection()?.isCollapsed === false) return;
+    // Reserve horizontal history gestures by direction, not by an edge
+    // gutter. A vertical gesture should work across the whole chapter.
+    if (window.getSelection()?.isCollapsed === false) return;
     contact = { ...tapOrigin(finger), from, claimed: false };
     const arrow = event.target.closest('.j-page-links a[href]');
     if (arrow && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
@@ -58,11 +61,16 @@ export function listenForChapterSwipes(
     if (event.touches.length !== 1 || finger.identifier !== contact.id || event.defaultPrevented) return reset();
     if (contact.arrow && !insideArrow(contact, finger)) contact.arrow = undefined;
     if (!contact.claimed) {
-      if (!event.cancelable) return reset();
       if (withinTap(contact, finger)) return;
       const dx = finger.clientX - contact.x;
       const dy = finger.clientY - contact.y;
-      if (!contact.arrow && Math.abs(dy) <= Math.abs(dx)) return reset();
+      if (!contact.arrow && Math.abs(dy) <= Math.abs(dx)) {
+        if (Math.abs(dx) >= swipeDistance) reset();
+        return;
+      }
+      // Some engines stop sending cancellable moves after a sideways
+      // start. Only continue if CSS already ruled out vertical panning.
+      if (!event.cancelable && getComputedStyle(page).touchAction !== 'pan-x pinch-zoom') return reset();
       if (!contact.arrow && contact.from === 1 && dy > 0) return reset();
       // Allow scrolling to content below the fold on a short screen.
       // At the bottom, absorb the outward drag so rubber-banding cannot
@@ -95,7 +103,7 @@ export function listenForChapterSwipes(
     const dy = held.y - finger.clientY;
     // Just beyond half a tablet arrow. A short swipe should work equally
     // well in both orientations, even if the toolbar changes height.
-    if (Math.abs(dy) < 28 || Math.abs(dy) <= Math.abs(held.x - finger.clientX)) return;
+    if (Math.abs(dy) < swipeDistance || Math.abs(dy) <= Math.abs(held.x - finger.clientX)) return;
     if (held.from === 5 && dy > 0) return;
     step(held.from, dy > 0 ? 1 : -1);
   }

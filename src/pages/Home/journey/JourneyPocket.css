@@ -24,7 +24,7 @@
     --j-title: clamp(29px, min(10vw, 4.85svh), 51px);
     --j-body: clamp(14px, min(4.1vw, 2.2svh), 19px);
     --j-copy-gap: clamp(6px, .95svh, 11px);
-    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 10px + var(--j-cap) + var(--j-base));
+    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
     --j-window: 100dvh;
     --j-toolbar-gap: 0px;
     --j-opening: calc(var(--j-safe-top) + var(--j-extra) + var(--j-toolbar-gap));
@@ -37,6 +37,15 @@
     --j-control: 44px;
     --j-control-gap: 6px;
     --j-pair: calc(2 * var(--j-control) + var(--j-control-gap));
+  }
+  /* Reserve the vertical axis before the browser classifies a diagonal
+     touch. Keep horizontal scrub, zoom and nested scrollers independent.
+     A page taller than its viewport still needs native reading room. */
+  .astrid-public-site[data-astrid-lifecycle='active'][data-journey]:not(
+    [data-reading], [data-long-opening],
+    [data-journey='1'][data-tall-opening], [data-journey='5'][data-tall-finale]
+  ) {
+    touch-action: pan-x pinch-zoom;
   }
   .j-track {
     display: grid;
@@ -227,7 +236,11 @@
     padding: 0 calc(var(--j-gutter) + 4px) var(--j-base);
   }
   .j-copy .j-note {
-    display: block;
+    /* Share any spare height above and below the copy, keeping the
+       chapter name and both arrows on their common baseline. */
+    display: grid;
+    grid-template-rows: auto auto var(--j-cap);
+    align-content: safe center;
     padding-top: var(--j-pad);
   }
   .j-note .j-eyebrow {
@@ -236,8 +249,18 @@
     height: var(--j-cap);
     display: flex;
     align-items: center;
+    white-space: pre;
     margin: 0;
     font-size: clamp(11px, 2.9vw, 14px);
+  }
+  .j-note .j-eyebrow,
+  .j-page-index > span {
+    color: var(--j-ink);
+  }
+  :is(.j-page-index, .j-note .j-eyebrow) .j-tag-focus {
+    color: var(--j-accent);
+    background: linear-gradient(color-mix(in srgb, var(--j-orange) 25%, transparent) 0 0)
+      0 calc(50% + 0.38em) / 100% 0.28em no-repeat;
   }
   .j-note h2 span {
     display: block;
@@ -323,10 +346,12 @@
   /* Move the face with the paper. Keep its link at the destination so
      a second tap can interrupt the return from Vision. */
   .j-arrow-face {
+    position: relative;
     display: grid;
     place-items: center;
-    width: 100%;
-    height: 100%;
+    width: var(--j-face);
+    height: var(--j-face);
+    line-height: 0;
     pointer-events: none;
     isolation: isolate;
   }
@@ -334,8 +359,7 @@
     content: '';
     position: absolute;
     z-index: -1;
-    width: var(--j-face);
-    aspect-ratio: 1;
+    inset: 0;
     border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
     background-color: var(--j-fill);
     box-shadow: 0 0 0 4px var(--astrid-panel);
@@ -367,6 +391,7 @@
     background-color: color-mix(in srgb, currentColor 14%, var(--j-fill));
   }
   .j-page-links a svg {
+    display: block;
     pointer-events: none;
     stroke-width: 1.7;
   }
@@ -1137,6 +1162,7 @@
 @media (pointer: coarse) and (width < 1400px) {
   :root:has(.astrid-public-site[data-astrid-lifecycle='active']:not([data-reading], [data-long-opening])) {
     scroll-snap-type: y mandatory;
+    overscroll-behavior-y: none;
   }
   .astrid-public-site[data-journey]:not([data-reading], [data-long-opening]) {
     .j-story {
@@ -1252,7 +1278,7 @@
     bottom: calc(var(--j-base) + var(--j-cap) / 2 - 22px);
     width: min(154px, calc(100% - var(--j-gutter) - 112px));
   }
-  .j-page-links:has(.j-pocket-day:active) .j-page-index {
+  .j-page-links:has(.j-pocket-day:active) .j-page-index > span {
     color: var(--astrid-accent);
   }
   @media (width <= 340px) {

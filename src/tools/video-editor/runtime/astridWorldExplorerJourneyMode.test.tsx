@@ -118,7 +118,15 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return `sha256:${Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
-function makeStorage() {
+/** The project object storage the panel reads stored world packages through: digests in, bytes out. */
+type WorldStorage = {
+  ingest(input: Uint8Array, mediaType: string, filename?: string): Promise<{
+    object_id: string; digest: string; media_type: string; size: number; filename?: string;
+  }>;
+  read(objectId: string): Promise<Uint8Array>;
+};
+
+function makeStorage(): WorldStorage {
   const objects = new Map<string, Uint8Array>();
   return {
     async ingest(input: Uint8Array, mediaType: string, filename?: string) {
@@ -151,13 +159,18 @@ const parsed = await parsePreparedScenePackage(new TextEncoder().encode(SAMPLE_W
 const SAMPLE = await ingestPreparedPackage(makeStorage(), parsed);
 const DURATION = parsed.manifest.duration;
 
-function makeContext() {
+function makeContext(options: {
+  timelineId?: string;
+  clips?: unknown[];
+  library?: unknown[];
+  storage?: WorldStorage;
+} = {}) {
   const snapshot = {
     projectId: 'p1',
-    timelineId: 't1',
+    timelineId: options.timelineId ?? 't1',
     baseVersion: 1,
     tracks: [{ id: 'V1', kind: 'visual', label: 'V1', muted: false }],
-    clips: [{
+    clips: options.clips ?? [{
       id: 'c1', track: 'V1', at: 2, duration: 3, clipType: LIVE_SCENE_CLIP_TYPE_ID,
       sourceOffset: 1, sourceEnd: 4, rate: 1, managed: false, app: { liveScene: SAMPLE.liveScene },
     }],
@@ -165,10 +178,10 @@ function makeContext() {
   };
   const ctx = {
     creative: {
-      documents: fakeDocuments({ projectId: 'p1' }),
+      documents: fakeDocuments({ projectId: 'p1', ...(options.library ? { library: options.library } : {}) }),
       reader: { snapshot: () => snapshot, subscribe: () => () => {} },
       timeline: { validate: vi.fn(() => ({ valid: true, diagnostics: [] })), apply: vi.fn(), flush: vi.fn() },
-      projectObjects: makeStorage(),
+      projectObjects: options.storage ?? makeStorage(),
     },
     services: { settings: makeSettings(), diagnostics: { report: vi.fn() } },
     chrome: { toast: vi.fn() },
@@ -180,7 +193,7 @@ function makeContext() {
     },
     seek: vi.fn(),
   };
-  return { ctx: ctx as never, video };
+  return { ctx: ctx as never, video, report: ctx.services.diagnostics.report };
 }
 
 type Sent = Record<string, unknown> & { kind: string; requestId?: number; sourceTime?: number; worldTime?: number; view?: unknown };
@@ -439,5 +452,83 @@ describe('World Explorer persisted reader over the vendored authoring module', (
     await expect(load({ digest: `sha256:${'0'.repeat(64)}` })).rejects.toThrow('Invalid entry persisted metadata');
     await expect(load({ size: 1 })).rejects.toThrow('failed integrity verification');
     await expect(load({}, { formatVersion: 2 })).rejects.toThrow('Invalid prepared scene manifest or timing');
+  });
+});
+
+describe('World Explorer opens every persisted package Runtime admits, on a timeline that holds no world', () => {
+  const HTML = String(SAMPLE.liveScene.html);
+  const ASCII = new TextEncoder().encode(HTML);
+  const BOM_HTML = new Uint8Array([0xef, 0xbb, 0xbf, ...ASCII]);
+
+  type Variant = { entry: string; entryFields?: Record<string, unknown>; html?: Uint8Array };
+
+  /** The managed pair as Runtime holds it: the HTML entry object, and the package JSON that names it. */
+  async function storePair(variant: Variant) {
+    const storage = makeStorage();
+    const html = variant.html ?? ASCII;
+    const entryObject = await storage.ingest(html, 'text/html', 'entry.html');
+    const entry: Record<string, unknown> = {
+      object_id: entryObject.object_id, digest: entryObject.digest, media_type: 'text/html', size: entryObject.size,
+      ...variant.entryFields,
+    };
+    // Runtime stores what it was handed: an absent filename is simply not a key.
+    for (const key of Object.keys(entry)) if (entry[key] === undefined) delete entry[key];
+    const packageObject = await storage.ingest(new TextEncoder().encode(JSON.stringify({
+      manifest: { formatVersion: 1, entry: variant.entry, duration: DURATION, authoredFps: parsed.manifest.authoredFps },
+      entry,
+      assets: [],
+    })), 'application/json', 'scene.package.json');
+    return {
+      storage,
+      // The world the project keeps for every timeline: the managed package object and its revision.
+      library: [{
+        objectId: packageObject.object_id, revision: packageObject.digest, name: 'Persisted world',
+        duration: DURATION, authoredFps: parsed.manifest.authoredFps, events: [], shots: [],
+      }],
+      packageDigest: packageObject.digest,
+    };
+  }
+
+  const BOM_VARIANT: Variant = { entry: 'scene.html', entryFields: { filename: 'scene.html' }, html: BOM_HTML };
+  const VARIANTS: Array<[string, Variant]> = [
+    ['a null filename', { entry: 'scene.html', entryFields: { filename: null } }],
+    ['an absent filename', { entry: 'scene.html', entryFields: { filename: undefined } }],
+    ['a filename recorded away from the manifest entry path', { entry: 'src/index.html', entryFields: { filename: 'index.html' } }],
+    ['a Unicode entry name', { entry: 'szene-é.html', entryFields: { filename: 'szene-é.html' } }],
+    ['HTML that starts with a UTF-8 byte order mark', BOM_VARIANT],
+  ];
+
+  it.each(VARIANTS)('displays and acknowledges a frame of a managed pair with %s', async (_label, variant) => {
+    const { storage, library, packageDigest } = await storePair(variant);
+    const t = transport();
+    const context = makeContext({ timelineId: 't2', clips: [], library, storage });
+    const view = mount(context);
+
+    // The world cannot come from the timeline: it is empty, so this is the project library's managed pair.
+    const iframe = await t.iframe(view.container);
+    expect(t.messages(iframe)[0].revision).toBe(packageDigest);
+    t.initialize(iframe);
+    await waitFor(() => expect(t.renders(iframe).length).toBeGreaterThan(0));
+
+    const render = t.renders(iframe).at(-1)!;
+    expect(render).toMatchObject({ sourceTime: 0 });
+    expect(t.ack(iframe)).toBe(true);
+    // Inside one async act, so the frame the panel sends next has settled before the test ends.
+    await act(async () => { advance(6); });
+
+    // The acknowledged frame is what the surface displays, and the host is not waiting on another one.
+    expect(surfaceOf(view)).toHaveAttribute('data-source-time', render.sourceTime!.toFixed(3));
+    expect(surfaceOf(view)).toHaveAttribute('data-phase', 'ready');
+    expect(t.ack(iframe)).toBe(false);
+    expect(context.report).not.toHaveBeenCalled();
+  });
+
+  it('keeps the exact bytes of a leading byte order mark, so the surface can verify what Runtime stored', async () => {
+    const { storage, packageDigest } = await storePair(BOM_VARIANT);
+
+    const { liveScene } = await loadLiveSceneSource(storage, packageDigest, packageDigest);
+
+    expect(String(liveScene.html).charCodeAt(0)).toBe(0xfeff);
+    expect(await sha256(new TextEncoder().encode(String(liveScene.html)))).toBe(await sha256(BOM_HTML));
   });
 });

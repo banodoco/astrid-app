@@ -41,6 +41,13 @@ export interface PreparedMediaImport {
 }
 
 export interface MediaImportOptions {
+  /**
+   * The caller's own operation id. A retry that sends this id with the same
+   * request replays the import it already made instead of adding the bytes
+   * again; the same id with different bytes or details is refused. Omitted,
+   * the App makes one id per call, as it always has.
+   */
+  importOperationId?: string;
   filename?: string;
   mediaType?: string;
   expectedDigest?: string;
@@ -63,6 +70,20 @@ export function assertRuntimeMediaImportSize(file: Pick<File, 'name' | 'size'>):
 
   throw new Error(
     `${file.name} exceeds the Workspace Runtime media limit of 5 GiB`,
+  );
+}
+
+/** Runtime's operation-key grammar, mirrored from its `IDEMPOTENCY_KEY_RE`. */
+const RUNTIME_MEDIA_IMPORT_OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,255}$/;
+
+export function assertRuntimeMediaImportOperationId(importOperationId: string): void {
+  if (RUNTIME_MEDIA_IMPORT_OPERATION_ID.test(importOperationId)) {
+    return;
+  }
+
+  throw new Error(
+    `Media import operation id "${importOperationId}" is not one Workspace Runtime accepts: `
+    + 'it must start with a letter or digit and use at most 256 of A-Z a-z 0-9 . _ ~ -',
   );
 }
 

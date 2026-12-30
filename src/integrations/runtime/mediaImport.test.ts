@@ -46,8 +46,15 @@ function receipt(key: string) {
   };
 }
 
+/**
+ * A Runtime that keeps one import per operation id, as the real one does: a
+ * repeat of the same request replays the recorded result, and the same id with
+ * different bytes or details is refused with 409.
+ */
 function createTransport(options: {
   lostAck?: boolean;
+  /** Later requests never reach the host, but earlier ones stay recorded. */
+  offlineAfterFirstImport?: boolean;
   assetId?: string;
   importedProject?: string;
   selection?: Partial<{
@@ -59,6 +66,7 @@ function createTransport(options: {
   }>;
 } = {}) {
   const requests: Array<{ method: string; path: string; headers: Record<string, string>; body?: RequestBody }> = [];
+  const imports = new Map<string, { request: string; result: Record<string, unknown> }>();
   let importPostCount = 0;
   const assetId = options.assetId ?? ASSET_ID;
   const completed = {
@@ -86,13 +94,38 @@ function createTransport(options: {
       expect(headers['Idempotency-Key']).toBeTruthy();
       expect(headers['Content-Type']).toBe('video/mp4');
       expect(headers['X-Original-Name']).toBe('clip.mp4');
-      expect(headers['X-Media-Duration-Seconds']).toBe('2.5');
+      if (options.offlineAfterFirstImport && importPostCount > 1) throw new Error('network unreachable');
+      if (!(body instanceof Blob)) throw new Error('media import body must be bytes');
+      const operationId = headers['Idempotency-Key']!;
+      const request = JSON.stringify({
+        size: body.size,
+        duration: headers['X-Media-Duration-Seconds'] ?? null,
+        width: headers['X-Media-Width'] ?? null,
+        height: headers['X-Media-Height'] ?? null,
+      });
+      const recorded = imports.get(operationId);
+      if (recorded && recorded.request !== request) {
+        return {
+          status: 409,
+          headers: {},
+          body: json({ code: 'conflict', message: 'idempotency key was already used with different input' }),
+        };
+      }
+      const result = recorded?.result ?? {
+        ...completed,
+        import_operation_id: operationId,
+        entry: { ...completed.entry, size: body.size },
+      };
+      imports.set(operationId, { request, result });
       if (options.lostAck && importPostCount === 1) throw new Error('response lost after commit');
-      const result = { ...completed, import_operation_id: headers['Idempotency-Key']! };
-      return { status: 201, headers: {}, body: json({ data: result, receipt: receipt(headers['Idempotency-Key']!) }) };
+      return { status: 201, headers: {}, body: json({ data: result, receipt: receipt(operationId) }) };
     }
     if (method === 'GET' && path.startsWith(`/v1/projects/${PROJECT_ID}/media-imports/`)) {
-      return { status: 200, headers: {}, body: json({ ...completed, import_operation_id: path.split('/').at(-1) }) };
+      const recorded = imports.get(path.split('/').at(-1)!);
+      if (!recorded) {
+        return { status: 404, headers: {}, body: json({ code: 'not_found', message: 'media import operation not found' }) };
+      }
+      return { status: 200, headers: {}, body: json(recorded.result) };
     }
     if (method === 'GET' && path.startsWith(`/v1/projects/${PROJECT_ID}/media-selection?`)) {
       return {
@@ -111,7 +144,13 @@ function createTransport(options: {
     throw new Error(`unexpected ${method} ${path}`);
   };
 
-  return { transport, requests, get importPostCount() { return importPostCount; } };
+  return {
+    transport,
+    requests,
+    get importPostCount() { return importPostCount; },
+    /** Imports the host actually recorded; a replayed request adds none. */
+    get storedImportCount() { return imports.size; },
+  };
 }
 
 describe('Runtime media import adapter', () => {
@@ -176,6 +215,90 @@ describe('Runtime media import adapter', () => {
     expect(fixture.requests.filter((request) => request.path.includes('/media-selection?'))).toHaveLength(1);
     expect(localStorage.getItem(`astrid.runtime.media-import.v1:${PROJECT_ID}:${prepared.importOperationId}`)).toContain(prepared.importOperationId);
     expect(fixture.requests.filter((request) => request.path.includes('/generations') || request.path.includes('/variants'))).toHaveLength(0);
+    const [importRequest] = fixture.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/media-imports'));
+    expect(importRequest?.headers['X-Media-Duration-Seconds']).toBe('2.5');
+  });
+
+  it('replays the caller-supplied operation id instead of importing the bytes twice', async () => {
+    const fixture = createTransport();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' });
+
+    const first = await provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 });
+    const retry = await provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 });
+
+    const importKeys = fixture.requests
+      .filter((request) => request.method === 'POST' && request.path.endsWith('/media-imports'))
+      .map((request) => request.headers['Idempotency-Key']);
+    expect(importKeys).toEqual(['take-3', 'take-3']);
+    expect(fixture.storedImportCount).toBe(1);
+    expect(retry).toMatchObject({
+      importOperationId: 'take-3',
+      generationId: first.generationId,
+      variantId: first.variantId,
+      assetId: first.assetId,
+    });
+  });
+
+  it('refuses a repeated operation id whose details differ, even when the first import finished', async () => {
+    const fixture = createTransport();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' });
+
+    const first = await provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 });
+
+    await expect(provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 4 }))
+      .rejects.toThrow('idempotency key was already used with different input');
+    expect(fixture.storedImportCount).toBe(1);
+    expect(first.assetId).toBe(ASSET_ID);
+  });
+
+  it('never mistakes the media another upload recorded under this id for these bytes', async () => {
+    const fixture = createTransport({ offlineAfterFirstImport: true });
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+
+    const first = await provider.prepareMediaImport(
+      new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' }),
+      { importOperationId: 'take-3' },
+    );
+
+    // The retry's request never reaches the host, and the lookup finds the
+    // finished import of the earlier bytes: these bytes are not that media.
+    await expect(provider.prepareMediaImport(
+      new File([new Uint8Array([1, 2, 3, 4, 5])], 'clip.mp4', { type: 'video/mp4' }),
+      { importOperationId: 'take-3' },
+    )).rejects.toThrow('Workspace Runtime import take-3 already holds different media (size is 4, not 5)');
+    expect(fixture.storedImportCount).toBe(1);
+    expect(first.assetId).toBe(ASSET_ID);
+  });
+
+  it('refuses an operation id Runtime would reject before the bytes are sent', async () => {
+    const fixture = createTransport();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+
+    await expect(provider.prepareMediaImport(
+      new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' }),
+      { importOperationId: 'take:3' },
+    )).rejects.toThrow('Media import operation id "take:3" is not one Workspace Runtime accepts');
+    expect(fixture.importPostCount).toBe(0);
+    expect(localStorage.getItem(`astrid.runtime.media-import.v1:${PROJECT_ID}:take:3`)).toBeNull();
+  });
+
+  it('makes its own operation id when the caller has none', async () => {
+    const fixture = createTransport();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' });
+
+    const first = await provider.prepareMediaImport(file);
+    const second = await provider.prepareMediaImport(file);
+
+    const importKeys = fixture.requests
+      .filter((request) => request.method === 'POST' && request.path.endsWith('/media-imports'))
+      .map((request) => request.headers['Idempotency-Key']);
+    expect(importKeys).toHaveLength(2);
+    expect(importKeys[0]).not.toBe(importKeys[1]);
+    expect(first.importOperationId).toBe(importKeys[0]);
+    expect(fixture.storedImportCount).toBe(2);
   });
 
   it('leaves a legacy preparation unqualified without refreshing its selection', async () => {

@@ -50,6 +50,7 @@ import type {
 import type { GenerationRow } from '@/domains/generation/types/index.ts';
 import type { TimelineInspectionResult, Transport } from './generated.ts';
 import {
+  assertRuntimeMediaImportOperationId,
   assertRuntimeMediaImportSize,
   type AssetResolveRequest,
   type AssetUploadRequest,
@@ -1402,6 +1403,8 @@ export class RuntimeDataProvider implements DataProvider {
    * Settle local image/video bytes in Runtime's host-owned catalog boundary.
    * The operation key is persisted before the request so a lost response can
    * be recovered with Runtime's operation lookup without re-importing bytes.
+   * A caller-supplied `importOperationId` is used as given, so a retry after a
+   * crash or a lost reply asks Runtime for the very same operation.
    */
   async prepareMediaImport(
     file: File,
@@ -1416,7 +1419,8 @@ export class RuntimeDataProvider implements DataProvider {
     captureNativeSelection: boolean,
   ): Promise<PreparedMediaImport> {
     assertRuntimeMediaImportSize(file);
-    const importOperationId = generateUUID();
+    const importOperationId = options.importOperationId ?? generateUUID();
+    assertRuntimeMediaImportOperationId(importOperationId);
     const mediaType = options.mediaType ?? file.type;
     const filename = options.filename ?? file.name;
     persistMediaImportOperation(this.projectId, importOperationId, { filename, mediaType });
@@ -1436,6 +1440,9 @@ export class RuntimeDataProvider implements DataProvider {
         options.durationSeconds,
       );
     } catch (firstError) {
+      // Runtime refuses a repeated operation id whose request differs rather
+      // than replaying it, so a 409 here is a refusal, never a lost reply.
+      if (firstError instanceof ApiError && firstError.status === 409) throw firstError;
       imported = await recoverMediaImportAfterLostAck(
         this.client,
         this.projectId,
@@ -1445,6 +1452,7 @@ export class RuntimeDataProvider implements DataProvider {
         importOperationId,
         options,
         firstError,
+        file.size,
       );
     }
 
@@ -1771,6 +1779,45 @@ function persistMediaImportOperation(
   }
 }
 
+/**
+ * Why the import Runtime recorded for this operation id is not the request
+ * being made. Runtime keeps one import per operation id, so an id that already
+ * belongs to other media must never stand in for these bytes.
+ */
+function mediaImportRequestMismatch(
+  imported: MediaImport,
+  request: {
+    projectId: string;
+    importOperationId: string;
+    mediaType: string;
+    filename: string;
+    byteSize: number;
+    options: MediaImportOptions;
+  },
+): string | null {
+  const declared: Array<[string, unknown, unknown]> = [
+    ['project', imported.project, request.projectId],
+    ['operation id', imported.import_operation_id, request.importOperationId],
+    ['media type', imported.entry.media_type, request.mediaType],
+    ['name', imported.entry.filename, request.filename],
+    ['size', imported.entry.size, request.byteSize],
+  ];
+  const { options } = request;
+  if (options.durationSeconds !== undefined) declared.push(['length', imported.duration_seconds ?? null, options.durationSeconds]);
+  if (options.width !== undefined) declared.push(['width', imported.width ?? null, options.width]);
+  if (options.height !== undefined) declared.push(['height', imported.height ?? null, options.height]);
+  if (options.expectedDigest !== undefined) {
+    declared.push([
+      'media',
+      `sha256:${imported.asset_id.replace(/^sha256:/, '')}`,
+      `sha256:${options.expectedDigest.replace(/^sha256:/, '')}`,
+    ]);
+  }
+
+  const differing = declared.find(([, recorded, asked]) => recorded !== asked);
+  return differing ? `${differing[0]} is ${String(differing[1])}, not ${String(differing[2])}` : null;
+}
+
 async function recoverMediaImportAfterLostAck(
   client: AstridRuntimeClient,
   projectId: string,
@@ -1780,28 +1827,48 @@ async function recoverMediaImportAfterLostAck(
   importOperationId: string,
   options: MediaImportOptions,
   firstError: unknown,
+  byteSize: number,
 ): Promise<MediaImport> {
+  let recovered: MediaImport;
   try {
-    const recovered = await client.getProjectMediaImport(projectId, importOperationId);
-    if (recovered.status === 'completed') return recovered;
-
-    // A durable pending object means ingestion succeeded but the ACK was lost
-    // before catalog settlement. Replaying the same caller key asks Runtime to
-    // finish that exact operation; it cannot create a second object or pair.
-    return await client.importProjectMedia(
-      projectId,
-      data,
-      mediaType,
-      importOperationId,
-      filename,
-      options.expectedDigest,
-      options.width,
-      options.height,
-      options.durationSeconds,
-    );
-  } catch (recoveryError) {
-    throw firstError instanceof Error ? firstError : recoveryError;
+    recovered = await client.getProjectMediaImport(projectId, importOperationId);
+  } catch (lookupError) {
+    // Nothing was recorded to recover, so report the failure that started this.
+    throw firstError instanceof Error ? firstError : lookupError;
   }
+
+  if (recovered.status === 'completed') {
+    const mismatch = mediaImportRequestMismatch(recovered, {
+      projectId,
+      importOperationId,
+      mediaType,
+      filename,
+      byteSize,
+      options,
+    });
+    if (mismatch) {
+      throw new Error(
+        `Workspace Runtime import ${importOperationId} already holds different media `
+        + `(${mismatch}); these bytes were not imported`,
+      );
+    }
+    return recovered;
+  }
+
+  // A durable pending object means ingestion succeeded but the ACK was lost
+  // before catalog settlement. Replaying the same caller key asks Runtime to
+  // finish that exact operation; it cannot create a second object or pair.
+  return await client.importProjectMedia(
+    projectId,
+    data,
+    mediaType,
+    importOperationId,
+    filename,
+    options.expectedDigest,
+    options.width,
+    options.height,
+    options.durationSeconds,
+  );
 }
 
 async function toPreparedMediaImport(

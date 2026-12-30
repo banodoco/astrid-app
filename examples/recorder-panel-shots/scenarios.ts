@@ -168,6 +168,8 @@ function scriptChangedElsewhere(): Script {
 }
 
 export interface Scenario {
+  /** True when the pack runs as it does in the editor, with its real engine and the browser's own devices. */
+  readonly live?: boolean;
   /** Put the project in the state this shot starts from, before the panel is mounted. */
   readonly seed?: (documents: FakeDocuments) => void;
   /** Drive the panel to the state this shot is of. */
@@ -179,6 +181,19 @@ function seeded(documents: FakeDocuments): void {
 }
 
 export const SCENARIOS: Readonly<Record<string, Scenario>> = {
+  /**
+   * The panel as the editor runs it, with the pack's real recording engine, IndexedDB,
+   * Web Locks and MediaRecorder. Only the documents surface and the editor's Stop bar are
+   * stand-ins. The proof script drives it with Chromium's own fake camera and microphone.
+   */
+  live: {
+    live: true,
+    seed: seeded,
+    async drive() {
+      await waitFor(SCRIPT_VIEW);
+    },
+  },
+
   /** Nothing written down yet: the two ways to write a script. */
   empty: {
     async drive() {

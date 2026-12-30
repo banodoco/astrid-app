@@ -33,6 +33,30 @@ const FULLSCREEN_FRAME = '[data-panel-fullscreen-frame]';
 
 type Renderer = (props: PanelRenderProps) => unknown;
 
+/**
+ * The editor's pending-work service, as far as a recording needs it: work that is
+ * begun is listed until it ends, and `window.__pendingWork` lets the proof press the
+ * Stop the editor's bar would show.
+ */
+function editorPendingWork() {
+  const open = new Set<{ status: string; stop: () => void | Promise<void> }>();
+  Object.assign(window, {
+    __pendingWork: {
+      statuses: () => [...open].map((work) => work.status),
+      stop: (status: string) => [...open].reverse().find((work) => work.status === status)?.stop(),
+    },
+  });
+  return {
+    report: () => undefined,
+    begin(work: { status: string; stop: () => void | Promise<void> }) {
+      open.add(work);
+      return () => {
+        open.delete(work);
+      };
+    },
+  };
+}
+
 interface Hosted {
   /** Enter the host's own full-screen frame, from the panel's control. */
   fullscreen(): Promise<void>;
@@ -43,7 +67,11 @@ interface Hosted {
  * does: the manifest names the render id, activation binds it, and the host
  * renders whatever was bound.
  */
-function host(container: HTMLElement, scenarioSeed: ((documents: FakeDocuments) => void) | undefined): Hosted {
+function host(
+  container: HTMLElement,
+  scenarioSeed: ((documents: FakeDocuments) => void) | undefined,
+  live: boolean,
+): Hosted {
   const documents = fakeDocuments({ projectId: 'project-1' });
   scenarioSeed?.(documents);
   publishDocuments(documents);
@@ -63,6 +91,8 @@ function host(container: HTMLElement, scenarioSeed: ((documents: FakeDocuments) 
     creative: {
       documents,
       reader: { snapshot: () => ({ projectId: 'project-1' }) },
+      // A live scenario records for real, so the editor's Stop bar has to be there to register with.
+      ...(live ? { pendingWork: editorPendingWork() } : {}),
     },
   } as unknown as ExtensionContext;
   recorderExtension.activate?.(context);
@@ -86,6 +116,8 @@ function host(container: HTMLElement, scenarioSeed: ((documents: FakeDocuments) 
       createElement(ExtensionPanelHost, {
         panels: [panel],
         visiblePanelKeys: new Set([PANEL_KEY]),
+        // The editor says who is signed in and which project is open; a live scenario needs it to keep takes.
+        ...(live ? { scope: { person: 'person-1', workspace: 'workspace-1', project: 'project-1' } } : {}),
         fullscreenPanelKey,
         onFullscreenPanelKeyChange: (key) => draw(key),
       }),
@@ -113,7 +145,7 @@ async function run(): Promise<void> {
   const sidebar = document.getElementById('sidebar');
   if (sidebar === null) throw new Error('the shots page has no #sidebar to mount the panel in');
 
-  const mounted = host(sidebar, scenario.seed);
+  const mounted = host(sidebar, scenario.seed, scenario.live === true);
   await waitFor(PANEL);
   await scenario.drive();
   if (query.get('fullscreen') === '1') await mounted.fullscreen();

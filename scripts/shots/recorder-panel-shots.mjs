@@ -14,18 +14,19 @@
  *   npx vite build --config examples/recorder-panel-shots/vite.config.ts && \
  *   ASTRID_CHECKOUT=/path/to/astrid-agent node scripts/shots/recorder-panel-shots.mjs
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { previewServer } from './previewServer.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const configPath = path.join(repoRoot, 'examples/recorder-panel-shots/vite.config.ts');
-const viteBin = path.join(repoRoot, 'node_modules/vite/bin/vite.js');
 const outDir = process.env.SHOTS_OUT_DIR?.trim() || path.join(repoRoot, 'artifacts/recorder-panel-shots');
 const port = Number(process.env.SHOTS_PORT?.trim() || 4321);
-const origin = `http://127.0.0.1:${port}`;
+const preview = previewServer({ repoRoot, configPath, port });
+const origin = preview.origin;
 
 /** A sidebar, as the docked panel gets it, and the host's full-screen frame. */
 const SIDEBAR = { width: 320, height: 800 };
@@ -87,61 +88,6 @@ async function measureOverflow(page) {
   });
 }
 
-async function serverReady(deadlineMs, logPath) {
-  const deadline = Date.now() + deadlineMs;
-  for (;;) {
-    try {
-      const response = await fetch(`${origin}/`);
-      if (response.ok) return;
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`the shot page never answered on ${origin}\n${readTail(logPath)}`);
-    }
-    await settle(250);
-  }
-}
-
-/**
- * The preview server, in its own process group with its output in a file: the
- * step that runs this script must end when the script does, and a server left
- * holding the step's own output stream keeps a hosted job alive until its limit.
- */
-function startServer(logPath) {
-  const log = fs.openSync(logPath, 'w');
-  const server = spawn(
-    process.execPath,
-    [viteBin, 'preview', '--config', configPath, '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-    { cwd: repoRoot, env: process.env, stdio: ['ignore', log, log], detached: true },
-  );
-  server.unref();
-  return server;
-}
-
-function stopServer(server) {
-  if (server.pid === undefined) return;
-  for (const signal of ['SIGTERM', 'SIGKILL']) {
-    try {
-      process.kill(-server.pid, signal);
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
-function readTail(file, lines = 20) {
-  try {
-    return fs.readFileSync(file, 'utf8').split('\n').slice(-lines).join('\n');
-  } catch {
-    return '(no server log)';
-  }
-}
-
-function settle(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
 /** The Agent commit the shots show, so the images carry their provenance. */
 function agentCommit() {
   const checkout = process.env.ASTRID_CHECKOUT?.trim();
@@ -152,7 +98,7 @@ function agentCommit() {
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const logPath = path.join(outDir, 'preview.log');
-  const server = startServer(logPath);
+  const server = preview.start(logPath);
   const shots = [
     ...SIDEBAR_SHOTS.map((shot) => ({ ...shot, viewport: SIDEBAR, fullscreen: false })),
     ...SIDEBAR_SHOTS.filter((shot) => FULL_SCREEN_SHOTS.includes(shot.scenario)).map((shot) => ({
@@ -167,7 +113,7 @@ async function main() {
   const texts = [];
   const browser = await chromium.launch();
   try {
-    await serverReady(60_000, logPath);
+    await preview.ready(60_000, logPath);
     for (const theme of THEMES) {
       for (const shot of shots) {
         const size = shot.fullscreen ? 'fullscreen' : 'sidebar';
@@ -209,7 +155,7 @@ async function main() {
     }
   } finally {
     await browser.close();
-    stopServer(server);
+    preview.stop(server);
   }
 
   const commit = agentCommit();

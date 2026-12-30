@@ -1,10 +1,11 @@
 # Screenshots of the Recorder panel, taken on a hosted runner, so the panel can be
-# judged without building it. Nothing here deploys or publishes anything: one
+# judged without building it, and the panel recording in a real Chromium with its
+# fake camera and microphone, so the recording can be checked without a camera. Nothing here deploys or publishes anything: one
 # Chromium, one artifact of PNGs, read-only permissions.
 #
 # The panel is the Agent's own pack, so the run photographs one Agent commit. On a
-# push to this branch that is `task/156/RP-11-shots`, the Agent branch holding the
-# pack under review. Re-run against a newer Agent commit with one command:
+# push to this branch that is `task/156/RP-12`, the Agent branch holding the pack
+# under review. Re-run against a newer Agent commit with one command:
 #
 #   gh workflow run recorder-panel-shots.yml --repo banodoco/astrid-app \
 #     --ref task/156/shots -f agent_ref=<full astrid-agent commit or ref>
@@ -18,7 +19,13 @@ on:
       agent_ref:
         description: banodoco/astrid-agent commit or ref the shots are taken from
         required: false
-        default: task/156/RP-11-shots
+        default: task/156/RP-12
+      which:
+        description: What to run
+        required: false
+        type: choice
+        options: [all, shots, live]
+        default: all
 
 permissions:
   contents: read
@@ -41,7 +48,7 @@ jobs:
         env:
           AGENT_REF: ${{ inputs.agent_ref }}
         run: |
-          ref="${AGENT_REF:-task/156/RP-11-shots}"
+          ref="${AGENT_REF:-task/156/RP-12}"
           git init -q astrid-agent
           git -C astrid-agent remote add origin https://github.com/banodoco/astrid-agent.git
           git -C astrid-agent fetch -q --depth 1 origin "$ref"
@@ -56,7 +63,11 @@ jobs:
       - name: Build the shots page
         run: npx vite build --config examples/recorder-panel-shots/vite.config.ts
       - name: Take the shots
+        if: inputs.which != 'live'
         run: node scripts/shots/recorder-panel-shots.mjs
+      - name: Record in Chromium, with its own camera and microphone
+        if: always() && inputs.which != 'shots'
+        run: node scripts/shots/recorder-live-proof.mjs
       - name: Upload the screenshots
         if: always()
         uses: actions/upload-artifact@v4

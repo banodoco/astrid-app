@@ -407,7 +407,7 @@ function shellElement(
             }}
           />
         )}
-        renderGallery={() => <GenerationsPane hosted />}
+        renderGallery={() => <GenerationsPane />}
       />
     </TimelineStoreProvider>
   );

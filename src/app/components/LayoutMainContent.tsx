@@ -28,9 +28,9 @@ export function LayoutMainContent(props: LayoutMainContentProps) {
   const isShotsPaneLocked = usePanesStore((state) => state.isShotsPaneLocked);
   const shotsPaneWidth = usePanesStore((state) => state.shotsPaneWidth);
   const isGenerationsPaneLocked = usePanesStore((state) => state.isGenerationsPaneLocked);
-  const isGenerationsPaneOpen = usePanesStore((state) => state.isGenerationsPaneOpen);
   const effectiveGenerationsPaneHeight = usePanesStore((state) => state.effectiveGenerationsPaneHeight);
-  // A page that hosts the pane entry points gets the gallery as a sheet over it, not a pane that pushes it up.
+  // Like the Tasks pane, the gallery reserves page space only while locked; merely open (hovered or tapped open) it
+  // slides over the page. A page that hosts the pane entry points gets the gallery as a sheet over it, never pushed up.
   const paneControlsHosted = usePaneControlsHosted();
   const { header, globalHeaderContent } = useHeaderState();
   const { isSm, isMd, isLg, isXl, is2Xl, contentWidth, contentHeight } = useViewportResponsive();
@@ -49,7 +49,7 @@ export function LayoutMainContent(props: LayoutMainContentProps) {
     paddingTop: isEditorPaneLocked && isVideoEditorShellActive ? `${effectiveEditorPaneHeight}px` : '0px',
     paddingBottom: isMobileSplitView || isImageGenerationPage || paneControlsHosted
       ? '0px'
-      : ((isGenerationsPaneLocked || isGenerationsPaneOpen) ? `${effectiveGenerationsPaneHeight}px` : '0px'),
+      : (isGenerationsPaneLocked ? `${effectiveGenerationsPaneHeight}px` : '0px'),
     '--content-width': `${contentWidth}px`,
     '--content-height': `${contentHeight}px`,
     '--content-sm': isSm ? '1' : '0',

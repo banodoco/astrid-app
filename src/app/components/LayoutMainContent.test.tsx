@@ -235,32 +235,39 @@ describe('LayoutMainContent', () => {
     });
   });
 
-  it('reserves the bottom strip for an open gallery that the editor hosts, because the pane is drawn in that strip', () => {
+  it('reserves the bottom strip for a locked gallery the editor hosts, but lets an unlocked open gallery overlay', () => {
     useVideoEditorRouteStateMock.mockReturnValue({
       isEditorRoute: true,
       isVideoEditorShellActive: true,
     });
+    // The editor's panel host owns the gallery's lifecycle; the pane it hosts is
+    // still the viewport-fixed bottom pane, so the same rules apply to it.
+    let release: () => void = () => {};
+    act(() => {
+      release = acquireGalleryPaneHost();
+    });
+
+    // Open but unlocked: slides over the editor like the Tasks pane, no push.
     panesState.state = {
       ...defaultPanesState,
       isGenerationsPaneLocked: false,
       isGenerationsPaneOpen: true,
       effectiveGenerationsPaneHeight: 180,
     };
-    // The editor's panel host owns the gallery's lifecycle; the pane it hosts is
-    // still the viewport-fixed bottom pane, so the strip stays reserved for it.
-    let release: () => void = () => {};
-    act(() => {
-      release = acquireGalleryPaneHost();
-    });
+    const open = render(<LayoutMainContent isMobileSplitView={false} />);
+    expect(open.container.querySelector('.content-container')).toHaveStyle({ paddingBottom: '0px' });
+    open.unmount();
 
-    const { container } = render(
-      <LayoutMainContent isMobileSplitView={false} />
-    );
+    // Locked: the strip is reserved for the pane.
+    panesState.state = {
+      ...defaultPanesState,
+      isGenerationsPaneLocked: true,
+      isGenerationsPaneOpen: true,
+      effectiveGenerationsPaneHeight: 180,
+    };
+    const locked = render(<LayoutMainContent isMobileSplitView={false} />);
     act(() => release());
-
-    expect(container.querySelector('.content-container')).toHaveStyle({
-      paddingBottom: '180px',
-    });
+    expect(locked.container.querySelector('.content-container')).toHaveStyle({ paddingBottom: '180px' });
   });
 
   it('keeps bottom padding at zero in the video editor shell when the generations pane is closed', () => {

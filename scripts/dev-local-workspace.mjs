@@ -178,7 +178,35 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
   if (!runtimeCliChild) void cleanup(signal).catch((error) => fail(CANT_START, error.message));
 });
 
+const LAUNCHER_USAGE = `Usage: npm run dev:local -- [options]
+
+Start the local Astrid App against an Astrid workspace.
+
+Options:
+  --data-root <path>       Workspace data root (default: ASTRID_RUNTIME_DATA_ROOT, else ~/Astrid)
+  --runtime <path>         Runtime checkout to run
+  --astrid <path>          Agent checkout the Runtime serves
+  --source-manifest <path> Source-install manifest pinning the agent checkout
+  --check                  Verify the workspace and report, starting nothing
+  --build                  Rebuild the App and stop
+  --preview --preview-dir <directory>  Serve an already emitted App build
+  --paired                 Pair this App with a relay origin
+  --reset-pairing          Drop the stored pairing before starting
+  --acp                    Start the agent chat service
+  --hosted-origin <origin> Exact HTTPS origin for a hosted door (or 'off')
+  --verbose                Print technical details (or ASTRID_VERBOSE=1)
+  -h, --help               Print this help and stop`;
+
+// Help answers before anything is loaded, resolved or validated: someone asking what the
+// launcher takes should not need a working workspace, a Runtime checkout or a data root first.
+function helpRequested() {
+  if (!process.argv.slice(2).some((argument) => argument === '--help' || argument === '-h')) return false;
+  console.log(LAUNCHER_USAGE);
+  return true;
+}
+
 async function main() {
+if (helpRequested()) exit(0);
 let launcherOptions;
 try {
   loadLocalRuntimeEnvironment(process.cwd(), process.env);

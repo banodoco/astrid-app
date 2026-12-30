@@ -124,6 +124,10 @@ import type {
   HostGenerationProvenance,
   ManifestCrossReferenceResult,
   NormalizeFamilyInput,
+  PanelMediaImportProgress,
+  PanelMediaImportRequest,
+  PanelMediaImportResult,
+  PanelVideoAdapter,
   RenderBlocker,
   RenderBlockerReason,
   RenderCapability,
@@ -147,6 +151,7 @@ import type {
   CreativeAssetReadSurface,
   CreativeDocumentPage,
   CreativeProjectDocument,
+  ExtensionPendingWork,
   ExtensionPendingWorkService,
   ExtensionPendingWorkState,
   ProjectDocumentSurface,
@@ -234,6 +239,24 @@ const exampleProjectReqs: ProjectExtensionRequirements = {
   requirements: [exampleProjectReq],
 };
 
+/**
+ * Demonstrate a recorder panel handing a captured take to the host: the panel
+ * names the media and its own operation id, watches the import's progress and
+ * keeps the stored media's digest. Nothing here touches the timeline.
+ */
+export async function importRecordedTake(
+  video: PanelVideoAdapter,
+  request: PanelMediaImportRequest,
+): Promise<PanelMediaImportResult | null> {
+  const progress: PanelMediaImportProgress[] = [];
+  const imported = await video.importMedia?.({
+    ...request,
+    onProgress: (state) => progress.push(state),
+  });
+  void progress;
+  return imported ?? null;
+}
+
 /** Demonstrate a host-rendered data-lane action descriptor. */
 export const exampleDataLaneAction: DataLaneActionDescriptor = {
   id: 'summarize-lane',
@@ -272,6 +295,10 @@ export async function demonstrateGenericEditorSurfaces(ctx: ExtensionContext): P
   const pendingWork: ExtensionPendingWorkService = ctx.creative.pendingWork;
   const pendingState: ExtensionPendingWorkState = { writing: false, unsaved: page.items.length > 0 };
   pendingWork.report(pendingState);
+  // Work in progress (a recording) holds navigation and shows a Stop outside the panel until ended.
+  const openWork: ExtensionPendingWork = { status: 'Recording', stop: () => undefined };
+  const endWork: () => void = pendingWork.begin(openWork);
+  endWork();
 
   const assets: CreativeAssetReadSurface = ctx.creative.assets;
   const assetMedia = assets.get('asset-1')?.media_id;

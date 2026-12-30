@@ -127,7 +127,11 @@ export function entryFor(url: URL, phase: WelcomePhase | null, localBuild = fals
   }
   if (phase === 'local') return 'local';
   // The installer's handoff resumes at connection; a local build has nothing to connect before its local setup.
-  if (url.searchParams.get('connect') === '1') return phase === 'complete' || phase === 'connection' || !localBuild ? 'connection' : 'local';
+  if (url.searchParams.get('connect') === '1') {
+    // A hosted connect link is a deliberate hosted connection; record it so a reload (the gate drops the flag) stays there.
+    if (!localBuild) writeWelcomeRunMode('hosted');
+    return phase === 'complete' || phase === 'connection' || !localBuild ? 'connection' : 'local';
+  }
   if (localBuild && phase === 'choose') return 'local';
   // Someone who chose to run Astrid on their computer never drifts into the hosted connection (and its permission question).
   if (!localBuild && phase === 'connection' && readWelcomeRunMode() === 'local') return 'local';

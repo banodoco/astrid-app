@@ -67,6 +67,8 @@ describe('welcome entry', () => {
     progress.writeWelcomeRunMode('local');
     expect(progress.entryFor(new URL('https://astrid.haus/tools/video-editor'), 'connection')).toBe('local');
     expect(progress.entryFor(new URL('https://astrid.haus/tools/video-editor?connect=1'), 'connection')).toBe('connection');
+    // The gate removes `connect` from the address; the reload must stay on the connection the link asked for.
+    expect(progress.entryFor(new URL('https://astrid.haus/tools/video-editor'), 'connection')).toBe('connection');
   });
 
   it.each(['/tools/video-editor?project=p&timeline=t#edit', '/tools/video-editor?entry=editor'])('a work link %s marks welcome complete so it is never answered with the demo', async target => {

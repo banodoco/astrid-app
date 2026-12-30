@@ -46,10 +46,9 @@ import { getTimelineLabelWidth } from '../../../src/tools/video-editor/lib/coord
 import { skipWhen } from '../support/declaredSkip.ts';
 import { calibrateRuler, PREVIEW_SURFACE, seekRulerToFrame, type RulerCalibration } from '../support/previewRuler.ts';
 import {
-  APP_ENTRY_ROUTE, commandOutboxes, createAstridCli, editFirstTrackName, expectConnected, firstTrackName, UI,
-  type AstridHostResult,
-} from './support/astrid.ts';
-import { test } from './support/app.ts';
+  APP_ENTRY_ROUTE, commandOutboxes, editFirstTrackName, expectConnected, firstTrackName, test, UI,
+} from './support/app.ts';
+import { AstridCli, type AstridHostResult } from './support/astrid.ts';
 import type { DirectHarness, RenderSeed } from './support/harness.ts';
 import { gridDifference, matches, MATCH, pictureGrid, type GridDifference, type PictureGrid, type Rect } from './support/pictures.ts';
 
@@ -317,9 +316,11 @@ test('TF-2.4 edit while generating: the seek figure and the edit saved while a r
 
   // (c) The App's own render. The capability is registered first: admission reads it (and its digest) from the Runtime's
   // catalog, so without a registered host there is no task at all — that is the registration, not the job.
-  const astrid = await createAstridCli(harness);
+  const astrid = await AstridCli.create(harness);
   const registration: AstridHostResult = await astrid.startHost({ render: true, register: true }).finished(REGISTER_CEILING_MS);
-  expect(registration.capability_id, `the host must register the capability the App admits: ${JSON.stringify(registration)}`).toBe(RENDER_CAPABILITY_ID);
+  // The pass reports the worker's own primary capability (`f2.marker`); `--render` installs the rendering pack beside it and
+  // the Runtime's catalog is where that shows, so the claim is asserted there rather than from this printout.
+  expect(registration.executor_id, `the host must register under the executor the Runtime knows: ${JSON.stringify(registration)}`).toBeTruthy();
   // The Runtime's own catalog row, as the App's admission reads it (`GET /v1/capabilities`): a capability that is listed but
   // not ready is an admission failure by name, never a slow render.
   const catalog = await harness.runtimeJson<{ items?: Array<{ capability_id?: string; status?: string; unavailable_reason?: string | null }> }>('GET', '/v1/capabilities?limit=200');

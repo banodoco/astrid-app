@@ -62,14 +62,17 @@ export function press(
 }
 
 /**
- * Hand a file to a file input, as the picker does: the field carries the file
- * and announces a change. The file list is put on the element itself, which is
- * what the pack's own tests do and what a browser's picker ends up leaving there.
+ * Hand a file to a file input, as the picker does: the field carries the file and
+ * announces a change. The file goes on through a real `DataTransfer`, so the field
+ * also *shows* the name it was given — a file list written onto the element would
+ * leave the field reading "No file chosen" while the panel already had the file.
  */
 export function chooseFile(selector: string, name: string, contents: string): void {
   const input = find(selector) as HTMLInputElement;
   const file = new File([contents], name, { type: 'application/json' });
-  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  input.files = transfer.files;
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 

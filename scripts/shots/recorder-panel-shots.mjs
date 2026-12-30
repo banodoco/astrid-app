@@ -164,6 +164,7 @@ async function main() {
 
   const written = [];
   const overflowing = [];
+  const texts = [];
   const browser = await chromium.launch();
   try {
     await serverReady(60_000, logPath);
@@ -195,6 +196,10 @@ async function main() {
           const findings = await measureOverflow(page);
           written.push(path.relative(repoRoot, file));
           overflowing.push(`== ${label}\n${findings.map((line) => `  ${line}`).join('\n')}`);
+          if (!shot.fullscreen) {
+            const reading = await page.evaluate((selector) => document.querySelector(selector)?.innerText ?? '', PANEL);
+            texts.push(`== ${label}\n${reading}`);
+          }
         } catch (error) {
           throw new Error(`${label}: ${error.message}${problems.length > 0 ? `\n  ${problems.join('\n  ')}` : ''}`);
         } finally {
@@ -213,6 +218,10 @@ async function main() {
     `astrid-agent ${commit}\n${written.length} screenshots\n${written.join('\n')}\n`,
   );
   fs.writeFileSync(
+    path.join(outDir, 'text.txt'),
+    `What each sidebar view reads, as text (astrid-agent ${commit}).\n\n${texts.join('\n\n')}\n`,
+  );
+  fs.writeFileSync(
     path.join(outDir, 'overflow.txt'),
     `What the page measured about itself, one block per shot (astrid-agent ${commit}).\n` +
       'A box is "cut" when its own overflow hides content, and "spills" when it reaches past the panel.\n\n' +
@@ -223,6 +232,7 @@ async function main() {
     1,
     `Recorder panel shots: ${written.length} images of astrid-agent ${commit} in ${outDir}\n` +
       written.map((file) => `  ${file}\n`).join('') +
+      `  ${path.relative(repoRoot, path.join(outDir, 'text.txt'))}\n` +
       `  ${path.relative(repoRoot, path.join(outDir, 'overflow.txt'))}\n`,
   );
   // The images are on disk; nothing this script started is needed any more.

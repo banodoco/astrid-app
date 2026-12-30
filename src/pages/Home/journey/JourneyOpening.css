@@ -118,9 +118,6 @@
      centre the orange ball has cleared its upper edge. Keep chat close to
      the strip so the legend has a surface underneath it when it opens. */
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
-    .astrid-editor-stage {
-      transition: background-color 240ms ease-out, border-color 240ms ease-out, box-shadow 240ms ease-out;
-    }
     .astrid-surface.astrid-player-surface {
       transition-duration: 850ms, 840ms, 460ms !important;
       transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
@@ -184,14 +181,6 @@
     }
   }
   .astrid-public-site[data-journey='1'][data-journey-from] {
-    /* The editor sits in front of the travelling plates. Bring back its
-       paper only once the gallery has gone under the timeline. */
-    .astrid-editor-stage {
-      transition:
-        background-color 330ms ease 335ms,
-        border-color 330ms ease 335ms,
-        box-shadow 330ms ease 335ms;
-    }
     .astrid-preview-transport-outlet {
       transition:
         scale 215ms var(--j-rise) 465ms,
@@ -203,6 +192,22 @@
 /* Release the cables first. Each note clears its nearest screen edge as
    a single piece, then retraces that path when the editor returns. */
 @media (prefers-reduced-motion: no-preference) {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
+    .astrid-editor-stage {
+      transition: background-color 240ms ease-out, border-color 240ms ease-out, box-shadow 240ms ease-out;
+    }
+  }
+  .astrid-public-site[data-journey='1'][data-journey-from] {
+    /* The editor sits in front of the travelling plates. Bring back its
+       paper only once the gallery has gone under the timeline. */
+    .astrid-editor-stage {
+      transition:
+        background-color 330ms ease 335ms,
+        border-color 330ms ease 335ms,
+        box-shadow 330ms ease 335ms;
+    }
+  }
+
   /* The travelling avatar occupies this exact socket until the editor
      has settled. Exchange the two discs on a single frame, at full size. */
   .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app'] {

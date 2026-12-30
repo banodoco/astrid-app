@@ -374,6 +374,53 @@ export function makeArtifactsDir(prefix) {
   return mkdtemp(`${tmpdir()}/${prefix}`);
 }
 
+/** The seeded timeline's current head revision id, as the fake Runtime's own list read reports it. */
+async function timelineHeadRevision(env) {
+  const response = await fetch(`${env.fakeOrigin}/v1/projects/${PROJECT_ID}/timelines`, {
+    headers: { Authorization: `Bearer ${env.token}` },
+  });
+  if (!response.ok) throw new Error(`fake Runtime timeline list returned HTTP ${response.status}`);
+  const { items } = await response.json();
+  const timeline = (items ?? []).find((item) => item.timeline_id === TIMELINE_SLUG || item.slug === TIMELINE_SLUG);
+  if (!timeline?.head_revision_id) throw new Error(`fake Runtime did not list ${TIMELINE_SLUG} with a head revision`);
+  return timeline.head_revision_id;
+}
+
+/**
+ * Serve the two Runtime reads the fake Runtime's fixture omits but the App's local
+ * save session asks for. Without them `withTimelineSaveReadiness`
+ * (`src/tools/video-editor/lib/timeline-editability.ts`) keeps every edit surface
+ * read-only, so a drag is refused (`timeline_read_only`) and measures nothing.
+ *
+ * The responses are the Runtime's own contract, not product behaviour — the same
+ * shapes the App's own save-session environment serves in
+ * `src/tools/video-editor/commands/__tests__/commitSessionEnvironment.ts`:
+ *   - `GET .../timelines/:t/commits?limit=50` → an empty history page carrying the head;
+ *   - `GET .../composition-revisions/:rev`    → the fixture revision plus the empty
+ *                                                dependency manifest a verified head carries.
+ * Every gesture, plan, commit and DOM read below is the App's own.
+ */
+export async function installRuntimeReadShims(page, env) {
+  const head = await timelineHeadRevision(env);
+  await page.route('**/api/runtime/v1/projects/*/timelines/*/commits*', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ items: [], next_cursor: null, head: { revision_id: head, publication_id: 'publication-current' } }),
+  }));
+  await page.route('**/api/runtime/v1/projects/*/timelines/*/composition-revisions/*', async (route) => {
+    const response = await route.fetch();
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      await route.fulfill({ response });
+      return;
+    }
+    body.dependency_manifest = { shots: [], internal_timelines: [], media: [], documents: [] };
+    await route.fulfill({ response, json: body });
+  });
+}
+
 /**
  * A ready-to-drive browser + page + editor, plus the boot handle, for a test's
  * `before`. `init(page)` runs once before the editor navigates, which is where a
@@ -386,6 +433,7 @@ export async function openVenue({ viewport = { width: 1600, height: 1000 }, init
   const browser = await chromium.launch({ args: BROWSER_ARGS });
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
+  await installRuntimeReadShims(page, env);
   if (init) await init(page);
   const opened = await openEditor(page, env.editorUrl);
   return {

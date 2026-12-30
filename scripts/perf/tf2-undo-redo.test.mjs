@@ -81,13 +81,36 @@ async function waitForLeft(page, target, startedAt) {
   return { reached: left !== null && Math.abs(left - target) <= EPSILON, left, ms };
 }
 
+/**
+ * Wait until the clip's own left edge stops changing, then return it. The App
+ * animates a dragged clip toward its new slot, so a fixed `settleMs` reads a
+ * mid-animation frame (0 px before the gesture registers, a partial px while it
+ * eases); this returns the settled edge the edit actually produced.
+ */
+async function waitForSettledLeft(page, { timeoutMs = 4_000, pollMs = 50, quietMs = 200 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let last = await leftOf(page);
+  let stableSince = Date.now();
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(pollMs);
+    const current = await leftOf(page);
+    if (current !== last) {
+      last = current;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= quietMs) {
+      break;
+    }
+  }
+  return last;
+}
+
 /** One undo/redo run: drag the clip, undo it, then redo it, timing both edges. */
 async function measureUndoRedo(page) {
   const parkedLeft = await leftOf(page);
   if (parkedLeft === null) throw new Error(`edit clip ${EDIT_CLIP} is not on the timeline`);
   const rect = await clipRect(page, EDIT_CLIP);
-  await dragElement(page, { x: rect.cx, y: rect.cy }, { x: rect.cx + DRAG_PX, y: rect.cy }, { steps: DRAG_STEPS, settleMs: 200 });
-  const movedLeft = await leftOf(page);
+  await dragElement(page, { x: rect.cx, y: rect.cy }, { x: rect.cx + DRAG_PX, y: rect.cy }, { steps: DRAG_STEPS, settleMs: 0 });
+  const movedLeft = await waitForSettledLeft(page);
 
   const undoStartedAt = await page.evaluate(() => performance.now());
   await undo(page);
@@ -97,9 +120,13 @@ async function measureUndoRedo(page) {
   await redo(page);
   const redoResult = await waitForLeft(page, movedLeft, redoStartedAt);
 
-  // Leave the control pristine for the next run.
+  // Leave the control pristine for the next run. Wait for the box to actually
+  // return to its parked position: a fixed 200 ms is not enough while the App
+  // animates the undo, and an unfinished reset lets drift accumulate across runs
+  // until a later drag lands out of range and the App refuses it (moved 0 px).
+  const resetStartedAt = await page.evaluate(() => performance.now());
   await undo(page);
-  await page.waitForTimeout(200);
+  await waitForLeft(page, parkedLeft, resetStartedAt);
 
   return {
     parkedLeft,

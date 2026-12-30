@@ -662,6 +662,66 @@ test('the mobile film and its frame return together from Generate without a zoom
   }
 });
 
+test('the opening folds intact under the ruler and reels each cable into its own card', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app');
+  const site = page.locator(main);
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60000 });
+  await expect(site.locator('.astrid-callout-connectors [data-tip="landed"]')).toHaveCount(3);
+  const sample = await site.evaluate(async (root) => {
+    const inspector = root.querySelector<HTMLElement>('.astrid-inspector-surface')!;
+    const content = inspector.querySelector<HTMLElement>('.astrid-inspector-panel-frame')!;
+    const player = root.querySelector<HTMLElement>('.astrid-player-surface')!;
+    const strip = root.querySelector<HTMLElement>('.astrid-timeline-surface')!;
+    const box = () => [content.offsetWidth, content.offsetHeight, getComputedStyle(content).scale];
+    const before = box();
+    const frame = () => new Promise(requestAnimationFrame);
+    root.querySelector('#generate')!.scrollIntoView({ behavior: 'instant' });
+    const start = performance.now();
+    while (root.getAttribute('data-journey') !== '2' && performance.now() - start < 3000) await frame();
+    // Sample the actual CSS transitions, even on a runner which skips paints.
+    const moves = root.querySelector('.astrid-editor-stage')!.getAnimations({ subtree: true })
+      .filter(move => move.effect?.getTiming().iterations !== Infinity);
+    try {
+      for (const move of moves) {
+        move.playbackRate = 0;
+        move.currentTime = 155;
+      }
+      await frame();
+      await frame();
+      const cables = Array.from(root.querySelectorAll<SVGPathElement>('.astrid-callout-connectors path[data-callout]'), path => {
+        const card = root.querySelector('article[data-callout="' + path.dataset.callout + '"]')!.getBoundingClientRect();
+        const pin = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!);
+        const x = Math.max(card.left, Math.min(card.right, pin.x));
+        const y = Math.max(card.top, Math.min(card.bottom, pin.y));
+        return { gap: Math.hypot(pin.x - x, pin.y - y), reeled: parseFloat(getComputedStyle(path).strokeDashoffset) };
+      });
+      for (const move of moves) move.currentTime = 315;
+      await frame();
+      const layers = [inspector, player, strip].map(el => Number(getComputedStyle(el).zIndex));
+      return {
+        before, during: box(), cables, layers,
+        stacking: getComputedStyle(player.parentElement!).transformStyle,
+        overlap: player.getBoundingClientRect().bottom - strip.getBoundingClientRect().top,
+      };
+    } finally {
+      for (const move of moves) move.playbackRate = 1;
+    }
+  });
+  expect(sample.during).toEqual(sample.before);
+  expect(sample.overlap).toBeGreaterThan(0);
+  expect(sample.stacking).toBe('flat');
+  expect(sample.layers[0]).toBeLessThan(sample.layers[1]);
+  expect(sample.layers[1]).toBeLessThan(sample.layers[2]);
+  expect(sample.cables).toHaveLength(3);
+  for (const cable of sample.cables) {
+    expect(cable.reeled).toBeGreaterThan(0);
+    expect(cable.reeled).toBeLessThan(1);
+    expect(cable.gap).toBeLessThan(1);
+  }
+});
+
 test('the Agent timeline stays solid until the gallery slides behind it on the way home', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en" data-policy="default-src 'self'; script-src 'self'; connect-src 'self'">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- A host that forbids `blob:` scripts. The engine loads its capture worklet
+         from a Blob URL, so if the real editor ever ships this policy a voice take
+         would be refused rather than silently broken. Measured, not assumed. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'" />
+    <title>Recorder capture proof — strict CSP</title>
+  </head>
+  <body>
+    <pre id="say" style="font: 12px ui-monospace, monospace"></pre>
+    <script type="module" src="./worklet-csp.ts"></script>
+  </body>
+</html>

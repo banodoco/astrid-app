@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en" data-policy="default-src 'self'; script-src 'self' blob:; connect-src 'self'">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- The same page as `worklet-csp.html`, with `blob:` allowed for scripts.
+         Between the two, the exact directive the engine's Blob-URL worklet needs
+         is measured rather than guessed at. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; connect-src 'self'" />
+    <title>Recorder capture proof — CSP with blob: scripts</title>
+  </head>
+  <body>
+    <pre id="say" style="font: 12px ui-monospace, monospace"></pre>
+    <script type="module" src="./worklet-csp.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Recorder capture proof</title>
+  </head>
+  <body>
+    <!-- The preview the page taps for the frame counter. Nothing is drawn on the
+         page itself: the camera, the microphone and the pack's own store are what
+         is under proof, and this element exists only so the strip can be read. -->
+    <video id="preview" muted playsinline style="width: 320px; height: 180px; background: #000"></video>
+    <pre id="say" style="font: 12px ui-monospace, monospace; white-space: pre-wrap"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LayoutMainContent } from './LayoutMainContent';
+import { acquireGalleryPaneHost } from '@/shared/state/paneControlsHost';
 
 let locationPathname = '/home';
 
@@ -230,6 +231,34 @@ describe('LayoutMainContent', () => {
     const contentContainer = container.querySelector('.content-container');
     expect(contentContainer).not.toBeNull();
     expect(contentContainer).toHaveStyle({
+      paddingBottom: '180px',
+    });
+  });
+
+  it('reserves the bottom strip for an open gallery that the editor hosts, because the pane is drawn in that strip', () => {
+    useVideoEditorRouteStateMock.mockReturnValue({
+      isEditorRoute: true,
+      isVideoEditorShellActive: true,
+    });
+    panesState.state = {
+      ...defaultPanesState,
+      isGenerationsPaneLocked: false,
+      isGenerationsPaneOpen: true,
+      effectiveGenerationsPaneHeight: 180,
+    };
+    // The editor's panel host owns the gallery's lifecycle; the pane it hosts is
+    // still the viewport-fixed bottom pane, so the strip stays reserved for it.
+    let release: () => void = () => {};
+    act(() => {
+      release = acquireGalleryPaneHost();
+    });
+
+    const { container } = render(
+      <LayoutMainContent isMobileSplitView={false} />
+    );
+    act(() => release());
+
+    expect(container.querySelector('.content-container')).toHaveStyle({
       paddingBottom: '180px',
     });
   });

@@ -903,8 +903,9 @@ function TimelineEditorShellCoreComponent({
   ), [panelSnapshots]);
   const inspectorBox = panelSizeBox(PANEL_INSPECTOR);
   const galleryBox = panelSizeBox(PANEL_GALLERY);
-  // R1.3 — a resized gallery is that box, on its own mount point: the panel is
-  // really that wide and tall instead of only reporting a size class.
+  // R1.3 — a resized gallery's recorded box lands on its own mount point. The
+  // pane drawn inside keeps the app's viewport-fixed geometry (below), so this
+  // box sizes the region (its drop target and grip), not the pane.
   const galleryBoxStyle = galleryBox
     ? { width: galleryBox.width, height: galleryBox.height }
     : undefined;
@@ -977,14 +978,17 @@ function TimelineEditorShellCoreComponent({
   // LW-4 — the gallery panel's mount point, placed with the timeline's in every
   // branch, so the second domain view is hosted by this shell and moves with it.
   const galleryPanel = usePanelSlotFrom(panelRegistry, PANEL_GALLERY);
-  // R1.24 — the gallery's box. Its mount point is a real, positioned box (the
-  // branches below) and the panel is classified from that box against its own
-  // declared constraints, exactly as the players are (RS1.2), so the second
-  // domain view is a component box that adapts instead of a strip hanging off
-  // the viewport bottom with the app pane's global geometry. The box is
+  // R1.24 — the gallery's mount point is a real, positioned box (the branches
+  // below) and the panel is classified from it against its own declared
+  // constraints, exactly as the players are (RS1.2). What is hosted in it is the
+  // pane's *lifecycle*; the pane itself is the app's one sliding bottom pane —
+  // viewport-fixed, in the strip `LayoutMainContent` reserves, with its control
+  // tab on that strip's edge — so it is never drawn inside this box (a pane
+  // filling the timeline's box left the reserved strip empty, put the tab
+  // outside the pane, and sat under the timeline's own z-layers). The box is
   // hit-transparent, so an empty mount point (a removed or hidden panel) never
-  // swallows a click meant for the timeline behind it; the pane re-enables its
-  // own events (`pointer-events-auto`) inside it.
+  // swallows a click meant for the timeline behind it; the pane and its tab
+  // re-enable their own events (`pointer-events-auto`).
   const galleryBoxRef = useRef<HTMLDivElement | null>(null);
   const gallerySlotRef = galleryPanel?.slotRef;
   const galleryMountRef = useCallback((node: HTMLDivElement | null) => {

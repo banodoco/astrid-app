@@ -6,6 +6,7 @@ import {
   planFinalVideoGenerationAssetRegistration,
   planGenerationAssetRegistration,
 } from './timeline-asset-plans.ts';
+import { EXTERNAL_DROP_VISIBLE_VIDEO_FALLBACK_SECONDS, getDroppedGenerationDurationContract } from './timeline-asset-durations.ts';
 import type { TimelineData } from './timeline-data.ts';
 
 function plannerData(overrides: Partial<Pick<TimelineData, 'tracks' | 'rows'>> = {}): TimelineData {
@@ -145,6 +146,79 @@ describe('planAssetDropTarget occurrence raw-track policy', () => {
     });
 
     expect(result).toEqual({ ok: false, error: 'preserved_track_unavailable' });
+  });
+});
+
+describe('gallery drops keep the length the imported asset stored', () => {
+  const videoUrl = 'https://example.com/take.webm';
+  const wavUrl = 'https://example.com/take.wav';
+
+  function droppedVideo(metadata: Record<string, unknown>) {
+    return { generationId: 'gen-take', variantId: 'variant-take', variantType: 'video', imageUrl: videoUrl, metadata };
+  }
+
+  function droppedWav(metadata: Record<string, unknown>) {
+    return { generationId: 'gen-take', variantId: 'variant-take', variantType: 'audio', imageUrl: wavUrl, metadata };
+  }
+
+  it.each([
+    ['an imported video', droppedVideo({ content_type: 'video/webm', params: { duration_seconds: 12.5 } }), 'video/webm', 12.5],
+    ['an imported WAV', droppedWav({ content_type: 'audio/wav', params: { duration_seconds: 4.2 } }), 'audio/wav', 4.2],
+  ] as const)('reads %s length from the stored params', (_name, dropped, mediaType, stored) => {
+    expect(getDroppedGenerationDurationContract(dropped)).toEqual({
+      assetDurationSeconds: stored,
+      clipSpanSeconds: stored,
+    });
+
+    const planned = planGenerationAssetRegistration({
+      generationId: dropped.generationId,
+      variantId: dropped.variantId,
+      variantType: dropped.variantType,
+      imageUrl: dropped.imageUrl,
+      assetDurationSeconds: getDroppedGenerationDurationContract(dropped).assetDurationSeconds,
+      metadata: dropped.metadata,
+    });
+    expect(planned).toMatchObject({ ok: true, assetEntry: { type: mediaType, duration: stored } });
+  });
+
+  it.each([
+    ['a WAV', droppedWav({ content_type: 'audio/wav', duration_seconds: 6.25 })],
+    ['a video', droppedVideo({ content_type: 'video/mp4', duration: 6.25 })],
+    ['a video measured in the original take', droppedVideo({ content_type: 'video/mp4', original_duration: 6.25 })],
+  ] as const)('still reads the older flat length of %s', (_name, dropped) => {
+    expect(getDroppedGenerationDurationContract(dropped)).toEqual({
+      assetDurationSeconds: 6.25,
+      clipSpanSeconds: 6.25,
+    });
+  });
+
+  it.each([
+    ['it is missing', {}],
+    ['it is zero', { params: { duration_seconds: 0 } }],
+    ['it is negative', { params: { duration_seconds: -2 } }],
+    ['it is not a number', { params: { duration_seconds: 'eight' } }],
+    ['it is not finite', { params: { duration_seconds: Number.POSITIVE_INFINITY } }],
+  ] as const)('keeps today\'s five seconds when the stored length cannot be read because %s', (_name, metadata) => {
+    expect(getDroppedGenerationDurationContract(droppedVideo({ content_type: 'video/webm', ...metadata }))).toEqual({
+      assetDurationSeconds: null,
+      clipSpanSeconds: EXTERNAL_DROP_VISIBLE_VIDEO_FALLBACK_SECONDS,
+    });
+    expect(getDroppedGenerationDurationContract(droppedWav({ content_type: 'audio/wav', ...metadata }))).toEqual({
+      assetDurationSeconds: null,
+      clipSpanSeconds: EXTERNAL_DROP_VISIBLE_VIDEO_FALLBACK_SECONDS,
+    });
+  });
+
+  it('keeps an image at five seconds however long its stored params claim to be', () => {
+    expect(getDroppedGenerationDurationContract({
+      generationId: 'gen-still',
+      variantType: 'image',
+      imageUrl: 'https://example.com/still.png',
+      metadata: { content_type: 'image/png', params: { duration_seconds: 12.5 } },
+    })).toEqual({
+      assetDurationSeconds: null,
+      clipSpanSeconds: EXTERNAL_DROP_VISIBLE_VIDEO_FALLBACK_SECONDS,
+    });
   });
 });
 

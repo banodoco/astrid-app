@@ -10,6 +10,11 @@
  *     source manifest with a symlink component), used as the data root, the Runtime home and the realm root;
  *   - free loopback ports only, never the developer's 5180 or the standard door port;
  *   - every child is spawned in its own process group and killed by group, so no Runtime, Vite or npm process survives;
+ *   - Vite writes its optimizer cache into a private `ASTRID_VITE_CACHE_DIR` (see `config/vite/vite.config.ts`): the
+ *     worktree's `node_modules` is a symlink, so Vite's default cache dir would be the developer's own `node_modules/.vite`
+ *     and this journey's different root hash would invalidate the cache their running editor is using;
+ *   - a start that fails part way through removes everything it created before it rethrows, and teardown attempts every
+ *     step even when an earlier one fails: no run leaves a process, a worktree or a temp root for the next one;
  *   - nothing outside the temp root is written (`~/Astrid/r19-data` and the running editor are never touched).
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -38,9 +43,15 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export function createAppWorktree(): string {
   const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), 'astrid-launcher-app-')));
   const appRoot = path.join(scratch, 'app');
-  // Git reports its progress on stderr; the journey's own output stays readable without it.
-  execFileSync('git', ['-C', APP_ROOT, 'worktree', 'add', '--detach', appRoot, 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'] });
-  symlinkSync(path.join(APP_ROOT, 'node_modules'), path.join(appRoot, 'node_modules'), 'dir');
+  try {
+    // Git reports its progress on stderr; the journey's own output stays readable without it.
+    execFileSync('git', ['-C', APP_ROOT, 'worktree', 'add', '--detach', appRoot, 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    symlinkSync(path.join(APP_ROOT, 'node_modules'), path.join(appRoot, 'node_modules'), 'dir');
+  } catch (error) {
+    // A worktree that could not be finished is still this call's own mess: no scratch root, no metadata entry.
+    removeAppWorktree(appRoot);
+    throw error;
+  }
   return appRoot;
 }
 
@@ -149,29 +160,56 @@ async function waitForPortState(port: number, listening: boolean, timeoutMs: num
   }
 }
 
-function terminateGroup(child: ChildProcess): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+/**
+ * Signal the child's whole process group. The group outlives the direct child, so the group is signalled even when that
+ * child has already exited: a Vite or Runtime that was left behind is in the group, not the direct child.
+ */
+function terminateGroup(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
+  if (child.pid === undefined) return;
+  if (child.exitCode !== null || child.signalCode !== null) {
+    try {
+      process.kill(-child.pid, signal);
+    } catch { /* The group is already empty: nothing was left behind. */ }
+    return;
+  }
   try {
-    process.kill(-child.pid, 'SIGTERM');
+    process.kill(-child.pid, signal);
   } catch {
-    child.kill('SIGTERM');
+    child.kill(signal);
   }
 }
 
+/**
+ * Wait for `child` to exit, forcing the whole group with SIGKILL once `timeoutMs` has passed. The losing timer is always
+ * cleared, so a wait never keeps the caller's event loop alive, and a process that survives the forced kill is reported
+ * as `false` rather than being passed off as stopped.
+ */
 async function awaitExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   if (child.exitCode !== null || child.signalCode !== null) return true;
-  const exited = new Promise<boolean>((resolve) => child.once('exit', () => resolve(true)));
-  const timedOut = delay(timeoutMs).then(() => false);
-  const finished = await Promise.race([exited, timedOut]);
-  if (!finished) {
-    try {
-      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      child.kill('SIGKILL');
-    }
-    await Promise.race([exited, delay(5_000)]);
+  const exited = new Promise<true>((resolve) => child.once('exit', () => resolve(true)));
+  let patient: NodeJS.Timeout | undefined;
+  let forced: NodeJS.Timeout | undefined;
+  try {
+    const timedOut = new Promise<false>((resolve) => { patient = setTimeout(() => resolve(false), timeoutMs); });
+    if (await Promise.race([exited, timedOut])) return true;
+    terminateGroup(child, 'SIGKILL');
+    const forceTimedOut = new Promise<false>((resolve) => { forced = setTimeout(() => resolve(false), 5_000); });
+    return await Promise.race([exited, forceTimedOut]);
+  } finally {
+    clearTimeout(patient);
+    clearTimeout(forced);
   }
-  return true;
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+/** Report everything collected while cleaning up, so a caller never mistakes a failed cleanup for a clean one. */
+function throwFailures(context: string, failures: readonly Error[]): void {
+  if (failures.length === 0) return;
+  if (failures.length === 1) throw failures[0];
+  throw new AggregateError(failures, context);
 }
 
 /** Processes whose command line mentions `needle`: the orphan check the journey runs after its teardown. */
@@ -259,16 +297,27 @@ export class TempRuntime {
     const environment = resolveLauncherEnvironment();
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'astrid-launcher-entry-')));
     const runtime = new TempRuntime(root, environment, options.hostedOrigin);
-    // The Runtime refuses a manifest with a symlinked component, so the temp root is realpath'd above.
-    writeFileSync(runtime.manifestPath, `${JSON.stringify({
-      profile: 'astrid',
-      runtime_checkout: environment.runtimeCheckout,
-      source_checkout: environment.sourceCheckout ?? environment.runtimeCheckout,
-    }, null, 2)}\n`);
-    mkdirSync(path.join(root, 'home'), { recursive: true });
-    runtime.cli(['workspace', 'create', '--profile', 'astrid', '--data-root', runtime.dataRoot, '--realm-root', runtime.realmRoot, '--source-manifest', runtime.manifestPath, '--json']);
-    await runtime.start();
-    if (options.projects?.length) await runtime.seed(options.projects, options.selectName);
+    try {
+      // The Runtime refuses a manifest with a symlinked component, so the temp root is realpath'd above.
+      writeFileSync(runtime.manifestPath, `${JSON.stringify({
+        profile: 'astrid',
+        runtime_checkout: environment.runtimeCheckout,
+        source_checkout: environment.sourceCheckout ?? environment.runtimeCheckout,
+      }, null, 2)}\n`);
+      mkdirSync(path.join(root, 'home'), { recursive: true });
+      runtime.cli(['workspace', 'create', '--profile', 'astrid', '--data-root', runtime.dataRoot, '--realm-root', runtime.realmRoot, '--source-manifest', runtime.manifestPath, '--json']);
+      await runtime.start();
+      if (options.projects?.length) await runtime.seed(options.projects, options.selectName);
+    } catch (error) {
+      // From the temp root onwards this workspace is this class's own: a start that fails removes all of it before it
+      // rethrows, so a seed or startup failure can never leave the daemon running or the root behind.
+      try {
+        await runtime.dispose();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], `The Runtime at ${root} did not start and its cleanup failed too`);
+      }
+      throw error;
+    }
     return runtime;
   }
 
@@ -335,16 +384,40 @@ export class TempRuntime {
     const child = this.child;
     if (!child) return;
     const port = this.discovery ? Number(new URL(this.discovery.endpoint).port) : null;
-    terminateGroup(child);
-    await awaitExit(child, 20_000);
     this.child = null;
-    if (port) await waitForPortState(port, false, 20_000, () => `Runtime endpoint 127.0.0.1:${port} still answers after SIGTERM`);
+    this.discovery = null;
+    const failures: Error[] = [];
+    terminateGroup(child);
+    try {
+      if (!(await awaitExit(child, 20_000))) failures.push(new Error(`The Runtime process ${child.pid} was still running after SIGKILL`));
+    } catch (error) {
+      failures.push(asError(error));
+    }
+    if (port) {
+      try {
+        await waitForPortState(port, false, 20_000, () => `Runtime endpoint 127.0.0.1:${port} still answers after SIGTERM`);
+      } catch (error) {
+        failures.push(asError(error));
+      }
+    }
+    throwFailures(`Stopping the Runtime at ${this.dataRoot}`, failures);
   }
 
   /** Remove every trace of this workspace once nothing is running on it. */
   async dispose(): Promise<void> {
-    await this.stop();
-    rmSync(this.root, { recursive: true, force: true });
+    const failures: Error[] = [];
+    // A stop that could not confirm the exit must not stop the root from being removed: both are attempted, both reported.
+    try {
+      await this.stop();
+    } catch (error) {
+      failures.push(asError(error));
+    }
+    try {
+      rmSync(this.root, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(asError(error));
+    }
+    throwFailures(`Disposing the Runtime at ${this.root}`, failures);
   }
 
   private childEnvironment(): NodeJS.ProcessEnv {
@@ -532,86 +605,161 @@ export interface LauncherOptions {
 /**
  * The person's own launcher process: `node scripts/dev-local-workspace.mjs` against one temp data root, on its own
  * loopback port, printing the canonical `<origin>/tools/video-editor?connect=1` line this journey parses.
+ *
+ * Everything this launcher makes is removed by `dispose()`: the process group (what a leaked Vite would otherwise be in),
+ * its private Vite cache directory, and — unless the caller supplied one — the checkout worktree it created.
  */
 export class LocalLauncher {
   readonly port: number;
   readonly origin: string;
   /** The checkout this launcher runs from: this journey's own tree, never the developer's. */
   readonly appRoot: string;
+  /** This launcher's own Vite cache directory, never the shared `node_modules/.vite` a symlinked checkout would write. */
+  readonly viteCacheDir: string;
   /** The exact URL the launcher printed (the canonical local handoff, including `?connect=1`). */
   url = '';
-  private readonly ownsAppRoot: boolean;
+  /** Whether this launcher created `appRoot` (a worktree it must remove) or was handed one its caller removes. */
+  readonly ownsWorktree: boolean;
   private readonly child: ChildProcess;
-  private output = '';
+  private stdoutOutput = '';
+  private stderrOutput = '';
   private exited = false;
+  private disposed = false;
 
-  private constructor(child: ChildProcess, port: number, appRoot: string, ownsAppRoot: boolean) {
+  private constructor(child: ChildProcess, port: number, appRoot: string, ownsWorktree: boolean, viteCacheDir: string) {
     this.child = child;
     this.port = port;
     this.origin = `http://127.0.0.1:${port}`;
     this.appRoot = appRoot;
-    this.ownsAppRoot = ownsAppRoot;
+    this.ownsWorktree = ownsWorktree;
+    this.viteCacheDir = viteCacheDir;
   }
 
   static async start(options: LauncherOptions): Promise<LocalLauncher> {
     const environment = resolveLauncherEnvironment();
     const port = await freePort();
     const appRoot = options.appRoot ?? createAppWorktree();
+    const viteCacheDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'astrid-launcher-vite-cache-')));
     const args = [path.join(appRoot, 'scripts', 'dev-local-workspace.mjs'), '--data-root', options.dataRoot];
     if (options.mode === 'preview') {
       if (!options.previewDirectory) throw new Error('A preview launch needs its emitted output directory');
       args.push('--preview', '--preview-dir', options.previewDirectory);
     }
-    const child = spawn(process.execPath, args, {
-      cwd: appRoot,
-      env: {
-        ...process.env,
-        PORT: String(port),
-        ASTRID_RUNTIME_PYTHON: environment.python,
-        ASTRID_RUNTIME_CHECKOUT: environment.runtimeCheckout,
-        ASTRID_RUNTIME_DATA_ROOT: options.dataRoot,
-        ASTRID_SUPPORT_ROOT: options.dataRoot,
-        ASTRID_WORKSPACE_DISCOVERY: path.join(options.dataRoot, 'runtime', 'discovery.json'),
-        ...(environment.sourceCheckout ? { ASTRID_CHECKOUT: environment.sourceCheckout } : {}),
-        // The hosted page's door is the Runtime's own listener; `off` launches without one, as a from-source install does.
-        ASTRID_APP_LOOPBACK_ORIGIN: options.hostedOrigin === 'off' ? 'off' : 'https://astrid.haus',
-      },
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const launcher = new LocalLauncher(child, port, appRoot, options.appRoot === undefined);
-    child.stdout?.on('data', (chunk: Buffer) => launcher.append(chunk));
-    child.stderr?.on('data', (chunk: Buffer) => launcher.append(chunk));
-    child.once('exit', () => { launcher.exited = true; });
-    launcher.url = await launcher.waitForPrintedUrl();
-    return launcher;
+    let launcher: LocalLauncher | undefined;
+    try {
+      const child = spawn(process.execPath, args, {
+        cwd: appRoot,
+        env: {
+          ...process.env,
+          PORT: String(port),
+          ASTRID_RUNTIME_PYTHON: environment.python,
+          ASTRID_RUNTIME_CHECKOUT: environment.runtimeCheckout,
+          ASTRID_RUNTIME_DATA_ROOT: options.dataRoot,
+          ASTRID_SUPPORT_ROOT: options.dataRoot,
+          ASTRID_WORKSPACE_DISCOVERY: path.join(options.dataRoot, 'runtime', 'discovery.json'),
+          // Vite's optimizer cache is this launcher's own (see the module comment): never the developer's `.vite`.
+          ASTRID_VITE_CACHE_DIR: viteCacheDir,
+          ...(environment.sourceCheckout ? { ASTRID_CHECKOUT: environment.sourceCheckout } : {}),
+          // The hosted page's door is the Runtime's own listener; `off` launches without one, as a from-source install does.
+          ASTRID_APP_LOOPBACK_ORIGIN: options.hostedOrigin === 'off' ? 'off' : 'https://astrid.haus',
+        },
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      launcher = new LocalLauncher(child, port, appRoot, options.appRoot === undefined, viteCacheDir);
+      const instance = launcher;
+      child.stdout?.on('data', (chunk: Buffer) => { instance.stdoutOutput += chunk.toString('utf8'); });
+      child.stderr?.on('data', (chunk: Buffer) => { instance.stderrOutput += chunk.toString('utf8'); });
+      child.once('exit', () => { instance.exited = true; });
+      instance.url = await instance.waitForPrintedUrl();
+      return instance;
+    } catch (error) {
+      // Nothing this start made may outlive it: not the Vite process group, not the worktree, not the cache directory.
+      const failures: Error[] = [];
+      if (launcher) {
+        try {
+          await launcher.dispose();
+        } catch (cleanupError) {
+          failures.push(asError(cleanupError));
+        }
+      } else {
+        if (options.appRoot === undefined) {
+          try {
+            removeAppWorktree(appRoot);
+          } catch (cleanupError) {
+            failures.push(asError(cleanupError));
+          }
+        }
+        try {
+          rmSync(viteCacheDir, { recursive: true, force: true });
+        } catch (cleanupError) {
+          failures.push(asError(cleanupError));
+        }
+      }
+      if (failures.length) throw new AggregateError([error, ...failures], `The launcher for ${options.dataRoot} was not ready and its cleanup failed too`);
+      throw error;
+    }
   }
 
-  private append(chunk: Buffer): void {
-    this.output += chunk.toString('utf8');
+  /** Everything the launcher announced on stdout: the line this journey parses, and nothing stderr contributed. */
+  get stdout(): string {
+    return this.stdoutOutput;
   }
 
+  /** Everything the launcher (and the Vite child that inherits its stderr) wrote there. */
+  get stderr(): string {
+    return this.stderrOutput;
+  }
+
+  /** Both streams, for a failure message only: the URL is never parsed from a mixture of the two. */
   get log(): string {
-    return this.output;
+    return `${this.stdoutOutput}${this.stderrOutput}`;
   }
 
   private async waitForPrintedUrl(timeoutMs = 240_000): Promise<string> {
     const deadline = Date.now() + timeoutMs;
     const pattern = /^\s*(?:Open|Local App:) (http:\/\/127\.0\.0\.1:\d+\/tools\/video-editor\?connect=1)\s*$/m;
     for (;;) {
-      const match = pattern.exec(this.output);
+      const match = pattern.exec(this.stdoutOutput);
       if (match) return match[1];
-      if (this.exited) throw new Error(`The launcher exited before printing its URL (code ${this.child.exitCode} signal ${this.child.signalCode}):\n${this.output.slice(-4000)}`);
-      if (Date.now() >= deadline) throw new Error(`The launcher did not print its URL in ${timeoutMs}ms:\n${this.output.slice(-4000)}`);
+      if (this.exited) throw new Error(`The launcher exited before printing its URL (code ${this.child.exitCode} signal ${this.child.signalCode}):\n${this.log.slice(-4000)}`);
+      if (Date.now() >= deadline) throw new Error(`The launcher did not print its URL in ${timeoutMs}ms:\n${this.log.slice(-4000)}`);
       await delay(200);
     }
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Stop the launcher and remove everything it owns. Every step runs even when an earlier one fails, and every failure is
+   * reported: a leaked worktree may never be hidden by a leaked process, or the other way round.
+   */
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    const failures: Error[] = [];
     terminateGroup(this.child);
-    await awaitExit(this.child, 30_000);
-    await waitForPortState(this.port, false, 20_000, () => `The launcher's editor still answers on 127.0.0.1:${this.port} after SIGTERM`);
-    if (this.ownsAppRoot) removeAppWorktree(this.appRoot);
+    try {
+      if (!(await awaitExit(this.child, 30_000))) failures.push(new Error(`The launcher process ${this.child.pid} was still running after SIGKILL`));
+    } catch (error) {
+      failures.push(asError(error));
+    }
+    try {
+      await waitForPortState(this.port, false, 20_000, () => `The launcher's editor still answers on 127.0.0.1:${this.port} after SIGTERM`);
+    } catch (error) {
+      failures.push(asError(error));
+    }
+    if (this.ownsWorktree) {
+      try {
+        removeAppWorktree(this.appRoot);
+      } catch (error) {
+        failures.push(asError(error));
+      }
+    }
+    try {
+      rmSync(this.viteCacheDir, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(asError(error));
+    }
+    throwFailures(`Disposing the launcher at ${this.appRoot}`, failures);
   }
 }
 

@@ -255,6 +255,11 @@ export default defineConfig(() => {
 
   return {
     customLogger: logger,
+    // An isolated launcher (a git worktree that symlinks this checkout's `node_modules`) would otherwise share its
+    // optimizer cache with the developer's own running editor; the worktree's different root hash would rewrite and
+    // invalidate that cache under them, and the launcher would pay for a re-optimize. `ASTRID_VITE_CACHE_DIR` gives such
+    // a launcher its own cache directory; every other launch keeps Vite's default (`node_modules/.vite`).
+    cacheDir: process.env.ASTRID_VITE_CACHE_DIR?.trim() || undefined,
     // All workers use module scripts. Preserve dynamic imports so the 3D
     // worker can check its surface before downloading the scene renderer.
     worker: { format: "es" },

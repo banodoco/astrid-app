@@ -38,7 +38,7 @@ function opening() {
   return { page, home, dock, frame, child, animate, first, second };
 }
 
-it('closes around the portrait before travelling and returns along the same path', () => {
+it('closes around the portrait before travelling, then grows from the corner throughout a fresh return', () => {
   const { page, home, dock, frame, child, animate, first } = opening();
   locateConversation(page);
   moveConversation(frame, dock, false, true);
@@ -64,7 +64,12 @@ it('closes around the portrait before travelling and returns along the same path
   expect(home.firstElementChild).toBe(frame);
   expect(frame.querySelector('input')).toBe(child);
   expect(child.value).toBe('Unsent');
-  expect(animate.mock.calls[1][0].at(-1)?.transform).toBe('translate(352px, 412px) scale(1, 1)');
+  const [expansion, reverse] = animate.mock.calls[1];
+  expect(expansion).toHaveLength(2);
+  expect(expansion[0].clipPath).toBe('inset(0px 0px 0px 0px round 16px)');
+  expect(expansion[1].clipPath).toBe(end.clipPath);
+  expect(expansion[1].transform).toBe('translate(352px, 412px) scale(1, 1)');
+  expect(Number(reverse.duration)).toBeGreaterThan(Number(timing.duration));
   expect(animate.mock.calls[1][1].direction).toBe('reverse');
 });
 
@@ -76,12 +81,27 @@ it('reverses a flying launcher at the current playhead and ignores stale complet
   moveConversation(frame, home, true, true);
   expect(first.cancel).toHaveBeenCalledOnce();
   const [, options] = animate.mock.calls[1];
+  expect(frame.dataset.launcher).toBe('fold');
   expect(options.direction).toBe('reverse');
   expect(options.delay).toBe(-Number(options.duration) / 2);
   first.onfinish!();
   expect(frame.dataset.travelling).toBe('home');
   second.onfinish!();
   expect(frame.hasAttribute('data-travelling')).toBe(false);
+});
+
+it('retraces a partial expansion instead of jumping to the start of a new fold', () => {
+  const { page, home, dock, frame, animate } = opening();
+  dock.appendChild(frame);
+  refitConversation(page);
+  moveConversation(frame, home, true, true);
+  locateConversation(page);
+  moveConversation(frame, dock, false, true);
+  const [keys, options] = animate.mock.calls[1];
+  expect(keys).toHaveLength(2);
+  expect(frame.dataset.launcher).toBe('expand');
+  expect(options.direction).toBe('normal');
+  expect(options.delay).toBe(-Number(options.duration) / 2);
 });
 
 it('keeps a deliberately open conversation at window size through a reversal', () => {

@@ -52,7 +52,11 @@ test('the Agent conversation keeps one frame and one text layout on the return t
             const keys = frame.getAnimations().flatMap(animation =>
               (animation.effect as KeyframeEffect).getKeyframes().filter(key => key.clipPath));
             const flight = keys.filter(key => key.computedOffset > 0);
-            if (flight.length > 1 && flight[0].computedOffset < .4) {
+            if (!away && keys.length === 2 && keys[0].clipPath !== keys[1].clipPath) {
+              // The return grows continuously, without any intermediate
+              // launcher-sized stops at or near the destination.
+              root.setAttribute(direction, 'true');
+            } else if (away && flight.length > 1 && flight[0].computedOffset < .4) {
               for (const key of flight) {
                 const mask = String(key.clipPath);
                 const inset = mask.match(/inset\(0px ([\d.]+)px ([\d.]+)px 0px round ([\d.]+)px/);

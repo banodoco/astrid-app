@@ -1,9 +1,11 @@
 type Box = { left: number; top: number; width: number; height: number };
-type Travel = { from: Box; to: Box; motion: Animation; finish: () => void; launcher: boolean };
+type Route = 'fold' | 'expand';
+type Travel = { from: Box; to: Box; motion: Animation; finish: () => void; route?: Route };
 type Departure = {
   box: Box;
   closed: boolean;
   iconScale: number;
+  route?: Route;
   progress?: number;
   contents?: HTMLElement;
   width: number;
@@ -34,7 +36,7 @@ function captureConversation(page: HTMLElement) {
   const trip = trips.get(frame);
   // When reversing a fold, retain the two full layouts and reverse the
   // playhead. The partially clipped rectangle is neither of those layouts.
-  const box = trip?.launcher ? trip.to : visibleWindow(frame);
+  const box = trip?.route ? trip.to : visibleWindow(frame);
   if (!box.width || !box.height || box.top + box.height <= 0 || box.top >= innerHeight) return;
   const contents = frame.closest('.astrid-chat-surface')
     ? frame.querySelector<HTMLElement>('.astrid-scripted-conversation')
@@ -47,16 +49,19 @@ function captureConversation(page: HTMLElement) {
     box, contents: contents ?? undefined,
     closed,
     iconScale: avatar ? parseFloat(getComputedStyle(avatar).scale) || 1 : 1,
-    progress: trip?.launcher ? trip.motion.effect?.getComputedTiming().progress ?? undefined : undefined,
+    route: trip?.route,
+    progress: trip?.route ? trip.motion.effect?.getComputedTiming().progress ?? undefined : undefined,
     width: frame.offsetWidth, height: frame.offsetHeight, zoom,
     typography: contents?.classList.contains('j-chat-dock') ? chatMetrics.map(key => style.getPropertyValue(key)) : [],
   });
 }
 
-// Collapse onto the portrait before crossing the editor. Only the round
-// launcher travels the long distance. Walking this path backwards brings
-// the portrait home before the message rows unfold beneath it.
-function launcherPath(panel: Box, icon: Box, pose: (box: Box) => Keyframe) {
+// A departure folds first. A fresh return grows out of the corner for
+// the whole trip. Keep both paths in panel-to-icon order so an interruption
+// can reverse the active path without changing the visible silhouette.
+const growth = 'cubic-bezier(.68, 0, .7, .94)';
+function launcherPath(route: Route, panel: Box, icon: Box, pose: (box: Box) => Keyframe) {
+  if (route === 'expand') return [{ ...pose(panel), easing: growth }, pose(icon)];
   const dot = (x: number, y: number) => pose({
     width: icon.width,
     height: icon.height,
@@ -73,7 +78,7 @@ function launcherPath(panel: Box, icon: Box, pose: (box: Box) => Keyframe) {
 
 // Both layouts already have a portrait. Align the incoming one with the
 // outgoing one before the first paint, including the editor's CSS zoom.
-function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, target: Box, timing: KeyframeAnimationOptions) {
+function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, target: Box, route: Route, timing: KeyframeAnimationOptions) {
   const script = frame.querySelector<HTMLElement>('.astrid-scripted-conversation');
   if (!script) return [];
   const face = script.querySelector<HTMLElement>('[data-conversation-presentation] > div:first-child img');
@@ -94,15 +99,33 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
           scale: source.iconScale * icon.width / rect.width,
         }
       : { translate: '0px 0px', scale: parseFloat(getComputedStyle(image).scale) || 1 };
-    animations.push(image.animate([
-      { ...portrait, offset: 0 },
-      { ...dot, offset: .32 },
-      { ...dot, offset: 1 },
+    animations.push(image.animate(route === 'expand'
+      ? [{ ...portrait, easing: growth }, dot]
+      : [portrait, { ...dot, offset: .32 }, dot], timing));
+  }
+  const rows = script.querySelectorAll<HTMLElement>('[data-conversation-presentation] > div:not(:first-child)');
+  if (route === 'expand') {
+    // Keep the header full size. Grow the log and composer about a common
+    // point just beneath it. The composer follows the lower rim instead of
+    // waiting for an expanding mask to uncover it at the very end.
+    const top = rows[0]?.offsetTop ?? 0;
+    for (const row of rows) {
+      animations.push(row.animate([
+        { transform: 'translateY(0px) scale(1)', easing: growth },
+        { transform: `translateY(${top - row.offsetTop}px) scale(0)` },
+      ], timing));
+      animations.push(row.animate([
+        { opacity: 1 }, { opacity: 1, offset: .6 }, { opacity: 0, offset: .89 }, { opacity: 0 },
+      ], timing));
+    }
+    animations.push(script.animate([
+      { visibility: 'visible' }, { visibility: 'hidden', offset: .9 }, { visibility: 'hidden' },
     ], timing));
+    return animations;
   }
   // Tuck the messages in before the rim reaches the text. Leave the
   // portrait visible on its own, clear of the title and header divider.
-  for (const row of script.querySelectorAll('[data-conversation-presentation] > div:not(:first-child)')) {
+  for (const row of rows) {
     animations.push(row.animate([
       { opacity: 1, scale: 1, offset: 0 },
       { opacity: 0, scale: .68, offset: .18 },
@@ -128,7 +151,8 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
   if (!animate || !source || !frame.animate) return;
 
   const { box: from, contents } = source;
-  const launcher = home ? source.closed : !!frame.closest('.j-messenger[data-open="false"]');
+  const closed = home ? source.closed : !!frame.closest('.j-messenger[data-open="false"]');
+  const route = closed ? source.route ?? (home ? 'expand' : 'fold') : undefined;
   frame.dataset.travelling = home ? 'home' : 'corner';
   const box = (home ? frame : parent).getBoundingClientRect();
   const to = visibleWindow(frame);
@@ -164,10 +188,10 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
   }
   let companions: Animation[] = [];
   let motion: Animation;
-  if (launcher) {
-    frame.dataset.launcher = '';
+  if (route) {
+    frame.dataset.launcher = route;
     const progress = source.progress ?? (home ? 1 : 0);
-    const duration = 620;
+    const duration = route === 'expand' ? 770 : 620;
     const timing: KeyframeAnimationOptions = {
       duration,
       direction: home ? 'reverse' : 'normal',
@@ -177,8 +201,8 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
       fill: 'both',
     };
     const icon = home ? from : to;
-    companions = foldTranscript(frame, home, source, to, timing);
-    motion = frame.animate(launcherPath(home ? to : from, icon, pose), timing);
+    companions = foldTranscript(frame, home, source, to, route, timing);
+    motion = frame.animate(launcherPath(route, home ? to : from, icon, pose), timing);
   } else {
     motion = frame.animate([pose(from), pose(to)], {
       duration: home ? 660 : 590,
@@ -199,7 +223,7 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
       if (home) chatMetrics.forEach(key => contents.style.removeProperty(key));
     }
   };
-  trips.set(frame, { from, to, motion, finish, launcher });
+  trips.set(frame, { from, to, motion, finish, route });
   motion.onfinish = motion.oncancel = finish;
 }
 

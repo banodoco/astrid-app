@@ -1,3 +1,10 @@
+/* Only the paper's mask follows the ruler. No image, label or live
+   diffusion frame inside it needs to inherit the moving edge. */
+@property --j-cover {
+  syntax: '*';
+  inherits: false;
+}
+
 /* The film strip is live in every chapter. Everything around it has a
    physical edge to open from and return to. A CSS transition, including
    its first frame, can reverse without replaying the entrance. */
@@ -46,7 +53,7 @@
   /* The gallery and the film share a clock on the way home. The film
      can move at once, but it must stay opaque until the gallery clears. */
   .astrid-showcase {
-    --j-gallery-dock: 375ms;
+    --j-gallery-dock: 450ms;
   }
   .astrid-public-site[data-journey='1'] .astrid-showcase:has(.j-tray) .astrid-timeline-surface {
     --astrid-surface-focus: 320ms ease var(--j-gallery-dock);
@@ -79,7 +86,7 @@
   /* Catch the monitor as it recedes. Start small enough to fit under
      the strip, then open the whole gallery evenly above the ruler. */
   [data-journey='2'][data-journey-from='1'] .j-tray .j-lakes {
-    --park: 0 118%;
+    --park: 0 124%;
     --depth: 0.7;
     --wait: 125ms;
     --j-open: 710ms;
@@ -142,8 +149,7 @@
   .j-stage:has(> .j-illustration[data-at-ruler]) {
     z-index: 3;
   }
-  /* The home editor can still have open gaps while its surfaces
-     converge. Keep the parked gallery behind them until they meet. */
+  /* Keep the parked gallery out of the open gaps until it moves. */
   .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-tray .j-lakes {
     transition:
       translate var(--move),
@@ -155,12 +161,15 @@
   .j-stage:not([data-splice]) .j-illustration[data-leaving='true'] .j-tray .j-lakes {
     --wait: var(--j-close);
     visibility: hidden;
-    /* Clear the moving corners before the editor tilts back. Slide the
-       card past the ruler rather than shrinking it down to a thumbnail. */
+    /* Pass the edge back as the monitor emerges. Moving the gallery
+       away too early leaves an empty beat above the strip. */
     [data-journey='1'] & {
-      --depth: 0.76;
-      --park: 0 123%;
-      --j-out: cubic-bezier(0.36, 0.03, 0.35, 1);
+      --depth: 0.7;
+      --park: 0 124%;
+      --j-out: cubic-bezier(0.5, 0.02, 0.46, 1);
+      @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+        --park: 0 100%;
+      }
     }
   }
   .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) .astrid-surface.astrid-chat-surface {

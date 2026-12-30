@@ -6,7 +6,11 @@
  * event is being handled, and Chrome hands `readEntries` at most ~100 children
  * at a time — so every item is asked for its entry up front and directories are
  * read until `readEntries` returns nothing. Files that are hidden or that are
- * neither images nor videos are skipped and counted, before any import.
+ * not images, videos or audio are skipped and counted, before any import.
+ *
+ * `readDroppedEntries` captures the entries synchronously and `collectDroppedEntries`
+ * walks them; a caller inside a drop handler reads the entries once, up front,
+ * then decides between the folder walker and the plain `dataTransfer.files` list.
  */
 
 /** A dropped media file carrying the path it had inside the dropped folder. */
@@ -21,13 +25,18 @@ export interface DroppedMediaResult {
 
 const IMAGE_EXTENSIONS = ['.avif', '.bmp', '.gif', '.heic', '.heif', '.jpeg', '.jpg', '.png', '.tif', '.tiff', '.webp'];
 const VIDEO_EXTENSIONS = ['.avi', '.m4v', '.mov', '.mp4', '.webm'];
+// Audio counts as media: the timeline's `inferFileDropKind` places it on an audio
+// track, so a dropped `.wav`/`.mp3` must not be discarded here.
+const AUDIO_EXTENSIONS = ['.aac', '.flac', '.m4a', '.mp3', '.ogg', '.wav'];
 
 function isMediaFile(file: File): boolean {
   const type = file.type.toLowerCase();
-  if (type.startsWith('image/') || type.startsWith('video/')) return true;
+  if (type.startsWith('image/') || type.startsWith('video/') || type.startsWith('audio/')) return true;
   const dot = file.name.lastIndexOf('.');
   const extension = dot === -1 ? '' : file.name.slice(dot).toLowerCase();
-  return IMAGE_EXTENSIONS.includes(extension) || VIDEO_EXTENSIONS.includes(extension);
+  return IMAGE_EXTENSIONS.includes(extension)
+    || VIDEO_EXTENSIONS.includes(extension)
+    || AUDIO_EXTENSIONS.includes(extension);
 }
 
 function isDirectoryEntry(entry: FileSystemEntry): entry is FileSystemDirectoryEntry {
@@ -59,13 +68,14 @@ function readFileEntry(entry: FileSystemFileEntry): Promise<File> {
 }
 
 /**
- * Walk a drop's entries and return its media files (each with its relative
- * path) and the number of skipped entries.
+ * Capture every item's entry synchronously. Call this inside the drop handler
+ * before its first `await`: the item list is gone once the handler yields.
  *
- * The synchronous prefix captures every item's entry before the first `await`;
- * call this inside the drop handler and `await` the result there.
+ * A folder drop is one whose entries contain an actual directory — Chromium
+ * populates `items` for a plain file drop too, so `items.length` alone does not
+ * distinguish the two.
  */
-export async function collectDroppedMedia(dataTransfer: DataTransfer): Promise<DroppedMediaResult> {
+export function readDroppedEntries(dataTransfer: DataTransfer): FileSystemEntry[] {
   const entries: FileSystemEntry[] = [];
   const items = dataTransfer.items;
   if (items) {
@@ -74,7 +84,14 @@ export async function collectDroppedMedia(dataTransfer: DataTransfer): Promise<D
       if (entry) entries.push(entry);
     }
   }
+  return entries;
+}
 
+/**
+ * Walk a drop's entries and return its media files (each with its relative
+ * path) and the number of skipped entries.
+ */
+export async function collectDroppedEntries(entries: FileSystemEntry[]): Promise<DroppedMediaResult> {
   const files: DroppedMediaFile[] = [];
   let skipped = 0;
   const visit = async (entry: FileSystemEntry): Promise<void> => {
@@ -104,4 +121,10 @@ export async function collectDroppedMedia(dataTransfer: DataTransfer): Promise<D
     await visit(entry);
   }
   return { files, skipped };
+}
+
+/** Read a drop's own item entries, then walk them. Reads the entries synchronously
+ * before the first `await`, so call it inside the drop handler and `await` the result. */
+export async function collectDroppedMedia(dataTransfer: DataTransfer): Promise<DroppedMediaResult> {
+  return collectDroppedEntries(readDroppedEntries(dataTransfer));
 }

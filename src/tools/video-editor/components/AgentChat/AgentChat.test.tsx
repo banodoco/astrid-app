@@ -1616,6 +1616,31 @@ describe('AgentChat', () => {
     }
   });
 
+  it('handles a plain single-file audio drop Chromium lists in dataTransfer.items instead of silently ignoring it', async () => {
+    const audio = new File(['a'], 'clip.mp3', { type: 'audio/mpeg' });
+    __resetSelectionStoreForTests();
+    const state = createState();
+    const cleanup = await mountUploadChat(state);
+    try {
+      const textbox = await getInput();
+      fireEvent.drop(textbox, {
+        dataTransfer: {
+          types: ['Files'],
+          files: Object.assign({ length: 1, item: (index: number) => (index === 0 ? audio : null) }, { 0: audio }) as unknown as FileList,
+          items: [{ webkitGetAsEntry: () => composerFolderFileEntry('/clip.mp3', audio) }],
+          getData: vi.fn(() => ''),
+          setData: vi.fn(),
+        },
+      });
+
+      // Handled, not dropped on the floor: the file becomes an attachment row. The chat only
+      // imports images and videos, so audio settles as a removable failure — as it did before.
+      expect(await screen.findByText('clip.mp3 — Failed: Unsupported file type: clip.mp3')).toBeInTheDocument();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('refuses unsupported files, shows a removable failed import, and sends the successful sibling despite an outstanding failure row', async () => {
     const files = [
       new File(['ok'], 'ok.png', { type: 'image/png' }),

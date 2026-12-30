@@ -6,7 +6,7 @@ import {
   getDragType,
 } from '@/shared/lib/dnd/dragDrop.ts';
 import { getMediaUrl, getThumbnailUrl } from '@/shared/lib/media/mediaTypeHelpers.ts';
-import { collectDroppedMedia } from '@/shared/lib/media/collectDroppedMedia.ts';
+import { collectDroppedEntries, readDroppedEntries } from '@/shared/lib/media/collectDroppedMedia.ts';
 import { isInvalidTimelineRowTarget, inferDragKind } from '@/tools/video-editor/lib/drop-position.ts';
 import { resolveFinalVideoDurationSeconds } from '@/tools/video-editor/lib/finalVideoAssets.ts';
 import {
@@ -696,9 +696,13 @@ export function useExternalDrop({
     // Read before anything awaits: a DataTransfer is only readable during the event, and
     // `webkitGetAsEntry` must be called for every item here, inside the drop, before the
     // first await — the item list is gone once the handler yields.
-    const dropHadItems = (event.dataTransfer.items?.length ?? 0) > 0;
+    const dropEntries = readDroppedEntries(event.dataTransfer);
     const plainDropFiles = Array.from(event.dataTransfer.files);
-    const collectedDrop = dropHadItems ? collectDroppedMedia(event.dataTransfer) : null;
+    // Only an actual directory entry routes the drop through the folder walker; Chromium
+    // populates `items` for a plain file drop too, and those keep behaving as before.
+    const collectedDrop = dropEntries.some((entry) => entry.isDirectory)
+      ? collectDroppedEntries(dropEntries)
+      : null;
     const panelClip = isPanelClipDrag(event.dataTransfer.types) ? readPanelClipDrag(event.dataTransfer) : null;
     const dropPosition = finalizeExternalDrop({
       event,

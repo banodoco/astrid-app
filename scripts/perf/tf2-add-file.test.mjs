@@ -20,6 +20,17 @@
  * there before, and a run that does NOT drop reads no new clips at all — the
  * figure cannot come from a build that ignored the drop.
  *
+ * CONDITIONAL, like `export`. A landed drop needs the Runtime to serve the
+ * dropped file's own bytes. This venue's Runtime does not: the fake Runtime has
+ * no media route, and its fallback answers the App's own
+ * `GET /v1/projects/demo-project-id/media-selection` with HTTP 404 `not_found`
+ * (`src/test/fakeRuntimeRouter.ts`: "It serves no timeline document"; its last
+ * line is `No fake route for ${url.pathname}`). The App then shows its own
+ * `uploading-*` placeholder with no thumbnail and no waveform. When the venue
+ * refuses that route — asked directly, at run time — the run is RECORDED as the
+ * named stand-in the card allows, quoting the refusal; on a venue that serves it
+ * the same file runs as a real measure and its assertions are unchanged.
+ *
  * Run alone on GitHub-hosted ubuntu-24.04 by `.github/workflows/focused-proof.yml`
  * as `node --test --reporter=junit scripts/perf/tf2-add-file.test.mjs`.
  *
@@ -31,8 +42,8 @@ import { test, before, after } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ADD_VIDEO_ROW, beginInput, clipIds, fileDrop, median, openVenue, pollUntil,
-  REPO_ROOT, spread, undo, writeManifest,
+  ADD_VIDEO_ROW, beginInput, clipIds, fileDrop, isRefused, median, openVenue, pollUntil,
+  probeMediaSelectionRoute, REPO_ROOT, spread, undo, writeManifest,
 } from './tf2-harness.mjs';
 import { scenarioEntry } from './tf2-scenarios.mjs';
 
@@ -159,18 +170,30 @@ test('TF-2 add-file: until it appears, until its thumbnail and waveform show, wi
     'the compiled editor and the heavy project are not exercised by this venue (TF-0/TF-3); this is the development server on the control',
   ];
 
+  /** The venue's answer on the App's media route, and which half of the card this run is. */
+  let mediaRoute = null;
+  let standIn = false;
+
   try {
     await page.locator(ADD_VIDEO_ROW).first().click();
     await page.waitForTimeout(300);
 
+    // Asked at run time, of the venue itself: can it serve a dropped file's bytes?
+    mediaRoute = await probeMediaSelectionRoute(venue.env);
+    standIn = isRefused(mediaRoute);
+
     await t.test('five runs of a drop: until it appears, thumbnail, waveform', async () => {
       for (let run = 0; run < RUNS; run += 1) {
+        const since = venue.runtime.entries.length;
         const record = await measureAdd(page);
         record.run = run;
+        record.kind = standIn ? 'stand-in' : 'measure';
+        record.venueRefusals = venue.runtime.entries.slice(since).filter((entryRow) => entryRow.status >= 400);
         record.removed = await removeAdded(page, record.addedIds);
         records.push(record);
       }
     });
+
 
     await t.test('control: a run with no drop adds no clips', async () => {
       const before = await clipIds(page);
@@ -182,22 +205,30 @@ test('TF-2 add-file: until it appears, until its thumbnail and waveform show, wi
       assert.deepEqual([...after].sort(), [...before].sort(), 'without a drop the timeline must keep exactly its clips');
     });
   } finally {
+    const ranAs = records.length > 0 && records.every((record) => record.kind === 'stand-in') ? 'stand-in' : 'measure';
     const appears = records.map((record) => record.untilAppearsMs);
     const thumbs = records.map((record) => record.untilThumbnailMs);
     const waves = records.map((record) => record.untilWaveformMs);
     const summary = {
       medianAppearsMs: median(appears),
       appearsSpreadMs: spread(appears),
-      medianThumbnailMs: median(thumbs),
-      thumbnailSpreadMs: spread(thumbs),
-      medianWaveformMs: median(waves),
-      waveformSpreadMs: spread(waves),
+      medianThumbnailMs: ranAs === 'stand-in' ? null : median(thumbs),
+      thumbnailSpreadMs: ranAs === 'stand-in' ? null : spread(thumbs),
+      medianWaveformMs: ranAs === 'stand-in' ? null : median(waves),
+      waveformSpreadMs: ranAs === 'stand-in' ? null : spread(waves),
     };
+    if (ranAs === 'stand-in') {
+      summary.note = 'stand-in: the thumbnail/waveform figures are the poll ceiling (ARRIVE_TIMEOUT_MS), not arrival times; even "until it appears" times the App\'s own optimistic uploading-* placeholder';
+      summary.pollCeilingMs = ARRIVE_TIMEOUT_MS;
+    }
     const manifestPath = await writeManifest('tf2-add-file.json', {
       card: 'TF-2 add-file',
       scenario: entry,
       kind: entry.kind,
+      ranAs,
       measures: entry.measures,
+      standInFor: ranAs === 'stand-in' ? entry.standInFor : undefined,
+      venueProbe: { mediaSelection: mediaRoute },
       venue: 'GitHub-hosted ubuntu-24.04 (focused-proof.yml)',
       control: { project: 'demo-project-id', timeline: 'demo-timeline', image: IMAGE_FILE.name, audio: AUDIO_FILE.name },
       runs: RUNS,
@@ -211,9 +242,20 @@ test('TF-2 add-file: until it appears, until its thumbnail and waveform show, wi
     assert.equal(records.length, RUNS, `expected ${RUNS} measured adds, got ${records.length}`);
     const noAppear = records.filter((record) => !(record.addedIds.length >= 2));
     assert.equal(noAppear.length, 0, `${noAppear.length} drop(s) did not add both clips: ${JSON.stringify(noAppear.map((record) => record.addedIds))}`);
-    const noThumb = records.filter((record) => !(record.thumbnailClipIds.length >= 1));
-    assert.equal(noThumb.length, 0, `${noThumb.length} drop(s) never showed the image thumbnail`);
-    const noWave = records.filter((record) => !(record.waveformClipIds.length >= 1));
-    assert.equal(noWave.length, 0, `${noWave.length} drop(s) never showed the audio waveform`);
+
+    if (ranAs === 'measure') {
+      // The venue serves the media route: this must be a real thumbnail/waveform measure.
+      const noThumb = records.filter((record) => !(record.thumbnailClipIds.length >= 1));
+      assert.equal(noThumb.length, 0, `${noThumb.length} drop(s) never showed the image thumbnail`);
+      const noWave = records.filter((record) => !(record.waveformClipIds.length >= 1));
+      assert.equal(noWave.length, 0, `${noWave.length} drop(s) never showed the audio waveform`);
+    } else {
+      // Recorded stand-in: the venue's own refusal must be quoted, and no run may
+      // claim an arrival — a thumbnail here would contradict the refusal above.
+      assert.ok(isRefused(mediaRoute), `the stand-in must quote the venue refusing ${mediaRoute.path}: ${JSON.stringify(mediaRoute)}`);
+      assert.ok(mediaRoute.detail && mediaRoute.detail.length > 0, `the refusal must carry the Runtime's own message: ${JSON.stringify(mediaRoute)}`);
+      const arrived = records.filter((record) => record.thumbnailClipIds.length > 0 || record.waveformClipIds.length > 0);
+      assert.equal(arrived.length, 0, `${arrived.length} drop(s) showed a thumbnail/waveform although the venue refuses ${mediaRoute.path} with HTTP ${mediaRoute.status}: this venue cannot be both`);
+    }
   }
 });

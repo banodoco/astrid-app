@@ -1,7 +1,32 @@
 {
   "$schema": "../../config/schemas/sdk-public-api-approvals.schema.json",
   "description": "Human-edited approvals for intentional changes to the SDK public API manifest. Entries are keyed by export name. When the manifest check detects a change, it consults this file before failing. Remove entries once the manifest baseline has been updated with --write-baseline.",
-  "approvedChanges": {},
+  "approvedChanges": {
+    "DocumentSchemaSubset": {
+      "approvedDeclarationHash": "4c9dbf5a9a3f9090d1713eaf0b01417c2b10174de83ef23d81a027e11811e29e",
+      "justification": "Plan 156 K-4: a pack's panel checks its declared data format with the same schema and subset the agent applies; the subset the App assumes is published so it can be compared with the pack's own copy."
+    },
+    "DOCUMENT_SCHEMA_SUBSET": {
+      "approvedDeclarationHash": "5d17b332c1262441f423e9442d63cfdcf93343933f34f6e5eed08ea4e03b3c43",
+      "justification": "Plan 156 K-4: the supported draft-07 subset a pack schema may use, mirrored from examples/packs/field_notes/schemas/draft7-subset.json."
+    },
+    "DocumentSchemaIssue": {
+      "approvedDeclarationHash": "625e731209979b826b1c0f179fb8e7362981983ef7798180b1e654fcc01104cf",
+      "justification": "Plan 156 K-4: one failing field, named by the shared field-path convention (items[0].id), so a panel can show the author which value to fix."
+    },
+    "DocumentSchemaChecker": {
+      "approvedDeclarationHash": "364d6b3422af21f96a44f77b65146c972ba1cffa04fc9388d13119c87589bfa3",
+      "justification": "Plan 156 K-4: a compiled pack schema, checked many times; compile once per panel open."
+    },
+    "UnsupportedDocumentSchemaError": {
+      "approvedDeclarationHash": "3105b9f9d41153322aecf0fb095112dbb9d14fdc4d64fe65a0ee69dbe5c73137",
+      "justification": "Plan 156 K-4: a schema outside the subset is refused with the path that left it, never silently skipped, so an author is never left unchecked."
+    },
+    "createDocumentSchemaChecker": {
+      "approvedDeclarationHash": "85eeec7929b1e2c97308401b94ebd1ac6d1b5e00930709ad584957b5d365e013",
+      "justification": "Plan 156 K-4: compiles a pack's schema into a reusable checker for panels."
+    }
+  },
   "_m2aExtractionRecord": {
     "milestone": "M2a — Core SDK Boundary Modules",
     "baselineUpdatedAt": "2026-06-25T23:39:00.000Z",

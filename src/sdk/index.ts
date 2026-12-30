@@ -21,6 +21,9 @@ export type { DisposeHandle } from './dispose';
 export type { LiveSceneScope, LiveSceneCapture, LiveSceneRequest, LiveSceneReadResult, LiveScenePublishResult, LiveSceneResult, LiveSceneExecution, LiveSceneAuthoringHandler, LiveSceneAuthoringRegistration } from './video/liveSceneAuthoring';
 export { combineDisposeHandles } from './dispose';
 
+// documents
+export { type DocumentSchemaSubset, DOCUMENT_SCHEMA_SUBSET, type DocumentSchemaIssue, type DocumentSchemaChecker, UnsupportedDocumentSchemaError, createDocumentSchemaChecker } from './documentSchema';
+
 // commands
 export { type TargetContext, type TargetContextPayload, type CommandRunContext, type CommandHandler, type CommandRegistrationOptions } from './commands';
 

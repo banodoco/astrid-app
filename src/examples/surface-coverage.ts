@@ -28,6 +28,7 @@ import {
   ALL_VALID_PLACEMENTS,
   BUILTIN_CLIP_TYPES,
   DETERMINISM_STATUSES,
+  DOCUMENT_SCHEMA_SUBSET,
   FamilyAdapterRegistryImpl,
   RENDER_BLOCKER_REASONS,
   RENDER_ROUTES,
@@ -43,6 +44,7 @@ import {
   computeHostFingerprint,
   computeTimelineClipOutputFingerprint,
   createHostGeneratedObjectMeta,
+  createDocumentSchemaChecker,
   createExtensionSettingsService,
   crossReferenceManifest,
   describeShaderMaterializerRequirementScope,
@@ -63,6 +65,7 @@ import {
   shaderMissingMaterializerBlockerMessage,
   sourceToTimelineTime,
   timelineToSourceTime,
+  UnsupportedDocumentSchemaError,
 } from '@astrid/editor-sdk';
 import type {
   AstridExtension,
@@ -100,6 +103,9 @@ import type {
   DeclarationMaturity,
   DelegatedConformanceGap,
   DeterminismStatus,
+  DocumentSchemaChecker,
+  DocumentSchemaIssue,
+  DocumentSchemaSubset,
   ExecutionMaturity,
   FamilyAdapterManifest,
   FamilyAdapterManifestEntry,
@@ -478,6 +484,42 @@ export function activateCoverageExtension(
     _hostFingerprint,
     _clipFingerprint,
   ];
+
+  // ---- Pack data formats -------------------------------------------------
+  // A pack declares one schema for its format, and the App applies the same
+  // check the agent does. Compile once per panel, check many documents, and
+  // refuse a schema outside the published subset rather than skip the format.
+  const _documentSchemaSubset: DocumentSchemaSubset = DOCUMENT_SCHEMA_SUBSET;
+  const _documentSchemaChecker: DocumentSchemaChecker = createDocumentSchemaChecker({
+    $schema: _documentSchemaSubset.dialect,
+    type: 'object',
+    additionalProperties: false,
+    required: ['schema', 'title', 'items'],
+    properties: {
+      schema: { const: 'coverage.note/v1' },
+      title: { type: 'string', minLength: 1, maxLength: 200 },
+      items: {
+        type: 'array',
+        maxItems: 500,
+        items: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+      },
+    },
+  });
+  const _documentSchemaIssues: DocumentSchemaIssue[] = _documentSchemaChecker.check({
+    schema: 'coverage.note/v1',
+    title: 'Coverage note',
+    items: [],
+  });
+  const _refusedSchemaPaths: readonly string[] = (() => {
+    try {
+      createDocumentSchemaChecker({ type: 'array', uniqueItems: true, items: { type: 'string' } });
+      return [];
+    } catch (error) {
+      if (error instanceof UnsupportedDocumentSchemaError) return error.paths;
+      throw error;
+    }
+  })();
+  void [_documentSchemaChecker, _documentSchemaIssues, _refusedSchemaPaths];
 
   return combineDisposeHandles({
     dispose(): void {

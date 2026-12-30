@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { verticalTouch } from './support/verticalTouch';
 
 const portrait = { width: 820, height: 1078 };
-test.use({ hasTouch: true, isMobile: true, viewport: portrait, reducedMotion: 'no-preference' });
+test.use({ hasTouch: true, isMobile: true, viewport: portrait, contextOptions: { reducedMotion: 'no-preference' } });
 
 test('a swipe into Vision releases the sheet and a quick reversal keeps both arrows live', async ({
   page,

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
+test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, contextOptions: { reducedMotion: 'no-preference' } });
 
 test('the editor, chapter bar and Vision travel together in both directions', async ({ page }) => {
   await page.goto('/home#extend');

@@ -901,31 +901,77 @@ const AGENT_TOOLCHAIN_FIELDS = [
 ];
 
 test('a ready dev server hands the person the --toolchain path, naming this Node and the App own esbuild', async () => {
-  const started = await startLauncher({
-    configuredOrigin: 'https://hosted.test',
-    env: { FAKE_VITE_SHARED_MODULES_LOCK: '1' },
-    until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('--toolchain'),
-  });
+  const fixture = await launchFixture({ configuredOrigin: 'https://hosted.test' });
   try {
-    const descriptorPath = packToolchainPath(started.fixture.fixture);
-    assert(started.stdout.includes(`--toolchain ${descriptorPath}`), started.stdout);
-    // Nothing was written before the app answered and the dev server had recorded its lock.
-    assert(statSync(packLockPath(started.fixture.fixture)).mtimeMs <= statSync(descriptorPath).mtimeMs);
-    const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
-    assert.deepEqual(Object.keys(descriptor).sort(), AGENT_TOOLCHAIN_FIELDS);
-    assert.equal(descriptor.version, 1);
-    assert.equal(descriptor.node_path, process.execPath);
-    assert.equal(descriptor.node_version, process.version.replace(/^v/, ''));
-    assert.equal(descriptor.node_sha256, sha256File(process.execPath));
-    // The App's own esbuild, never a copy found on PATH.
-    assert.equal(descriptor.esbuild_path, resolve('node_modules', 'esbuild', 'bin', 'esbuild'));
-    assert.equal(descriptor.esbuild_version, '0.27.7');
-    assert.equal(descriptor.esbuild_sha256, sha256File(descriptor.esbuild_path));
-    assert.equal(descriptor.shared_modules_lock, packLockPath(started.fixture.fixture));
-    if (process.platform !== 'win32') assert.equal(statSync(descriptorPath).mode & 0o777, 0o600);
-    // The dev server was told the same private path, so the lock it writes is the one the descriptor names.
-    assert.equal(JSON.parse(readFileSync(started.fixture.env.FAKE_RUNTIME_APP_ENV, 'utf8')).sharedModulesLock, packLockPath(started.fixture.fixture));
-  } finally { await started.stop(); }
+    // What an earlier launch left behind: a lock from another server must never authorize this launch's descriptor.
+    mkdirSync(dirname(packLockPath(fixture.fixture)), { recursive: true });
+    writeFileSync(packLockPath(fixture.fixture), JSON.stringify({
+      version: 1, shared_modules: { stale: { url: '/stale.js', sha256: 'a'.repeat(64), version: '1.0.0' } },
+    }));
+    writeFileSync(packToolchainPath(fixture.fixture), JSON.stringify({ version: 1, stale: true }));
+    const started = await startLauncher({
+      fixture,
+      env: { FAKE_VITE_SHARED_MODULES_LOCK: '1' },
+      until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('--toolchain'),
+    });
+    try {
+      // This launch's dev server replaced the earlier lock, and the descriptor names this launch's record, not the stale copy.
+      assert.deepEqual(JSON.parse(readFileSync(packLockPath(fixture.fixture), 'utf8')), { version: 1, shared_modules: {} });
+      const descriptorPath = packToolchainPath(started.fixture.fixture);
+      assert(started.stdout.includes(`--toolchain ${descriptorPath}`), started.stdout);
+      // Nothing was written before the app answered and the dev server had recorded its lock.
+      assert(statSync(packLockPath(started.fixture.fixture)).mtimeMs <= statSync(descriptorPath).mtimeMs);
+      const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
+      assert.deepEqual(Object.keys(descriptor).sort(), AGENT_TOOLCHAIN_FIELDS);
+      assert.equal(descriptor.version, 1);
+      assert.equal(descriptor.node_path, process.execPath);
+      assert.equal(descriptor.node_version, process.version.replace(/^v/, ''));
+      assert.equal(descriptor.node_sha256, sha256File(process.execPath));
+      // The App's own esbuild, never a copy found on PATH.
+      assert.equal(descriptor.esbuild_path, resolve('node_modules', 'esbuild', 'bin', 'esbuild'));
+      assert.equal(descriptor.esbuild_version, '0.27.7');
+      assert.equal(descriptor.esbuild_sha256, sha256File(descriptor.esbuild_path));
+      assert.equal(descriptor.shared_modules_lock, packLockPath(started.fixture.fixture));
+      if (process.platform !== 'win32') assert.equal(statSync(descriptorPath).mode & 0o777, 0o600);
+      // The dev server was told the same private path, so the lock it writes is the one the descriptor names.
+      assert.equal(JSON.parse(readFileSync(started.fixture.env.FAKE_RUNTIME_APP_ENV, 'utf8')).sharedModulesLock, packLockPath(started.fixture.fixture));
+    } finally { await started.stop(); }
+  } finally { await fixture.close(); }
+});
+
+test('an earlier launch leaves neither file behind, and no line without a lock this server wrote', async () => {
+  const fixture = await launchFixture({ configuredOrigin: 'https://hosted.test' });
+  try {
+    mkdirSync(dirname(packLockPath(fixture.fixture)), { recursive: true });
+    writeFileSync(packLockPath(fixture.fixture), JSON.stringify({ version: 1, shared_modules: {} }));
+    writeFileSync(packToolchainPath(fixture.fixture), JSON.stringify({ version: 1 }));
+    // This dev server writes no lock of its own, so readiness never holds and the person is told nothing.
+    const started = await startLauncher({ fixture, until: (stdout) => stdout.includes(OPEN_BLOCK_END) });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 3500));
+      assert.equal(existsSync(packLockPath(fixture.fixture)), false, 'the earlier lock survived');
+      assert.equal(existsSync(packToolchainPath(fixture.fixture)), false, 'the earlier descriptor survived');
+      assert(!started.stdout.includes('--toolchain'), started.stdout);
+    } finally { await started.stop(); }
+  } finally { await fixture.close(); }
+});
+
+test('a data root with a space is quoted in the printed --toolchain path', async () => {
+  const dataRoot = join(await mkdtemp(join(tmpdir(), 'astrid local data ')), 'root');
+  temporaryDirectories.push(dirname(dataRoot));
+  const fixture = await launchFixture({ configuredOrigin: 'https://hosted.test' });
+  try {
+    const started = await startLauncher({
+      fixture,
+      env: { ASTRID_RUNTIME_DATA_ROOT: dataRoot, FAKE_VITE_SHARED_MODULES_LOCK: '1' },
+      until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('--toolchain'),
+    });
+    try {
+      assert(started.stdout.includes(`--toolchain '${packToolchainPath(dataRoot)}'`), started.stdout);
+      const descriptor = JSON.parse(readFileSync(packToolchainPath(dataRoot), 'utf8'));
+      assert.equal(descriptor.shared_modules_lock, join(dataRoot, 'pack-build', 'extension-shared-modules.json'));
+    } finally { await started.stop(); }
+  } finally { await fixture.close(); }
 });
 
 test('a preview launch names the lock its own build emitted, in the same pack-build directory', async () => {

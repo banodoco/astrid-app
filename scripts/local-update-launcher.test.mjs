@@ -86,8 +86,14 @@ const http = require('node:http');
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_NPM_LOG, JSON.stringify({ cwd: process.cwd(), args, runtimeNode: process.execPath, viteAppBuild: process.env.VITE_APP_BUILD || null, railwayCommit: process.env.RAILWAY_GIT_COMMIT_SHA || null }) + '\\n');
 if (args.includes('ci')) {
-  fs.mkdirSync(path.join(process.cwd(), 'node_modules'), { recursive: true });
-  fs.writeFileSync(path.join(process.cwd(), 'node_modules', 'fixture-installed.txt'), 'installed');
+  const modules = path.join(process.cwd(), 'node_modules');
+  fs.mkdirSync(path.join(modules, 'esbuild', 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(modules, 'esbuild', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(modules, 'fixture-installed.txt'), 'installed');
+  // The App's own esbuild, as an install leaves it: the update replaces the App's dependencies with these.
+  fs.writeFileSync(path.join(modules, 'esbuild', 'package.json'), JSON.stringify({ name: 'esbuild', version: '0.27.7' }));
+  fs.writeFileSync(path.join(modules, 'esbuild', 'bin', 'esbuild'), 'synthetic esbuild binary\\n');
+  fs.writeFileSync(path.join(modules, 'esbuild', 'lib', 'main.js'), 'synthetic esbuild api\\n');
   process.exit(0);
 }
 if (args[0] === 'run' && args[1] === 'build') {
@@ -118,7 +124,13 @@ const server = http.createServer((request, response) => {
   }
   response.writeHead(404); response.end();
 });
-server.listen(Number(process.env.PORT), '127.0.0.1');
+server.listen(Number(process.env.PORT), '127.0.0.1', () => {
+  // A dev server records the shared-module lock it serves, as config/vite/extensionImportMap.ts does; the pid shows which launch wrote it.
+  const lock = process.env.ASTRID_APP_SHARED_MODULES_LOCK;
+  if (!lock) return;
+  fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(lock, JSON.stringify({ version: 1, shared_modules: {}, pid: process.pid }) + '\\n');
+});
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.close(() => process.exit(0)));
 setInterval(() => {}, 1000);
 `;
@@ -254,6 +266,10 @@ async function createFixture() {
   await writeFileTree(app, 'dist/index.html', '<div id="root"></div>');
   await writeFileTree(app, 'dist/assets/index-old.js', '');
   await writeFileTree(app, 'node_modules/old.txt', 'old deps');
+  // The App's own esbuild, as an install leaves it: the launcher names it in the pack build toolchain.
+  await writeFileTree(app, 'node_modules/esbuild/package.json', JSON.stringify({ name: 'esbuild', version: '0.27.7' }));
+  await writeFileTree(app, 'node_modules/esbuild/bin/esbuild', 'synthetic esbuild binary\n');
+  await writeFileTree(app, 'node_modules/esbuild/lib/main.js', 'synthetic esbuild api\n');
   const initialStage = (await git(app, 'status', '--porcelain')).stdout.trim();
   assert.equal(initialStage, '');
 
@@ -451,6 +467,22 @@ for (const mode of ['dev', 'preview']) {
     await started.stop();
   });
 }
+
+test('the launcher hands the pack toolchain path again after an in-session update restart', { timeout: 60_000 }, async (t) => {
+  const fixture = await createFixture(); t.after(fixture.close);
+  const started = launch(fixture); t.after(started.stop);
+  const toolchain = join(fixture.dataRoot, 'pack-build', 'toolchain.json');
+  const lock = join(fixture.dataRoot, 'pack-build', 'extension-shared-modules.json');
+  await started.waitFor(() => started.output.stdout.includes(`--toolchain ${toolchain}`));
+  const result = await invokeUpdate(fixture);
+  assert.equal(result.code, 0, result.stderr);
+  // The restart dropped the toolchain this launch no longer serves, and the launcher named the restarted server's own lock.
+  await started.waitFor(() => started.output.stdout.split(`--toolchain ${toolchain}`).length >= 3);
+  const starts = (await readFile(fixture.env.FAKE_VITE_LOG, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+  assert.equal(starts.length, 2, 'the editor restarted once');
+  assert.equal(JSON.parse(await readFile(lock, 'utf8')).pid, starts.at(-1).pid, 'the lock is the restarted server\'s');
+  assert.equal(JSON.parse(await readFile(toolchain, 'utf8')).shared_modules_lock, lock);
+});
 
 // The Agent's settled reply (astrid-agent local_update.main): the receipt and its plain lines.
 const RECEIPT_NEXT = 'Next: open astrid.haus > Settings > Updates > Download diagnostics, and send the file to support.';

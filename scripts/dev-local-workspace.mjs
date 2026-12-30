@@ -7,7 +7,7 @@
  * it to Vite's server-side proxy. The token is never printed or exposed as a
  * VITE_ value.
  */
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { packageManagerInvocation } from './node-package-manager.mjs';
 import { terminateProcessTree } from './terminate-process-tree.mjs';
@@ -16,7 +16,7 @@ import { createLocalUpdater, restorePreparedResources, updateFailureLines, valid
 import { restoreCheckout, releasePreparation, prepareUpdate, selectUpdateTarget } from './local-update-checkout.mjs';
 import { installedBackend, journalSettled, pinokioSession, readUpdateJournal, runBackendUpdate } from './local-update-backend.mjs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
 import { readGeneratedSchemaDigest, schemaDigestMismatch } from './runtime-schema-guard.mjs';
@@ -30,6 +30,7 @@ import {
   resolveRuntimeDataRoot,
   loadLocalRuntimeEnvironment,
   preparePackBuildToolchain,
+  PACK_BUILD_TOOLCHAIN_FILE,
   shellQuote,
   LOCAL_EDITOR_PORT,
 } from './dev-local-workspace-options.mjs';
@@ -787,6 +788,22 @@ const flushHeld = () => {
 };
 const technical = (line) => { if (showTechnical) emit(`${line}\n`); };
 
+/**
+ * A lock or descriptor left by an earlier launch names the modules that launch served. Readiness has to mean this dev
+ * server wrote the lock, so neither survives into it; the launcher writes both again once it has answered. A preview is
+ * left alone: its build owns the lock it emitted.
+ */
+function clearStalePackToolchain() {
+  if (launcherOptions.preview) return;
+  for (const file of [sharedModulesLockPath, join(packBuildDirectory, PACK_BUILD_TOOLCHAIN_FILE)]) {
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // A file that will not go away is never a reason to refuse to start: the launch rewrites both once it answers.
+    }
+  }
+}
+
 /** Resolves true once the file exists, false at the deadline or when `aborted()` turns true. */
 function waitForFile(file, timeoutMs, aborted = () => false) {
   const deadline = Date.now() + timeoutMs;
@@ -824,7 +841,7 @@ async function announcePackToolchain() {
     console.log(`Pack panels need the pinned build tools: ${prepared.error}.`);
     return;
   }
-  console.log(`Pack panel builds: astrid packs add <pack folder> --toolchain ${prepared.path}`);
+  console.log(`Pack panel builds: astrid packs add <pack folder> --toolchain ${shellQuote(prepared.path)}`);
 }
 
 /** Reads a service's output: kept (the last few lines) for a `Details:` line, shown only for `showTechnical`. */
@@ -901,6 +918,7 @@ if (paired) {
   });
 }
 
+clearStalePackToolchain();
 const viteInvocation = packageManagerInvocation('npm', [...npmQuiet, ...viteChildArgs({
   preview: launcherOptions.preview,
   previewDir: previewDirectory,
@@ -988,12 +1006,15 @@ const updaterEditor = {
     const mode = rollback ? app.previousMode : updaterEditor.mode;
     const output = rollback ? app.previousPreviewDirectory : resolve(process.cwd(), 'dist');
     const invocation = packageManagerInvocation('npm', viteChildArgs({ preview: mode === 'preview', previewDir: output, quiet: !showTechnical }), { env, execPath: env.ASTRID_NODE_EXECUTABLE || process.execPath });
+    clearStalePackToolchain();
     child = spawnService(invocation.command, invocation.args, { kind: 'vite', stdio: piped, env: serviceEnvironment() });
     viteOutput = watch(child);
     watchEditor(child);
     if (!(await waitForPort(port, VITE_START_TIMEOUT_MS, () => child.exitCode !== null || child.signalCode !== null))) {
       throw new Error(`The editor did not restart on port ${port}${withLast(viteOutput)}`);
     }
+    // The restarted editor drops the toolchain this launch no longer serves, so the person is handed the path again.
+    if (!shuttingDown) await announcePackToolchain();
   },
   async verify({ app, version, rollback }) {
     if (!(await verifyRuntime(endpoint, credential.token, expectedIdentity))) throw new Error('Runtime identity, selected realm, or handshake verification failed');

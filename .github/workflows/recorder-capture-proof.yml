@@ -1,0 +1,136 @@
+# The Recorder pack's recording parts, proved on real Chromium on a hosted runner.
+#
+# What a unit test cannot reach, and what the owner needs before recording with
+# them: a real MediaRecorder, a real camera and microphone whose contents are
+# known, real IndexedDB, a real reload, a real quota failure, and a real engine.
+#
+# Four jobs run in parallel; each stays well inside its twenty minutes:
+#   format — what MediaRecorder accepts and reports, at 1080p30, on Playwright's
+#            Chromium and on the runner's own Chrome.
+#   parts  — a 20-second take in one-second pieces: the bytes through the local
+#            takes, the length written into the WebM, the card marks measured
+#            against the frame counter, a quota failure, the worklet.
+#   long   — a five-minute take through the same path, where a stall would show.
+#   engine — ui/recorder/engine.ts driven through its own surface: camera take,
+#            voice take, stop from the Stop bar, a reload in the middle, a second
+#            page, permission refused.
+#
+# Nothing here deploys, publishes, or talks to any service. Read-only
+# permissions, one loopback server per job, and ffmpeg on the runner's disk.
+#
+# Re-run against another pack commit with one command:
+#
+#   gh workflow run recorder-capture-proof.yml --repo banodoco/astrid-app \
+#     --ref task/156/capture-proof -f agent_ref=<astrid-agent commit or ref>
+name: Recorder capture proof
+
+on:
+  push:
+    branches: ["task/156/capture-proof"]
+  workflow_dispatch:
+    inputs:
+      agent_ref:
+        description: banodoco/astrid-agent commit or ref holding the Recorder pack under proof
+        required: false
+        default: task/156/capture-proof-pack
+      engine_checkout:
+        description: Take ui/recorder/engine.ts from a second checkout of the same repository, if set
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recorder-capture-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [format, parts, long, engine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PROOF_JOB: ${{ matrix.job }}
+      ASTRID_CHECKOUT: ${{ github.workspace }}/astrid-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the Recorder pack under proof
+        env:
+          AGENT_REF: ${{ inputs.agent_ref }}
+        run: |
+          ref="${AGENT_REF:-task/156/capture-proof-pack}"
+          git init -q astrid-agent
+          git -C astrid-agent remote add origin https://github.com/banodoco/astrid-agent.git
+          git -C astrid-agent fetch -q --depth 1 origin "$ref"
+          git -C astrid-agent checkout -q FETCH_HEAD
+          echo "pack under proof: $(git -C astrid-agent rev-parse HEAD)"
+      - name: Take the engine from a second checkout, when one was asked for
+        env:
+          ENGINE_REF: ${{ inputs.engine_checkout }}
+        run: |
+          if [ -n "$ENGINE_REF" ]; then
+            git init -q astrid-engine
+            git -C astrid-engine remote add origin https://github.com/banodoco/astrid-agent.git
+            git -C astrid-engine fetch -q --depth 1 origin "$ENGINE_REF"
+            git -C astrid-engine checkout -q FETCH_HEAD
+            echo "ASTRID_ENGINE_CHECKOUT=$GITHUB_WORKSPACE/astrid-engine" >> "$GITHUB_ENV"
+            echo "engine under proof: $(git -C astrid-engine rev-parse HEAD)"
+          else
+            echo "the engine comes from the pack commit under proof"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - run: npm ci --legacy-peer-deps
+      - name: Install the repository's own Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Make sure ffmpeg and ffprobe are there
+        run: |
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || {
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          }
+          ffmpeg -version | sed -n 1p
+          google-chrome --version || echo "no Google Chrome on this runner"
+      - name: Prove the ${{ matrix.job }} part
+        run: node scripts/capture-proof/run.mjs
+      - name: Upload what the run saw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-proof-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.job }}
+          path: artifacts/capture-proof/${{ matrix.job }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  summary:
+    needs: [proof]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: capture-proof-*
+          path: artifacts/capture-proof-downloads
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - name: One table, and a failure when a stated limit was missed
+        run: node scripts/capture-proof/summarize.mjs artifacts/capture-proof-downloads artifacts/capture-proof-summary
+      - name: Upload the table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-proof-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/capture-proof-summary
+          if-no-files-found: warn
+          retention-days: 30

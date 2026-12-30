@@ -222,13 +222,17 @@ async function playTake(page, kind) {
 }
 
 /** One camera take, from the Record tab to the takes list, with every check and every shot. */
-async function cameraJourney(browser, { theme, size }) {
-  const journey = `camera, ${theme}, ${size}`;
+async function cameraJourney(browser, { theme, size, holdMs = 2500, long = false }) {
+  const journey = long ? `camera, long take, ${theme}, ${size}` : `camera, ${theme}, ${size}`;
+  // The long take is for the numbers, not the pictures.
+  const picture = async (name) => {
+    if (!long) await shot(page, name, theme, size);
+  };
   const { page, problems } = await openLive(browser, { theme, size, journey });
   try {
     if (size === 'fullscreen') await goFullScreen(page);
     await openRecordTab(page);
-    await shot(page, '1-setup', theme, size);
+    await picture('1-setup');
     check(journey, 'nothing was asked of the camera or microphone before a click', (await mediaState(page)).calls.length === 0);
 
     await page.getByRole('button', { name: 'Turn on camera', exact: true }).click();
@@ -245,24 +249,24 @@ async function cameraJourney(browser, { theme, size }) {
     check(journey, 'the preview shows frames from the camera, mirrored', preview.width > 0 && preview.mirrored === 'scaleX(-1)', JSON.stringify(preview));
     const level = await page.locator(LEVEL).getAttribute('aria-valuenow');
     measure(journey, 'microphone level when "We can hear you" appeared (0–100)', level);
-    await shot(page, '2-preview', theme, size);
+    await picture('2-preview');
 
     await page.locator(SETUP).getByRole('button', { name: 'Record', exact: true }).click();
     await page.waitForSelector(COUNTDOWN, { timeout: 20_000 });
-    await shot(page, '3-count', theme, size);
+    await picture('3-count');
     await page.waitForSelector(STAGE('recording'), { timeout: 20_000 });
     const recording = await mediaState(page);
     check(journey, 'recording started once the count was over, on the camera already on', recording.calls.length === 1 && recording.recorders.length === 1, JSON.stringify(recording.calls));
     const focused = await page.evaluate((selector) => document.activeElement === document.querySelector(selector), AREA);
     check(journey, 'the words have the keyboard when recording starts', focused);
 
-    await settle(2500);
-    await shot(page, '4-recording-card-1', theme, size);
+    await settle(holdMs);
+    await picture('4-recording-card-1');
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction((selector) => document.querySelector(selector)?.textContent?.startsWith('2 of'), POSITION, { timeout: 5000 });
     check(journey, 'the right arrow moved to the second card', true);
-    await settle(2500);
-    await shot(page, '5-recording-card-2', theme, size);
+    await settle(holdMs);
+    await picture('5-recording-card-2');
 
     await page.locator(LIVE).getByRole('button', { name: 'Stop', exact: true }).click();
     await page.waitForSelector(STAGE('after'), { timeout: 60_000 });
@@ -273,6 +277,7 @@ async function cameraJourney(browser, { theme, size }) {
     check(journey, 'the take is complete', take?.state === 'complete', `${take?.state}: ${take?.partial_reason ?? ''}`);
     check(journey, 'one mark for each card shown (two)', take?.marks?.length === 2 && new Set(take.marks.map((mark) => mark.prompt_id)).size === 2, JSON.stringify(take?.marks));
     check(journey, 'no note that the cards could not be matched', take?.cards_note === null, String(take?.cards_note));
+    measure(journey, 'why the cards could not be matched, if they could not', take?.cards_note ?? 'they could be');
     measure(journey, 'take length the engine measured (s)', take?.duration_seconds);
     measure(journey, 'marks (s)', JSON.stringify(take?.marks?.map((mark) => [Number(mark.start.toFixed(2)), Number(mark.end.toFixed(2))])));
     measure(journey, 'pieces, bytes', `${take?.pieces?.count}, ${take?.pieces?.bytes}`);
@@ -289,19 +294,19 @@ async function cameraJourney(browser, { theme, size }) {
       const at = await page.evaluate((selector) => document.querySelector(selector).currentTime, `${AFTER} video[aria-label="Take"]`);
       check(journey, 'the second jump point seeks to its card', Math.abs(at - take.marks[1].start) <= 0.35, `${at} vs ${take.marks[1].start}`);
     }
-    await shot(page, '6-after', theme, size);
+    await picture('6-after');
 
     const after = await mediaState(page);
     check(journey, 'every media track is ended after Stop', after.tracks.length >= 2 && after.tracks.every((track) => track.state === 'ended'), JSON.stringify(after.tracks));
     check(journey, 'the recorder started once and stopped once', after.recorders[0]?.events.map((event) => event.type).join(',') === 'start,stop', JSON.stringify(after.recorders[0]?.events));
-    if (theme === 'light' && size === 'sidebar') await saveTakeFile(page, take, 'take-camera.webm');
+    if (theme === 'light' && size === 'sidebar') await saveTakeFile(page, take, long ? 'take-camera-long.webm' : 'take-camera.webm');
 
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.waitForSelector(STAGE('setup'));
     await page.locator(TAKES).scrollIntoViewIfNeeded();
     const list = (await page.locator(TAKES).innerText()).replace(/\s+/g, ' ');
     check(journey, 'the take is in the list, as a complete camera take', /Camera/.test(list) && /Complete/.test(list), list.slice(0, 160));
-    await shot(page, '7-takes', theme, size);
+    await picture('7-takes');
   } catch (error) {
     check(journey, 'the journey ran to its end', false, `${error.message}${problems.length > 0 ? ` | ${problems.join(' | ')}` : ''}`);
     await page.screenshot({ path: path.join(outDir, `failed--${journey.replace(/\W+/g, '-')}.png`) }).catch(() => undefined);
@@ -338,7 +343,8 @@ async function voiceJourney(browser, { theme, size }) {
     const takes = await storedTakes(page);
     const [take] = takes;
     check(journey, 'one voice take is stored, complete', takes.length === 1 && take.capture === 'voice' && take.state === 'complete', `${takes.length}: ${take?.capture} ${take?.state} ${take?.partial_reason ?? ''}`);
-    check(journey, 'one mark for each card shown (two)', take?.marks?.length === 2, JSON.stringify(take?.marks));
+    check(journey, 'one mark for each card shown (two)', take?.marks?.length === 2, `${JSON.stringify(take?.marks)} ${take?.cards_note ?? ''}`);
+    measure(journey, 'why the cards could not be matched, if they could not', take?.cards_note ?? 'they could be');
     measure(journey, 'take length the engine measured (s)', take?.duration_seconds);
     const played = await playTake(page, 'audio');
     measure(journey, 'audio element duration (s)', played.duration);
@@ -391,13 +397,15 @@ async function midTakeJourney(browser, { theme }) {
     await page.setViewportSize(SIDEBAR);
     await settle(2000);
     await shot(page, 'midtake-2-back', theme, 'sidebar');
+    const beforeStop = await page.evaluate(() => window.__stages.length);
     await page.locator(LIVE).getByRole('button', { name: 'Stop', exact: true }).click();
     await page.waitForSelector(STAGE('after'), { timeout: 60_000 });
     const sampled = await page.evaluate(() => {
       clearInterval(window.__sampler);
       return window.__stages;
     });
-    const during = sampled.filter((sample) => sample.stage !== 'after');
+    // Everything up to the click on Stop: after it the stage goes on to saving, and then to the take.
+    const during = sampled.slice(0, beforeStop);
     const stages = [...new Set(during.map((sample) => sample.stage))];
     check(journey, 'the stage said "recording" at every sample until Stop', stages.length === 1 && stages[0] === 'recording', `${during.length} samples: ${stages.join(', ')}`);
 
@@ -476,6 +484,7 @@ async function main() {
       for (const theme of THEMES) {
         for (const size of ['sidebar', 'fullscreen']) await cameraJourney(granted, { theme, size });
       }
+      await cameraJourney(granted, { theme: 'light', size: 'sidebar', holdMs: 8000, long: true });
       await voiceJourney(granted, { theme: 'light', size: 'sidebar' });
       await voiceJourney(granted, { theme: 'dark', size: 'fullscreen' });
       await midTakeJourney(granted, { theme: 'light' });

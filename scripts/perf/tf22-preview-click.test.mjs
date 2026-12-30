@@ -42,6 +42,17 @@
  * `getFingerState` measures against — then corrected against the frame the
  * editor reports.
  *
+ * A press in fullscreen is not automatically a press on the scrubber: the
+ * picture lies over the whole player (`RemotionPreview.tsx:830-838`, `z-[5]`)
+ * and a mouse click on it plays or pauses (`RemotionPreview.tsx:664-668`),
+ * while the bar is hidden by a class, not a style, whenever the chrome is idle
+ * (`PreviewTransport.tsx:108` — so clearing the inline style does not reveal
+ * it). The probe therefore wakes the transport the way the app does (a real
+ * pointer move over the player, `RemotionPreview.tsx:770`), pins it visible, and
+ * checks the point with `elementFromPoint` before every press, so the input can
+ * only ever land on the playback-position slider. `presses` in each record names
+ * what the pointer actually hit.
+ *
  * The proof that the right frame was shown is the pixel match against an
  * independently decoded reference picture (plus the wrong-timestamp negative
  * control), never the editor's own `data-current-time`: that attribute is the
@@ -131,6 +142,8 @@ const TRANSPORT_SELECTOR = '.astrid-preview-transport';
  */
 const LOADING_PLACEHOLDER = '[data-testid="preview-loading-placeholder"]';
 const SEEK_HOLD = '[data-preview-seek-hold]';
+/** The stage's sibling that hosts the paused-seek hold; the stage itself has no test id (`RemotionPreview.tsx:782-793`). */
+const SEEK_HOLD_HOST = '[data-preview-seek-hold-host]';
 
 /** How long the picture may take to come back after a pointer input before the probe fails. */
 const PICTURE_WAIT_MS = Number(process.env.TF22_PICTURE_WAIT_MS ?? 30_000);
@@ -372,59 +385,197 @@ async function scrubberGeometry(page) {
 }
 
 /**
- * Restore the transport the probe hides before each pixel capture, so the
- * scrubber's thumb is hit-testable when the next pointer input lands on it.
+ * Reveal the transport before a pointer input the way the app's own fullscreen
+ * chrome does, then pin it: a real pointer move over the player calls the app's
+ * `wakeChrome` (`RemotionPreview.tsx:770`), and the inline `visible` beats the
+ * `invisible` class the bar wears while the chrome is idle
+ * (`PreviewTransport.tsx:108`), so the scrubber is hit-testable and not merely
+ * laid out. Clearing the inline style would not do it: the bar is hidden by a
+ * class, and an invisible bar is not a hit target.
  */
 async function revealTransport(page) {
+  const player = await page.locator(`[${FULLSCREEN_ATTRIBUTE}]`).first().boundingBox().catch(() => null);
+  if (player) await page.mouse.move(Math.round(player.x + player.width / 2), Math.round(player.y + player.height / 2));
   await page.locator(TRANSPORT_SELECTOR).evaluateAll((nodes) => {
-    for (const node of nodes) node.style.visibility = '';
+    for (const node of nodes) node.style.visibility = 'visible';
   });
+  await page.waitForTimeout(40);
+}
+
+/**
+ * What a press at (x, y) would land on, named: the guard that keeps this probe
+ * from pressing the picture. In fullscreen the picture covers the player and its
+ * click plays or pauses (`RemotionPreview.tsx:664-668`), so a press that misses
+ * the scrubber is not a missed measurement, it is a different action.
+ */
+async function pressTarget(page, x, y) {
+  return page.evaluate(({ x, y }) => {
+    const node = document.elementFromPoint(x, y);
+    if (!node) return 'nothing';
+    const describe = (element) => {
+      const testid = element.getAttribute('data-testid');
+      const aria = element.getAttribute('aria-label');
+      const className = typeof element.className === 'string' ? element.className.trim().replace(/\s+/g, '.') : '';
+      return `${element.tagName.toLowerCase()}${testid ? `[${testid}]` : ''}${aria ? `[${aria}]` : ''}${className ? `.${className}` : ''}`;
+    };
+    const chain = [describe(node)];
+    let current = node.parentElement;
+    while (current && chain.length < 4) {
+      chain.push(describe(current));
+      current = current.parentElement;
+    }
+    return chain.join(' < ');
+  }, { x, y });
+}
+
+/**
+ * The scrubber's own marks, as `pressTarget` names them: the thumb's input
+ * carries the label, and the slider's root carries `group/stage-slider`
+ * (`PreviewTransport.tsx:238`), which is what makes the point a slider and not
+ * the picture underneath it.
+ */
+const SCRUBBER_MARKS = ['Playback position', 'stage-slider'];
+
+/**
+ * Wait until a press at (x, y) would land on the scrubber, and name what is
+ * there. Anything else (the fullscreen picture, whose click plays or pauses) is
+ * not a seek, so the probe wakes the transport and reads again instead of
+ * pressing through.
+ */
+async function aimAtScrubber(page, x, y) {
+  let landed = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    landed = await pressTarget(page, x, y);
+    if (SCRUBBER_MARKS.some((mark) => landed.includes(mark))) return landed;
+    await revealTransport(page);
+  }
+  throw new Error(`the pointer input would land on ${landed}, not the playback-position scrubber`);
+}
+
+/** Whether the app's transport is showing its Pause control, i.e. the player is running (`PreviewTransport.tsx:151`). */
+async function isPlaying(page) {
+  return page.evaluate((selector) => document.querySelector(`${selector} [aria-label="Pause"]`) !== null, PREVIEW);
 }
 
 /**
  * What the preview surface is showing right now, read from the DOM the pixel
  * check will screenshot: every media element with the box Playwright's own
- * `:visible` is built from (a non-empty rectangle and no `visibility: hidden`),
- * the interim states above, and the surface's own box. Kept as one object so a
- * slow or missing picture is reported by name instead of as a bare timeout.
+ * `:visible` is built from (a non-empty rectangle, not `visibility: hidden`,
+ * not `display: none`), where each sits in the tree, every element carrying the
+ * app's own media state, the interim states above, the surface's own box, and a
+ * shallow structural outline of the stage the composition renders into. One
+ * object, so a slow or missing picture is reported by name (and by DOM) instead
+ * of as a bare locator timeout.
  */
 async function pictureCensus(page) {
   return page.evaluate((selectors) => {
     const surface = document.querySelector(selectors.surface);
     if (!surface) return { surface: false };
+    const isVisible = (node) => {
+      const rect = node.getBoundingClientRect();
+      const style = window.getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    /** Where a node sits, up to four ancestors, so a stray canvas is never anonymous. */
+    const path = (node) => {
+      const parts = [];
+      let current = node.parentElement;
+      while (current && parts.length < 4) {
+        const testid = current.getAttribute('data-testid');
+        const className = typeof current.className === 'string' ? current.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : [];
+        parts.push(`${current.tagName.toLowerCase()}${current.id ? `#${current.id}` : ''}${testid ? `[${testid}]` : ''}${className.length ? `.${className.join('.')}` : ''}`);
+        current = current.parentElement;
+      }
+      return parts.join(' < ');
+    };
     const describe = (node) => {
       const rect = node.getBoundingClientRect();
       const style = window.getComputedStyle(node);
-      const src = node.getAttribute('src') ?? '';
+      const src = node.getAttribute('src') ?? node.getAttribute('poster') ?? '';
       return {
-        w: Math.round(rect.width),
-        h: Math.round(rect.height),
-        visibility: style.visibility,
-        display: style.display,
+        tag: node.tagName.toLowerCase(),
+        testid: node.getAttribute('data-testid'),
         mediaState: node.getAttribute('data-media-state'),
+        box: [Math.round(rect.width), Math.round(rect.height)],
+        visibility: style.visibility,
+        visible: isVisible(node),
         src: src.split('/').pop() || null,
+        path: path(node),
       };
     };
+    const outline = (root, maxDepth) => {
+      const lines = [];
+      const walk = (node, depth) => {
+        if (depth > maxDepth || lines.length >= 48) return;
+        const rect = node.getBoundingClientRect();
+        const attributes = ['data-testid', 'data-media-state', 'data-preview-decoded-frame', 'data-preview-presented-frame', 'data-clip-id', 'data-preview-seek-hold']
+          .flatMap((name) => {
+            const value = node.getAttribute(name);
+            return value === null ? [] : [`${name}=${value}`];
+          });
+        lines.push(`${'  '.repeat(depth)}<${node.tagName.toLowerCase()}${attributes.length ? ` ${attributes.join(' ')}` : ''}> ${Math.round(rect.width)}x${Math.round(rect.height)}`);
+        for (const child of node.children) walk(child, depth + 1);
+      };
+      walk(root, 0);
+      return lines;
+    };
+    const holdHost = surface.querySelector(selectors.seekHoldHost);
+    const stage = holdHost?.previousElementSibling ?? surface;
     const rect = surface.getBoundingClientRect();
     return {
       surface: true,
       surfaceBox: [Math.round(rect.width), Math.round(rect.height)],
       surfaceHidden: surface.hasAttribute('hidden'),
       pictures: [...surface.querySelectorAll('img')].map(describe),
-      videos: surface.querySelectorAll('video').length,
-      canvases: surface.querySelectorAll('canvas').length,
+      videos: [...surface.querySelectorAll('video')].map(describe),
+      canvases: [...surface.querySelectorAll('canvas')].map(describe),
+      mediaStates: [...surface.querySelectorAll('[data-media-state]')].map(describe),
+      decodedFrames: [...surface.querySelectorAll('[data-preview-decoded-frame]')].map((node) => `${node.getAttribute('data-preview-decoded-frame')}/${node.getAttribute('data-preview-presented-frame')}`),
+      stageOutline: outline(stage, 3),
       loadingPlaceholder: surface.querySelector(selectors.loadingPlaceholder) !== null,
       seekHold: surface.querySelector(selectors.seekHold) !== null,
-      fullscreen: document.querySelector('[data-preview-fullscreen]')?.getAttribute('data-preview-fullscreen') ?? null,
+      fullscreen: document.querySelector(selectors.fullscreen)?.getAttribute(selectors.fullscreenAttribute) ?? null,
+      currentTime: surface.getAttribute('data-current-time'),
+      stageHtml: stage.innerHTML.slice(0, 1200),
+      playerAttributes: (() => {
+        const player = surface.querySelector(selectors.fullscreen);
+        if (!player) return null;
+        return [...player.attributes]
+          .filter((attribute) => attribute.name.startsWith('data-'))
+          .map((attribute) => `${attribute.name}=${attribute.value}`)
+          .join(' ');
+      })(),
     };
-  }, { surface: PREVIEW, loadingPlaceholder: LOADING_PLACEHOLDER, seekHold: SEEK_HOLD });
+  }, {
+    surface: PREVIEW,
+    loadingPlaceholder: LOADING_PLACEHOLDER,
+    seekHold: SEEK_HOLD,
+    seekHoldHost: SEEK_HOLD_HOST,
+    fullscreen: `[${FULLSCREEN_ATTRIBUTE}]`,
+    fullscreenAttribute: FULLSCREEN_ATTRIBUTE,
+  });
 }
 
 /** Whether the census describes a picture the pixel check can photograph. */
 function pictureIsUp(census) {
   return census.surface === true
     && census.seekHold !== true
-    && census.pictures.some((picture) => picture.w > 0 && picture.h > 0 && picture.visibility !== 'hidden');
+    && census.pictures.some((picture) => picture.visible === true);
+}
+
+/** The census, trimmed to the counts a record keeps: the DOM outline stays in the failure message. */
+function summarizeCensus(census) {
+  return {
+    pictures: census.pictures.length,
+    visiblePictures: census.pictures.filter((picture) => picture.visible === true).length,
+    videos: census.videos.length,
+    canvases: census.canvases.length,
+    mediaStates: census.mediaStates.map((node) => `${node.tag}[${node.mediaState}]`),
+    decodedFrames: census.decodedFrames,
+    surfaceBox: census.surfaceBox,
+    loadingPlaceholder: census.loadingPlaceholder,
+    seekHold: census.seekHold,
+  };
 }
 
 /**
@@ -436,15 +587,19 @@ function pictureIsUp(census) {
  */
 async function waitForPicture(page, label, timeoutMs = PICTURE_WAIT_MS) {
   const startedAt = Date.now();
+  const trail = [];
   let census = null;
   for (;;) {
     census = await pictureCensus(page);
     if (pictureIsUp(census)) return { waitedMs: Date.now() - startedAt, census };
+    const state = JSON.stringify(summarizeCensus(census));
+    if (!trail.includes(state)) trail.push(state);
     if (Date.now() - startedAt >= timeoutMs) break;
     await page.waitForTimeout(100);
   }
-  process.stderr.write(`[tf22] ${label}: no picture after ${timeoutMs} ms: ${JSON.stringify(census)}\n`);
-  throw new Error(`the preview showed no picture within ${timeoutMs} ms of the pointer input: ${JSON.stringify(census)}`);
+  const report = JSON.stringify({ ...census, statesSeen: trail });
+  process.stderr.write(`[tf22] ${label}: no picture after ${timeoutMs} ms: ${report}\n`);
+  throw new Error(`the preview showed no picture within ${timeoutMs} ms of the pointer input: ${report}`);
 }
 
 /**
@@ -456,7 +611,10 @@ async function waitForPicture(page, label, timeoutMs = PICTURE_WAIT_MS) {
  * and the 3-attempt loop is the ruler probe's idea: re-aim by the frames the
  * move missed. Once two attempts have been seen it takes the slope those two
  * points measure instead of the geometric one, so a layout the formula does not
- * describe still converges (never from a frame clamped at either end).
+ * describe still converges (never from a frame clamped at either end). Every
+ * press is aimed through `elementFromPoint` first, so the input can only land on
+ * the scrubber: underneath the transport sits the fullscreen picture, whose
+ * click plays or pauses, and that is not a seek.
  */
 async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
   await revealTransport(page);
@@ -469,11 +627,13 @@ async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
   let perFrame = (track.width - thumbWidth) / Math.max(1, max - min);
   let x = track.x + thumbWidth / 2 + perFrame * (targetFrame - min);
   let previous = null;
+  const presses = [];
   for (let attempt = 0; attempt < 3; attempt += 1) {
     // Press the thumb where it currently is (Base UI records the grab offset),
     // move to the pixel for the target frame, and release to commit.
     const current = await scrubberGeometry(page);
     const thumbCentreX = current.thumb.x + current.thumb.width / 2;
+    presses.push(await aimAtScrubber(page, thumbCentreX, y));
     await page.mouse.move(thumbCentreX, y);
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 4 });
@@ -481,7 +641,7 @@ async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
     await page.waitForTimeout(settleMs);
     const observed = Math.round((await currentTime(page)) * FPS);
     if (observed === targetFrame) {
-      return { observedTime: await currentTime(page), inputStartedAt, attempts: attempt + 1 };
+      return { observedTime: await currentTime(page), inputStartedAt, attempts: attempt + 1, presses };
     }
     const inside = observed > min && observed < max && previous !== null && previous.frame > min && previous.frame < max;
     if (inside && observed !== previous.frame && x !== previous.x) {
@@ -491,7 +651,7 @@ async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
     previous = { x, frame: observed };
     x += (targetFrame - observed) * perFrame;
   }
-  return { observedTime: await currentTime(page), inputStartedAt, attempts: 3 };
+  return { observedTime: await currentTime(page), inputStartedAt, attempts: 3, presses };
 }
 
 /**
@@ -515,9 +675,11 @@ async function probeScrub(page, options) {
     targetTime, referencePath, wrongReferencePath, label,
     threshold = 0.25, injectDelayMs = 0, settleMs = 350, mediaSelector = MEDIA_SELECTOR, artifactsDir,
   } = options;
+  const playingBefore = await isPlaying(page);
   const seek = await seekByScrubber(page, frameOf(targetTime), { settleMs });
   if (injectDelayMs > 0) await page.waitForTimeout(injectDelayMs);
   const picture = await waitForPicture(page, label);
+  const playingAfter = await isPlaying(page);
   let match = null;
   let captureAttempts = 0;
   while (captureAttempts < CAPTURE_ATTEMPTS) {
@@ -541,7 +703,11 @@ async function probeScrub(page, options) {
     inputStartedAt: seek.inputStartedAt,
     observedTime: seek.observedTime,
     dragAttempts: seek.attempts,
+    presses: seek.presses,
+    playingBefore,
+    playingAfter,
     pictureWaitMs: picture.waitedMs,
+    picture: summarizeCensus(picture.census),
     captureAttempts,
     inputToPixelMatchMs: match.matched ? match.inputToPixelMatchMs : null,
     rmse: match.rmse,
@@ -724,6 +890,24 @@ test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of p
     await mkdir(dirname(manifestPath), { recursive: true });
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest file is the run's evidence, but the JUnit report is what the
+    // workflow uploads and a reader has, so the figure travels in both.
+    t.diagnostic(`summary by kind: ${JSON.stringify(byKind)}`);
+    for (const record of records) {
+      t.diagnostic(`${record.kind}/${record.phase}/${record.run}: ${JSON.stringify({
+        observedTime: record.observedTime,
+        dragAttempts: record.dragAttempts,
+        presses: record.presses,
+        playingBefore: record.playingBefore,
+        playingAfter: record.playingAfter,
+        pictureWaitMs: record.pictureWaitMs,
+        picture: record.picture,
+        captureAttempts: record.captureAttempts,
+        matched: record.matched,
+        rmse: record.rmse,
+        wrongRmse: record.wrongRmse,
+      })}`);
+    }
 
     // Every recorded seek must have shown the right frame (the pixel proof), and
     // the wrong-timestamp reference must have been rejected.

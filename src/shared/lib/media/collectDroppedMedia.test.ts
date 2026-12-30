@@ -101,4 +101,30 @@ describe('collectDroppedMedia', () => {
     expect(result.files).toEqual([]);
     expect(result.skipped).toBe(2);
   });
+
+  it('keeps the audio files of a Chromium-shaped file list instead of emptying a plain audio drop', async () => {
+    // Chromium populates `items` for a plain file drop too; audio is media the
+    // timeline places on an audio track, so it must survive the walk.
+    const song = new File(['s'], 'song.wav', { type: 'audio/wav' });
+    const track = new File(['t'], 'track.mp3', { type: 'audio/mpeg' });
+    const shot = new File(['p'], 'shot.png', { type: 'image/png' });
+
+    const result = await collectDroppedMedia(dataTransferOf([
+      fileEntry('/song.wav', song),
+      fileEntry('/track.mp3', track),
+      fileEntry('/shot.png', shot),
+    ]));
+
+    expect(result.files.map((file) => file.name)).toEqual(['song.wav', 'track.mp3', 'shot.png']);
+    expect(result.skipped).toBe(0);
+  });
+
+  it('collects a single audio file so a plain mp3/wav drop never yields an empty list', async () => {
+    const result = await collectDroppedMedia(dataTransferOf([
+      fileEntry('/clip.mp3', new File(['t'], 'clip.mp3', { type: 'audio/mpeg' })),
+    ]));
+
+    expect(result.files.map((file) => file.name)).toEqual(['clip.mp3']);
+    expect(result.skipped).toBe(0);
+  });
 });

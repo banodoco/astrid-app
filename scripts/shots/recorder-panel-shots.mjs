@@ -70,10 +70,18 @@ async function measureOverflow(page) {
       const style = getComputedStyle(element);
       const box = element.getBoundingClientRect();
       const cut = element.scrollWidth - element.clientWidth;
+      const scrolls = style.overflowY === 'auto' || style.overflowY === 'scroll';
       const clipped = (style.overflowX === 'hidden' || style.overflowX === 'clip') && cut > 1;
       const spills = box.width > 0 && box.right > edge.right + 1;
-      if (clipped) findings.push(`cut by ${cut}px: ${name(element)}`);
-      else if (spills) findings.push(`spills ${Math.round(box.right - edge.right)}px past the panel: ${name(element)}`);
+      if (scrolls && element.scrollHeight - element.clientHeight > 1) {
+        findings.push(
+          `scrolls ${element.scrollHeight}px of content in ${element.clientHeight}px: ${name(element)}`,
+        );
+      } else if (clipped) {
+        findings.push(`cut by ${cut}px: ${name(element)}`);
+      } else if (spills) {
+        findings.push(`spills ${Math.round(box.right - edge.right)}px past the panel: ${name(element)}`);
+      }
     }
     return findings;
   });

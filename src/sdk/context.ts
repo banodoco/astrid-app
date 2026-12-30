@@ -74,10 +74,26 @@ export interface ExtensionPendingWorkState {
   unsaved: boolean;
 }
 
+/** Work in progress that the person can stop from anywhere in the editor. */
+export interface ExtensionPendingWork {
+  /** The words shown beside Stop, for example "Recording". */
+  readonly status: string;
+  /** Stop the work. The extension still ends its registration itself, once it has stopped. */
+  readonly stop: () => void | Promise<void>;
+}
+
 /** Host-owned signal for an extension's current pending work. */
 export interface ExtensionPendingWorkService {
   /** Publish the extension's current pending work state. */
   report(state: ExtensionPendingWorkState): void;
+  /**
+   * Register work in progress. While it is open the editor blocks switching project or
+   * timeline, warns before the page closes, and shows `status` with a Stop that stays
+   * reachable when the panel is hidden or full screen. Stop reaches the newest open work
+   * with the same status, never ended work. Returns a function that ends this work only;
+   * the host also ends whatever an extension still has open when it is removed.
+   */
+  begin(work: ExtensionPendingWork): () => void;
 }
 
 // ---------------------------------------------------------------------------

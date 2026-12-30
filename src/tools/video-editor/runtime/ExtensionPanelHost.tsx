@@ -23,6 +23,8 @@ export interface ExtensionPanelHostProps {
   /** Give one extension's panels their own adapter (e.g. one that knows who is dragging). */
   readonly bindVideo?: (video: PanelVideoAdapter, extensionId: string) => PanelVideoAdapter;
   readonly settingsByPanelKey?: Readonly<Record<string, PanelRenderProps['settings']>>;
+  /** Handed to every panel as `scope`. */
+  readonly scope?: PanelRenderProps['scope'];
   readonly onError?: (info: ContributionErrorInfo) => void;
   /** Controlled: the one panel shown full screen, if any. */
   readonly fullscreenPanelKey?: string | null;
@@ -44,11 +46,12 @@ interface PanelSlotProps {
   readonly video?: PanelVideoAdapter;
   readonly bindVideo?: ExtensionPanelHostProps['bindVideo'];
   readonly settings?: PanelRenderProps['settings'];
+  readonly scope?: PanelRenderProps['scope'];
   readonly fullscreen?: PanelRenderProps['fullscreen'];
   readonly onError?: (info: ContributionErrorInfo) => void;
 }
 
-function PanelSlot({ panel, panelKey, instanceId, dockedVisible, fullscreenActive, frameBody, video: hostVideo, bindVideo, settings, fullscreen, onError }: PanelSlotProps) {
+function PanelSlot({ panel, panelKey, instanceId, dockedVisible, fullscreenActive, frameBody, video: hostVideo, bindVideo, settings, scope, fullscreen, onError }: PanelSlotProps) {
   const extensionId = panel.extensionId;
   const video = useMemo(
     () => (hostVideo && bindVideo && extensionId ? bindVideo(hostVideo, extensionId) : hostVideo),
@@ -79,7 +82,7 @@ function PanelSlot({ panel, panelKey, instanceId, dockedVisible, fullscreenActiv
           label={panel.label}
           onError={onError}
         >
-          <PanelContent panel={panel} instanceId={instanceId} visible={visible} video={video} settings={settings} fullscreen={fullscreen} />
+          <PanelContent panel={panel} instanceId={instanceId} visible={visible} video={video} settings={settings} scope={scope} fullscreen={fullscreen} />
         </HostContributionErrorBoundary>,
         node,
       )}
@@ -88,7 +91,7 @@ function PanelSlot({ panel, panelKey, instanceId, dockedVisible, fullscreenActiv
 }
 
 /** One React instance per qualified contribution in each mounted host. */
-export function ExtensionPanelHost({ panels, visiblePanelKeys, video, bindVideo, onError, settingsByPanelKey, fullscreenPanelKey = null, onFullscreenPanelKeyChange }: ExtensionPanelHostProps) {
+export function ExtensionPanelHost({ panels, visiblePanelKeys, video, bindVideo, onError, settingsByPanelKey, scope, fullscreenPanelKey = null, onFullscreenPanelKeyChange }: ExtensionPanelHostProps) {
   const hostId = useId();
   const frameRef = useRef<HTMLDivElement>(null);
   const fullscreenPanel = fullscreenPanelKey === null ? undefined : panels.find((panel) => getPanelKey(panel) === fullscreenPanelKey);
@@ -126,6 +129,7 @@ export function ExtensionPanelHost({ panels, visiblePanelKeys, video, bindVideo,
             video={video}
             bindVideo={bindVideo}
             settings={settingsByPanelKey?.[key]}
+            scope={scope}
             fullscreen={onFullscreenPanelKeyChange ? {
               active,
               enter: () => onFullscreenPanelKeyChange(key),

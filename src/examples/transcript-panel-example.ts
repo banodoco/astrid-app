@@ -10,6 +10,7 @@ import type {
   PanelFrameAnchor,
   PanelPreviewService,
   PanelRenderProps,
+  PanelScope,
   PanelVideoAdapter,
   ProjectObjectMetadata,
   ProjectObjectStorage,
@@ -210,4 +211,14 @@ export async function ingestTranscriptPackage(
  */
 export function clipDragProps(props: PanelRenderProps, spec: PanelClipSpec): PanelClipDragProps | null {
   return props.video?.dragSource?.(spec) ?? null;
+}
+
+/**
+ * The key for anything a panel keeps on this device: person, workspace and project together, so
+ * one person's or project's data is never shown to another. Undefined while the editor has not
+ * verified them; keep nothing then.
+ */
+export function localStorageKeyFor(props: PanelRenderProps, name: string): string | undefined {
+  const scope: PanelScope | undefined = props.scope;
+  return scope && JSON.stringify([name, scope.person, scope.workspace, scope.project]);
 }

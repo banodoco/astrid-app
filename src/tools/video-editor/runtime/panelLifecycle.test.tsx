@@ -13,6 +13,12 @@ import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { defineExtension, type AstridExtension } from '@astrid/editor-sdk';
+import { ExtensionPanelHost, getPanelKey } from './ExtensionPanelHost';
+import { createExtensionLifecycleHost } from './extensionLifecycle';
+import { createExtensionContext } from './extensionContextFactory';
+import { createPendingWorkRegistry } from './pendingWorkRegistry';
+import type { VideoEditorPanelDescriptor } from './extensionSurface';
 import {
   PANEL_PREVIEW_MAIN,
   PANEL_TIMELINE,
@@ -170,5 +176,55 @@ describe('panel lifecycle — the mounted portal subtree', () => {
     expect(registry.hostNode(PANEL_PREVIEW_MAIN)).toBe(host);
     expect(host.isConnected).toBe(true);
     expect(counts).toEqual({ mounts: 1, unmounts: 0 });
+  });
+});
+
+describe('panel lifecycle — work in progress', () => {
+  function Recording({ registry }: { registry: ReturnType<typeof createPendingWorkRegistry> }): ReactNode {
+    useEffect(() => registry.begin('recorder', { status: 'Recording', stop: () => {} }), [registry]);
+    return <div data-testid="recording" />;
+  }
+
+  it('stays registered with the panel hidden, and ends with the panel when its extension goes away', () => {
+    const registry = createPendingWorkRegistry();
+    const panel: VideoEditorPanelDescriptor = {
+      id: 'recorder', extensionId: 'recorder', placement: 'asset-panel', render: () => <Recording registry={registry} />,
+    };
+    const key = getPanelKey(panel);
+    const view = render(<ExtensionPanelHost panels={[panel]} visiblePanelKeys={new Set([key])} />);
+    expect(registry.snapshot().work.map((item) => item.status)).toEqual(['Recording']);
+
+    view.rerender(<ExtensionPanelHost panels={[panel]} visiblePanelKeys={new Set()} />);
+    expect(view.container.querySelector('[data-testid="recording"]')).not.toBeNull();
+    expect(registry.snapshot().work).toHaveLength(1);
+
+    view.rerender(<ExtensionPanelHost panels={[]} visiblePanelKeys={new Set()} />);
+    expect(registry.snapshot().work).toEqual([]);
+  });
+
+  it('keeps the registration through the extension\'s own cleanup, then ends it', () => {
+    const registry = createPendingWorkRegistry();
+    const lifecycle = createExtensionLifecycleHost();
+    lifecycle.onLifecycleDisposed((extensionId) => registry.clear(extensionId));
+    const seenByCleanup: number[] = [];
+    const recorder = defineExtension({
+      manifest: { id: 'recorder', version: '1.0.0', label: 'Recorder' } as never,
+      activate: (ctx) => {
+        ctx.creative.pendingWork.begin({ status: 'Recording', stop: () => {} });
+        return { dispose: () => { seenByCleanup.push(registry.snapshot().work.length); } };
+      },
+    });
+    const makeContext = (extension: AstridExtension) => createExtensionContext(extension, {
+      pendingWork: {
+        report: () => {},
+        begin: (work) => registry.begin('recorder', work),
+      },
+    });
+    lifecycle.synchronize([recorder], makeContext);
+    expect(registry.snapshot().work).toHaveLength(1);
+
+    lifecycle.synchronize([], makeContext);
+    expect(seenByCleanup).toEqual([1]);
+    expect(registry.snapshot().work).toEqual([]);
   });
 });

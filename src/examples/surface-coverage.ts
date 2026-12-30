@@ -147,6 +147,7 @@ import type {
   CreativeAssetReadSurface,
   CreativeDocumentPage,
   CreativeProjectDocument,
+  ExtensionPendingWork,
   ExtensionPendingWorkService,
   ExtensionPendingWorkState,
   ProjectDocumentSurface,
@@ -272,6 +273,10 @@ export async function demonstrateGenericEditorSurfaces(ctx: ExtensionContext): P
   const pendingWork: ExtensionPendingWorkService = ctx.creative.pendingWork;
   const pendingState: ExtensionPendingWorkState = { writing: false, unsaved: page.items.length > 0 };
   pendingWork.report(pendingState);
+  // Work in progress (a recording) holds navigation and shows a Stop outside the panel until ended.
+  const openWork: ExtensionPendingWork = { status: 'Recording', stop: () => undefined };
+  const endWork: () => void = pendingWork.begin(openWork);
+  endWork();
 
   const assets: CreativeAssetReadSurface = ctx.creative.assets;
   const assetMedia = assets.get('asset-1')?.media_id;

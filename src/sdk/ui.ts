@@ -77,8 +77,27 @@ export interface PanelVideoAdapter {
   dragSource?(spec: PanelClipSpec): PanelClipDragProps | null;
 }
 
+/**
+ * Who and what a panel runs for, as ids the editor verified. They are opaque: compare them,
+ * store them, and never parse them. Use all three to key anything kept on this device, so
+ * one person's or project's data is never shown to another.
+ */
+export interface PanelScope {
+  /** The signed-in person (the Runtime actor). */
+  readonly person: string;
+  /** The workspace the project belongs to (the Runtime realm). */
+  readonly workspace: string;
+  /** The open project. */
+  readonly project: string;
+}
+
 /** Props supplied to a registered trusted React panel renderer. */
 export interface PanelRenderProps {
+  /**
+   * Undefined until the editor has verified all three ids, and whenever it cannot (no project,
+   * or no verified identity). Never guess a scope: without one, keep nothing on this device.
+   */
+  readonly scope?: PanelScope;
   /** Host-controlled extension settings surface, when supplied by the dock. */
   readonly settings?: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
   /** Host-owned full-screen mode, present only where the host offers one. Lay out from your

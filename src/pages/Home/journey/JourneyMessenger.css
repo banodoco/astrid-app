@@ -406,10 +406,10 @@
     --chat-dot: 48px;
     --chat-width: min(366px, var(--j-width) - 2 * var(--j-gutter) - 8px);
     --chat-height: min(
-      clamp(300px, 50dvh, 520px),
+      clamp(300px, 50svh, 520px),
       var(--j-window) - var(--chat-bottom) - var(--j-opening) - 8px
     );
-    --chat-bottom: calc(var(--j-foot) + clamp(12px, 1.75dvh, 20px));
+    --chat-bottom: calc(var(--j-foot) + var(--j-toolbar-gap) + clamp(12px, 1.75svh, 20px));
     --chat-right: calc((100% - var(--j-width)) / 2 + var(--j-gutter) + 5px);
     --chat-head: 48px;
     --chat-side: 14px;
@@ -468,7 +468,7 @@
   }
   @media (max-height: 565px) {
     .j-messenger-pin {
-      --chat-bottom: calc(var(--j-foot) + 9px);
+      --chat-bottom: calc(var(--j-foot) + var(--j-toolbar-gap) + 9px);
     }
   }
   /* Rest on the rim of a wide, shallow example. Keep the end of the

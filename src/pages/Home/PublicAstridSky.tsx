@@ -116,13 +116,15 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
   // behind a dialog. Passive cleanup leaves a one-frame repaint window.
   useLayoutEffect(() => {
     if (!active || !settings.enabled) return undefined;
-    let displayedDarkness: number | undefined;
+    let displayed: ReturnType<typeof journeySkyOpacity> | undefined;
     function publishTone(darkness: number) {
-      if (geometryOwner !== 'home' || !skyRef.current || displayedDarkness === darkness) return;
-      displayedDarkness = darkness;
-      const { onLight, onDark } = journeySkyOpacity(darkness);
-      skyRef.current.style.setProperty('--j-sky-on-light', String(onLight));
-      skyRef.current.style.setProperty('--j-sky-on-dark', String(onDark));
+      if (geometryOwner !== 'home' || !skyRef.current) return;
+      const tone = journeySkyOpacity(darkness, session.getSnapshot().journeyFocus);
+      if (tone.onLight !== displayed?.onLight)
+        skyRef.current.style.setProperty('--j-sky-on-light', String(tone.onLight));
+      if (tone.onDark !== displayed?.onDark)
+        skyRef.current.style.setProperty('--j-sky-on-dark', String(tone.onDark));
+      displayed = tone;
     }
     const background = offloadRaster ? createJourneyRaster(session.renderer, canvasRefs.current, publishTone) : null;
     let alive = true;

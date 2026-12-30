@@ -19,6 +19,21 @@ describe('the Vision overview', () => {
       expect(p.descriptor).not.toBe(source.pillars[index].descriptor);
     });
   });
+  it('uses the same introduction for each guiding principle and its detail view', () => {
+    const source = roadmapVisionFixture();
+    const [open, control, local, technical] = visionHighlights(source).principles;
+    expect(control.title).toBe('Creators in control');
+    expect(control.statement).toBe('Creators have the final say over absolutely everything.');
+    expect(technical.statement).toBe('Your agents handle technical work so you can focus on making stuff.');
+    expect(control.characteristics).toBe(source.principles[1].characteristics);
+    expect(technical.explanationMarkdown).toBe(source.principles[3].explanationMarkdown);
+    expect(open).toEqual(source.principles[0]);
+    expect(local).toEqual(source.principles[2]);
+    const legacy = source.principles[1];
+    delete legacy.statement;
+    legacy.bodyMarkdown = 'Old opening.\n\nKeep this explanation.';
+    expect(visionHighlights(source).principles[1].bodyMarkdown).toBe(control.statement + '\n\nKeep this explanation.');
+  });
   it('shows the shipped release even if the cached brief is a draft and leaves the feed untouched', () => {
     const source = roadmapVisionFixture();
     const release = source.roadmap![1].releases[1];
@@ -30,7 +45,8 @@ describe('the Vision overview', () => {
   });
   it('retains future or legacy subjects and does not invent a patch for an unrelated milestone', () => {
     const source = roadmapVisionFixture();
-    expect(visionHighlights(source)).toEqual(source);
+    const future = { ...source, principles: source.principles.map((p, i) => ({ ...p, id: 'future-' + i })) };
+    expect(visionHighlights(future)).toEqual(future);
     source.roadmap![1].releases[1].version = '0.2 probably';
     expect(() => parsePublicVisionContent(source)).toThrow(/roadmap/);
   });

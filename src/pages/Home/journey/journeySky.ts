@@ -1,18 +1,24 @@
-import { ARC_PEAK, DUSK_SWITCH } from '../publicAstridSkyRender';
+import { ARC_PEAK, DUSK_SWITCH, MOON_TWILIGHT_HOURS, skyDiscCentre } from '../publicAstridSkyRender';
 import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
 
 // Soften the art at twilight to keep the words legible as the ink switches.
-export function journeySkyOpacity(darkness: number) {
+export function journeySkyOpacity(darkness: number, focus = 0) {
   const ramp = (value: number) => Math.min(1, Math.max(0, value));
   const dusk = darkness - DUSK_SWITCH.at;
+  // The closing disc sits under larger centred type. Recover its edge
+  // as the example leaves so it remains visible at the palette switch.
+  const final = ramp((focus - 0.84) / 0.16);
   return {
-    onLight: 0.15 + 0.85 * ramp(-dusk / 0.24),
-    onDark: 0.15 + 0.7 * ramp(dusk / 0.36),
+    onLight: Math.max(0.15 + 0.85 * ramp(-dusk / 0.24), 0.15 + 0.24 * final),
+    onDark: Math.max(0.15 + 0.7 * ramp(dusk / 0.36), 0.15 + 0.36 * final),
   };
 }
 
 export function setJourneySky(session: PublicAstridSkySession, focus: number) {
-  session.setJourneyFocus(Math.round(48 * Math.max(0, Math.min(1, focus))) / 48);
+  // Keep the longest travel on a laptop within one 6px art pixel per
+  // step. The session skips a duplicate, even if a snap is still settling.
+  const steps = 384;
+  session.setJourneyFocus(Math.round(steps * Math.max(0, Math.min(1, focus))) / steps);
 }
 
 // The last sheet starts at the top of an arc, whatever the local hour.
@@ -32,9 +38,26 @@ function closingProgress({ state, times, replayOffset }: PublicAstridSkySceneSna
   return span > 0 ? Math.min(1, sinceRise / span) : 0.5;
 }
 
-// The sky normally fills the whole background. Pull back to frame a
-// complete disc on the final sheet, allowing for the phone's overscan.
-// Keep local light, cloud position and lunar phase throughout the move.
+// The local sky is empty between setting and rising. While the disc is
+// below the horizon, carry its origin from the setting side to the rising
+// side. The same face cools from sun to moon at dusk and warms at dawn.
+// Use time from the two horizons, including nights that cross midnight.
+function twilight({ state, times }: PublicAstridSkySceneSnapshot) {
+  const sinceSet = (state.hours - times.sunset + 24) % 24;
+  const untilRise = (times.sunrise - state.hours + 24) % 24;
+  const night = sinceSet + untilRise;
+  const t = Math.min(1, Math.min(sinceSet, untilRise) / MOON_TWILIGHT_HOURS);
+  const moon = t * t * (3 - 2 * t);
+  // A short summer night can have overlapping twilights.
+  const progress = night < 2 * MOON_TWILIGHT_HOURS
+    ? untilRise / Math.max(night, Number.EPSILON)
+    : sinceSet < untilRise ? 1 - moon : moon;
+  return { progress, sun: 1 - moon };
+}
+
+// Interpolate the centres on the screen, not the angles along the sky.
+// Interpolating the angle and radius together makes a low disc overshoot
+// the centre, then double back. The two endpoints also work during replay.
 export function journeySkyFrame(
   snapshot: PublicAstridSkySceneSnapshot,
   width: number,
@@ -55,17 +78,26 @@ export function journeySkyFrame(
       moonScale: settings.moonScale,
     };
   }
-  const mix = (from: number, to: number) => from + journeyFocus * (to - from);
-  // During the gap after sunset or before sunrise the moon is normally
-  // below the horizon. Bring it up from the nearest edge on the last sheet.
+  const mix = (from: number, to: number) => from * (1 - journeyFocus) + journeyFocus * to;
+  const gap = state.body === 'none' ? twilight(snapshot) : undefined;
   const body = state.body === 'none' ? 'moon' : state.body;
-  const start = state.body === 'none' ? Number(state.hours < 12) : state.progress;
+  const moonSize = size * settings.moonScale;
+  const startSize = body === 'sun' ? size : moonSize + (size - moonSize) * (gap?.sun ?? 0);
+  const start = gap
+    ? { x: path === 'arc' ? 1.1 * gap.progress - 0.05 : 0.6, y: 1 + startSize }
+    : skyDiscCentre(state, path, startSize, lift);
   const radius = Math.min(0.39 * height, 0.41 * width) / rows;
+  const finalLift = ARC_PEAK - 0.5 + 0.05 * scale;
+  const closing = { ...state, body, progress: closingProgress(snapshot), hours: cloudHours };
+  const end = skyDiscCentre(closing, 'arc', radius, finalLift);
   return {
-    state: { ...state, body, progress: mix(start, closingProgress(snapshot)), hours: cloudHours },
-    size: mix(size * (body === 'moon' ? settings.moonScale : 1), radius),
-    lift: mix(lift, ARC_PEAK - 0.5 + 0.05 * scale),
+    state: { ...closing, progress: mix(gap?.progress ?? state.progress, closing.progress) },
+    centre: { x: mix(start.x, end.x), y: mix(start.y, end.y) },
+    size: mix(startSize, radius),
+    lift: mix(lift, finalLift),
     path: 'arc' as const,
     moonScale: 1,
+    moonMapRadius: body === 'moon' ? moonSize : undefined,
+    twilightSun: gap?.sun,
   };
 }

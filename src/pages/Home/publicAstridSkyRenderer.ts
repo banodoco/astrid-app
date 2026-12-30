@@ -18,11 +18,11 @@ export function publicAstridSkyLayerKey(input: FrameInput, layer: PublicAstridSk
   // Clear the last night frame once. A blank layer has no dependency
   // on the sun, the reveal or the changing position of the clouds.
   if (layer === 'stars' && !state.stars) return `empty|${input.columns}|${input.rows}`;
-  const footprint = [input.columns, input.rows, state.body, skyBodyVisible(input), state.progress, state.altitude, input.path, input.size, input.lift, state.body === 'moon' ? input.moonScale : 1];
+  const footprint = [input.columns, input.rows, state.body, skyBodyVisible(input), state.progress, state.altitude, input.path, input.size, input.lift, input.centre?.x, input.centre?.y, state.body === 'moon' ? input.moonScale : 1];
   const common = [...footprint, state.night, input.reveal ?? 1, input.intensity > 0];
   if (layer === 'sky') {
     const moon = state.body === 'moon';
-    return [...common, input.intensity, moon ? input.phase : 0, moon && !!input.preserveMoonDetail].join('|');
+    return [...common, input.intensity, moon ? input.phase : 0, input.moonMapRadius, input.twilightSun, moon && !!input.preserveMoonDetail].join('|');
   }
   const ambient = [...common, state.clouds, state.hours, input.showEnvironment !== false];
   return (layer === 'stars' ? [...ambient, state.stars, input.tick ?? 0] : ambient).join('|');

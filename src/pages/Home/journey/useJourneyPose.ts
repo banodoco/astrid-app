@@ -328,7 +328,9 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       // React may commit the new row height several frames after a rotation.
       // Fit that second change immediately too. A chapter change gets a new
       // observer, so its first pose still animates.
-      const top = frame.offsetTop;
+      // The toolbar moves the illustration and live editor together. Only
+      // a change in their relative position needs to interrupt a fold.
+      const top = box.y - origin.y;
       // A late download replaces an already positioned strip. Never
       // start that replacement at the opening editor's coordinates.
       if (lateMount.current || (previous && (previous.top !== top || previous.stripHeight !== stripHeight || !sameSize()))) {
@@ -382,7 +384,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     // without changing size. Leave actual resizes to the observer so the
     // timeline can finish fitting its rows before transitions return.
     const checkOrigin = () => {
-      if (previous && frame.offsetTop !== previous.top && sameSize()) position();
+      if (previous && sameSize() && relativeOffset(frame, host).y - relativeOffset(assembly, host).y !== previous.top)
+        position();
     };
     window.addEventListener('resize', checkOrigin);
     fitRows.current = position;

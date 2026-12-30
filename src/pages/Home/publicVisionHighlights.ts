@@ -21,6 +21,16 @@ const introductions = new Map([
   }],
 ]);
 
+const guidance = new Map([
+  ['in-the-creators-control', {
+    title: 'Creators in control',
+    statement: 'Creators have the final say over absolutely everything.',
+  }],
+  ['eliminate-needless-technical-wrangling', {
+    statement: 'Your agents handle technical work so you can focus on making stuff.',
+  }],
+]);
+
 // The roadmap snapshot can predate the release record. Never infer a
 // shipped patch by counting briefs, which may be drafts or cancelled.
 // https://github.com/banodoco/astrid-dev/blob/main/releases/18.md
@@ -28,6 +38,14 @@ export function visionHighlights(source: PublicVisionContent): PublicVisionConte
   return {
     ...source,
     pillars: source.pillars.map(pillar => ({ ...pillar, ...introductions.get(pillar.id) })),
+    principles: source.principles.map(principle => {
+      const copy = guidance.get(principle.id);
+      if (!copy) return principle;
+      // The legacy feed puts the short statement in the first paragraph.
+      const bodyMarkdown = principle.bodyMarkdown.replace(/^[\s\S]*?(?=\n\s*\n|$)/, copy.statement);
+      if (!principle.statement) return { ...principle, title: copy.title ?? principle.title, bodyMarkdown };
+      return { ...principle, ...copy, bodyMarkdown };
+    }),
     roadmap: source.roadmap?.map(milestone => ({
       ...milestone,
       releases: milestone.releases.map(release => {

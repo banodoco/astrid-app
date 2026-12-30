@@ -320,12 +320,15 @@ export function useJourneyDirector(
       // Desktop copy can still be in sight while the editor has moved on.
       const hideIntro = phone && next !== 1;
       if (intro && intro.inert !== hideIntro) intro.inert = hideIntro;
-      // Follow the real edge in both directions. The resting position of
-      // the sky depends only on the visitor's clock, even after a jump.
+      // A single camera move from the top of the page to the last stop.
+      // Follow scrolling itself, independent of chapter thresholds, snaps
+      // and the chapter chosen by a link that can skip several examples.
       const lifting = !reduced && next === EXTEND && y + height > tops[3];
       const box = next === 5 || lifting ? finale.getBoundingClientRect() : null;
-      const run = box ? Math.max(1, Math.min(height, box.height)) : 1;
-      const t = box ? Math.max(0, Math.min(1, (height - box.top) / run)) : 0;
+      // A short finale reaches the bottom first. Keep a tall one centred
+      // for all of its extra reading space.
+      const lastStop = box ? y + box.top + Math.min(0, box.height - height) : tops[3];
+      const t = Math.max(0, Math.min(1, y / Math.max(1, lastStop)));
       const sky = reduced ? Number(next === 5) : t * t * (3 - 2 * t);
       if (phone && playhead) {
         const mark = snap && directed && !directed.smooth ? destinationTop(directed) : y;

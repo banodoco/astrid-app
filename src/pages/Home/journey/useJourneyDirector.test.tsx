@@ -1309,7 +1309,7 @@ describe('chapter playback time', () => {
     }
   });
 
-  it.each([390, 820, 1440])('moves the sky with the last sheet in both directions at %ipx', (width) => {
+  it.each([390, 820, 1440])('tracks the full journey in both directions independent of chapter changes at %ipx', (width) => {
     vi.stubGlobal('innerWidth', width);
     vi.stubGlobal('innerHeight', 1000);
     const { root, session } = setupDirector(width <= 640);
@@ -1320,13 +1320,29 @@ describe('chapter playback time', () => {
       advance(32);
       return vi.mocked(session.setJourneyFocus).mock.lastCall;
     };
-    expect(scroll(2200)).toEqual([0]);
-    expect(scroll(2400)).toEqual([5 / 48]);
-    expect(scroll(2700)).toEqual([0.5]);
+    expect(scroll(800)).toEqual([0.15625]);
+    expect(scroll(1600)).toEqual([0.5]);
+    expect(scroll(2400)).toEqual([0.84375]);
     expect(scroll(3200)).toEqual([1]);
-    expect(scroll(2700)).toEqual([0.5]);
-    expect(scroll(2400)).toEqual([5 / 48]);
-    expect(scroll(2200)).toEqual([0]);
+    expect(scroll(2400)).toEqual([0.84375]);
+    expect(scroll(800)).toEqual([0.15625]);
+    expect(scroll(0)).toEqual([0]);
+    expect(scroll(3200)).toEqual([1]);
+    expect(scroll(1600)).toEqual([0.5]);
+    view.unmount();
+  });
+
+  it('keeps the original framing until the last panel with reduced motion', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 1000);
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    for (const y of [800, 1600, 2200, 3200, 800]) {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(session.setJourneyFocus).toHaveBeenLastCalledWith(y === 3200 ? 1 : 0);
+    }
     view.unmount();
   });
 

@@ -82,6 +82,25 @@ it.each([
   page.unmount();
 });
 
+it('keeps a phone fold in flight when the toolbar moves both surfaces together', () => {
+  vi.stubGlobal('innerWidth', 390);
+  const measure = observeSize();
+  const page = render(<Editor chapter={GENERATE} />);
+  const host = page.getByRole('main');
+  const stage = host.querySelector<HTMLElement>('.j-stage')!;
+  const editor = host.querySelector<HTMLElement>('.astrid-editor-surfaces')!;
+  let gap = 48;
+  Object.defineProperty(stage, 'offsetTop', { get: () => gap });
+  Object.defineProperty(editor, 'offsetTop', { value: gap });
+  act(() => measure());
+  expect(host.dataset.journeyRefit).toBeUndefined();
+
+  gap += 20;
+  act(() => window.dispatchEvent(new Event('resize')));
+  expect(host.dataset.journeyRefit).toBe('');
+  page.unmount();
+});
+
 it('fits changed rows in the same commit and suppresses transitions on late measurements', () => {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   vi.stubGlobal('innerWidth', 844);

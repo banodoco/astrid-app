@@ -99,7 +99,7 @@ export interface PublicAstridSkySceneSnapshot {
   darkness: number;
   palette: PublicAstridSkyPalette;
   reveal: number;
-  /** Framing of the final panel. The clock continues to run independently. */
+  /** Framing from the opening view to the final panel. The clock continues to run independently. */
   journeyFocus: number;
   tick: number;
   parallaxX: number;

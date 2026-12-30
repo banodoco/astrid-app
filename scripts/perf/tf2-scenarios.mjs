@@ -70,21 +70,27 @@ export const SCENARIOS = {
   'add-file': {
     id: 'add-file',
     title: 'Add file — until it appears; until its thumbnail and waveform show',
-    kind: 'measure',
+    kind: 'conditional',
     measures: [
       'until it appears: a real file drop → a new clip on the timeline',
       'until its thumbnail shows: the dropped image’s <img data-loaded> inside its clip',
       'until its waveform shows: the dropped audio’s [data-testid="timeline-audio-waveform"]',
+    ],
+    standInFor: [
+      'the venue cannot measure a landed drop: the fake Runtime serves no media route, so its fallback answers `GET /v1/projects/demo-project-id/media-selection` with HTTP 404 `not_found` (`src/test/fakeRuntimeRouter.ts`: "It serves no timeline document"; its last line is `No fake route for ${url.pathname}`), the dropped file\'s bytes never arrive, and the App shows its own `uploading-*` placeholder with no thumbnail and no waveform — the run records that refusal, never a number',
     ],
     handler: 'scripts/save-loop/drops.mjs gesture (dispatchFileDrop) → the fake Runtime media-import route',
   },
   'undo-redo': {
     id: 'undo-redo',
     title: 'Undo / redo — until it takes effect',
-    kind: 'measure',
+    kind: 'conditional',
     measures: [
       'undo: an edit, then Ctrl+Z, until the edit is reverted on the timeline',
       'redo: then Ctrl+Shift+Z, until the edit is applied again',
+    ],
+    standInFor: [
+      'the venue cannot measure a reversion: the fake Runtime serves no timeline write route, so its fallback answers `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` with HTTP 404 `not_found` (`src/test/fakeWorkspaceRuntime.ts`: "legacy timeline writes are retired; submit EditCommands through commitTimeline"), the App\'s durable history never settles, its Undo control stays `disabled`, and Ctrl+Z is a no-op — the run records that refusal, never a fast reversion',
     ],
     handler: 'src/tools/video-editor/components/TimelineEditorShellToolbar.tsx (Undo/Redo) — the history layer',
   },

@@ -235,14 +235,6 @@
     transition: opacity 240ms ease 360ms;
   }
 }
-@keyframes j-reveal-lanes {
-  from {
-    clip-path: inset(0 0 calc(100% - var(--astrid-phone-timeline)) round 10px);
-  }
-  to {
-    clip-path: inset(-60px round 10px);
-  }
-}
 @media (max-width: 640px) {
   /* Match the phone timeline's top-edge pivot in useJourneyPose. */
   .astrid-public-site[data-journey][data-audience] .astrid-surface.astrid-timeline-surface {

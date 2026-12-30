@@ -330,6 +330,7 @@ describe('public Site lifecycle and navigation ownership', () => {
   });
 
   it('retains Home state and scroll across repeated round trips, with no hidden callout frames', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     const view = await mountedHome();
     const home = document.querySelector('.astrid-public-site')!;
     const editor = screen.getByTestId('editor');
@@ -620,6 +621,7 @@ describe('room scroll snapshot ownership', () => {
     else delete (window.history as Partial<History>).scrollRestoration;
   });
   it('restores instant scroll inside the snapshot callback and retires only its own transition style', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     await mountedHome();
     deferTransitions();
     const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
@@ -640,9 +642,9 @@ describe('room scroll snapshot ownership', () => {
   });
 
   it('restores both reading positions on history traversal but opens a fresh link at the manifesto', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     await mountedHome();
     deferTransitions();
-    vi.stubGlobal('innerWidth', 1440);
     const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
     const badge = screen.getByRole('link', { name: 'Vision' });
     home.toggleAttribute('data-brand-pinned', true);
@@ -679,28 +681,46 @@ describe('room scroll snapshot ownership', () => {
     await finish(transitions[4]);
   });
 
-  it('pairs the raised star and globe in both directions and returns focus to the finale', async () => {
+  it('preserves the deck and editor when the raised star and globe trade places', async () => {
+    vi.stubGlobal('innerWidth', 390);
     await mountedHome();
-    deferTransitions();
     const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
+    const editor = screen.getByTestId('editor');
+    fireEvent.click(screen.getByText('Select second clip'));
+    fireEvent.keyDown(home, { key: 'End' });
+    expect(home).toHaveAttribute('data-chapter-deck');
+    expect(home).toHaveAttribute('data-journey', '5');
+    deferTransitions();
     const link = screen.getByRole('link', { name: 'Read the full vision' });
-    home.dataset.journey = '5';
-    home.querySelector('.j-finale')!.toggleAttribute('data-peak', true);
-    const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(3300);
     fireEvent.click(link);
     expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('finale');
     await update(transitions[0]);
     await finish(transitions[0]);
-    scroll.mockReturnValue(0);
-    historyAt('/home?experience=app');
+    vi.mocked(window.scrollTo).mockClear();
+    historyAt('/home?experience=app#vision');
     expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('finale');
     await update(transitions[1]);
     expect(link).toHaveFocus();
+    expect(home).toHaveAttribute('data-chapter-deck');
+    expect(home).toHaveAttribute('data-journey', '5');
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(screen.getByTestId('selection')).toHaveTextContent('second');
+    expect(window.scrollTo).not.toHaveBeenCalled();
     await finish(transitions[1]);
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition-style');
+
+    fireEvent.click(link);
+    await update(transitions[2]);
+    await finish(transitions[2]);
+    historyAt('/home?experience=app#edit');
+    await update(transitions[3]);
+    expect(home).toHaveAttribute('data-journey', '3');
+    expect(home).toHaveFocus();
+    await finish(transitions[3]);
   });
 
-  it('leaves same-page hash navigation to the journey director', async () => {
+  it('leaves same-page hash navigation to the deck', async () => {
+    vi.stubGlobal('innerWidth', 390);
     await mountedHome();
     deferTransitions();
     const chapter = document.getElementById('generate')!;
@@ -708,12 +728,14 @@ describe('room scroll snapshot ownership', () => {
     vi.mocked(window.scrollTo).mockClear();
     historyAt('/home?experience=app#generate');
     fireEvent(window, new HashChangeEvent('hashchange'));
-    expect(chapter.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+    expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-journey', '2');
+    expect(chapter.scrollIntoView).not.toHaveBeenCalled();
     expect(transitions).toHaveLength(0);
     expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
   it('restores the visible chapter after rotation even when the URL names an earlier one', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     window.history.replaceState(null, '', '/home?experience=app#generate');
     await mountedHome();
     const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
@@ -726,10 +748,12 @@ describe('room scroll snapshot ownership', () => {
     });
     fireEvent(window, new Event('resize'));
     await paint();
+    await paint();
     expect(home).toHaveAttribute('data-journey', '4');
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
     scroll.mockReturnValue(0);
     spacing = 700;
+    vi.stubGlobal('innerWidth', 1600);
     vi.stubGlobal('innerHeight', 400);
     const oldURL = window.location.href;
     const staleAnchor = document.getElementById('generate')!;

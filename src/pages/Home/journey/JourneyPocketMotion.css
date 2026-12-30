@@ -17,7 +17,7 @@
   }
   /* The outgoing editor remains painted while Vision moves in below it.
      Only the newly landed chapter takes taps. */
-  [data-journey='5'] .j-story :is(.j-note, .j-page-links a, .j-page-links button) {
+  [data-journey='5']:not([data-chapter-deck]) .j-story :is(.j-note, .j-page-links a, .j-page-links button) {
     pointer-events: none;
   }
   .j-page-rule i[data-jump] {
@@ -164,6 +164,7 @@
         font: 400 clamp(11px, 2.9vw, 14px) / 1.5 var(--j-mono);
         letter-spacing: 0.08em;
         text-transform: uppercase;
+        color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
         transition: translate var(--j-page-turn);
       }
       .j-page-index > span {

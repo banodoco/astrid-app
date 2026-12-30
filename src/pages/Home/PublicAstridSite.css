@@ -172,30 +172,17 @@
       animation: astrid-page-turn 520ms cubic-bezier(.5, 0, .15, 1) both;
     }
     &[data-astrid-page-transition="home"]::view-transition-new(root) {
-      --astrid-page-edge: inset(0 0 100% round 0 0 50% 50% / 0 0 6% 6%);
+      --astrid-page-edge: -100%;
     }
   }
 }
 
-/* When the two pages are at different reading positions, reveal the
-   destination from the edge the reader is travelling toward. Only the
-   last sheet shares the extra lift of the pinned editor. */
+/* Move the complete page over the old one. Keep the pinned brand in
+   its separate layer for the duration of the turn. */
 @media (prefers-reduced-motion: no-preference) {
   @keyframes astrid-page-turn {
-    from {
-      clip-path: var(--astrid-page-edge, inset(100% 0 0 round 50% 50% 0 0 / 6% 6% 0 0));
-      translate: 0 var(--astrid-page-lift, 0px);
-    }
-    to {
-      clip-path: inset(0 round 0);
-      translate: 0 0;
-    }
-  }
-  :root[data-astrid-page-transition="vision"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
-    --astrid-page-lift: 18px;
-  }
-  :root[data-astrid-page-transition="home"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
-    --astrid-page-lift: -18px;
+    from { translate: 0 var(--astrid-page-edge, 100%); }
+    to { translate: 0 0; }
   }
 }
 

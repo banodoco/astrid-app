@@ -652,14 +652,12 @@
 }
 @keyframes j-reply-in {
   from {
-    translate: 0 10px;
-    scale: 0.84 0.88;
-    clip-path: inset(0 100% 0 0 round 14px);
+    translate: 0 14px;
+    scale: 0.96;
   }
   to {
     translate: 0 0;
     scale: 1;
-    clip-path: inset(0 round 14px);
   }
 }
 @keyframes j-typing-dot {
@@ -693,41 +691,13 @@
     visibility: inherit;
   }
   .astrid-public-site[data-audience='agent'] .j-messenger .j-thread {
-    /* Reveal the same exchange as the opening card finishes folding (16% of 760ms). */
-    transition: clip-path 285ms var(--j-rise) 122ms;
-    clip-path: inset(0);
+    /* The title stays in front as the conversation slides out from behind it. */
+    transition: translate 345ms var(--j-rise) 122ms;
+    translate: 0 0;
   }
   .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-thread {
-    clip-path: inset(0 0 100% 0);
-    transition: clip-path 185ms ease;
-  }
-  .astrid-public-site[data-audience='agent']:not(
-      [data-journey='1']
-    )[data-journey-from='1'][data-journey-settled='false']
-    .astrid-editor-stage
-    .astrid-surface.astrid-chat-surface {
-    animation: j-recede 760ms linear both !important;
-  }
-  @keyframes j-recede {
-    /* Gather the transcript upward into its departing title bar. Clear
-       the old bubbles before the moving window opens over the timeline. */
-    0%,
-    16% {
-      z-index: 25;
-    }
-    0% {
-      clip-path: inset(11% 0 0 round 14px);
-    }
-    16% {
-      clip-path: inset(11% 0 89% round 14px);
-    }
-    45%,
-    83% {
-      clip-path: inset(100% 0 0 round 14px);
-    }
-    100% {
-      clip-path: inset(0 round 14px);
-    }
+    translate: 0 -100%;
+    transition: translate 240ms ease;
   }
 }
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {

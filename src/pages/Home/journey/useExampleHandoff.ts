@@ -224,7 +224,9 @@ export function useSourceHandoff() {
     });
     const target = isStackedLayout() && host.parentElement?.offsetWidth ? stripTarget(host.parentElement) : null;
     let timeline: HTMLElement | null = null;
-    let proofs: Aperture[] | undefined;
+    // A picture stops following its aperture on takeoff. Otherwise
+    // the departing gallery pulls the last few flights back up with it.
+    const launched: Aperture[] = [];
     let row: Aperture[] | undefined;
     let twoRows = false;
     let frame = 0;
@@ -269,24 +271,27 @@ export function useSourceHandoff() {
         row = undefined;
       }
       const elapsed = firstPaint === undefined ? 0 : ((time ?? firstPaint) - firstPaint) * rate;
-      // Cache the stationary proofs. The mounted editor can replace
-      // its lightweight stand-in, so only bind the destination once its
-      // tracks have their native sizes. Finish on the true rendered cells.
+      // The mounted editor can replace its lightweight stand-in. Bind
+      // the destination once its tracks have their native sizes, then
+      // finish on the actual rendered cells.
       if (target && timeline && !row && elapsed >= lead && timeline.offsetWidth && timeline.offsetHeight) {
         const surface = timeline;
         row = cells.map((cell) => inSettledStrip(cell, surface, target));
       }
       let bounds: DOMRect | undefined;
       const measure = (el: HTMLElement) => frameIn(el.getBoundingClientRect(), bounds ??= host.getBoundingClientRect());
-      const starts = proofs ?? origins.map(measure);
-      const ends = row && elapsed < alignEnd ? row : cells.map(measure);
+      const starts = origins.map((origin, i) => launched[i] ?? measure(origin));
+      // On a slow paint, the CSS ruler can still be in transit at
+      // alignEnd. Never chase it down and back up. Keep aiming at the
+      // final slots and exchange the prints only once the lane arrives.
+      const ends = row ?? cells.map(measure);
+      const aligned = !row || elapsed < alignEnd || Math.abs(measure(cells[0]).y - row[0].y) <= 2;
       if ([...starts, ...ends].some((box) => !box.width || !box.height)) {
         row = undefined;
         return;
       }
       if (!anchors.length) {
         if (target) {
-          proofs = starts;
           twoRows = starts.some((box) => Math.abs(box.y - starts[0].y) > 2);
         }
         const posters = cells.map((cell) => {
@@ -310,15 +315,19 @@ export function useSourceHandoff() {
       if (time !== undefined && firstPaint === undefined) {
         firstPaint = time;
         const remaining = total - Math.max(0, time - mounted);
-        rate = total / Math.max(300, remaining);
+        if (!target) rate = total / Math.max(300, remaining);
       }
       prints.forEach((print, i) => {
         const depart = lead + i * (target ? proofInterval : interval);
         const arrive = target ? clipArrival(i) : depart + flight;
+        // Even when WebKit coalesces the first several frames, give
+        // every print a visible takeoff before handing over its image.
+        const landed = elapsed >= arrive && !!launched[i] && (aligned || elapsed >= total);
         images[i].toggleAttribute('data-departed', elapsed > depart);
-        cells[i].toggleAttribute('data-awaiting-print', elapsed < arrive);
-        print.toggleAttribute('data-flying', elapsed > depart && elapsed < arrive);
-        if (elapsed >= arrive) return;
+        cells[i].toggleAttribute('data-awaiting-print', !landed);
+        print.toggleAttribute('data-flying', elapsed > depart && !landed);
+        if (landed) return;
+        if (elapsed > depart) launched[i] = starts[i];
         if (target) {
           alignPrint(print, starts[i], ends[i], anchors[i], elapsed, i, twoRows);
         } else {
@@ -329,7 +338,7 @@ export function useSourceHandoff() {
           project(print, starts[i], ends[i], anchors[i], travel);
         }
       });
-      if (elapsed >= total) cancelAnimationFrame(frame);
+      if (elapsed >= total && !prints.some(print => print.hasAttribute('data-flying'))) cancelAnimationFrame(frame);
     };
     window.addEventListener('resize', release);
     position();

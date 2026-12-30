@@ -249,18 +249,8 @@
     height: var(--j-cap);
     display: flex;
     align-items: center;
-    white-space: pre;
     margin: 0;
     font-size: clamp(11px, 2.9vw, 14px);
-  }
-  .j-note .j-eyebrow,
-  .j-page-index > span {
-    color: var(--j-ink);
-  }
-  :is(.j-page-index, .j-note .j-eyebrow) .j-tag-focus {
-    color: var(--j-accent);
-    background: linear-gradient(color-mix(in srgb, var(--j-orange) 25%, transparent) 0 0)
-      0 calc(50% + 0.38em) / 100% 0.28em no-repeat;
   }
   .j-note h2 span {
     display: block;
@@ -343,8 +333,7 @@
     text-decoration: none;
     isolation: isolate;
   }
-  /* Move the face with the paper. Keep its link at the destination so
-     a second tap can interrupt the return from Vision. */
+  /* The face and its tap area move together with the whole room. */
   .j-arrow-face {
     position: relative;
     display: grid;
@@ -707,18 +696,8 @@
       & svg { display: none; }
     }
     @media (prefers-reduced-motion: no-preference) {
-      /* Roll the monitor away first to reveal the score behind it.
-         Keep the proofs on screen until the last one has taken off. */
-      .j-stage[data-splice='edit']:has(.j-source-prints[data-ready]) .j-tray .j-lakes:has(.j-image:not([data-departed])) {
-        --wipe: 230ms var(--j-ease);
-        clip-path: inset(calc(100% - clamp(105px, 14cqh + 54px, 142px)) 0 0 round 14px);
-      }
-      .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-tray .j-lakes {
-        --closed: inset(100% 0 0 round 14px);
-        --close: 240ms var(--j-ease);
-      }
-      /* Only the small proof moves. Keep the larger monitor lit until
-         its own edge rolls past, even when the first shot leaves early. */
+      /* Only the proofs lift out. Keep the large shot lit while
+         the whole monitor travels beyond the top of the viewport. */
       .j-stage[data-splice='edit'] .j-frame .j-image[data-departed] > img {
         visibility: visible;
       }
@@ -1160,11 +1139,11 @@
 
 /* One native stop per example, including Edit. */
 @media (pointer: coarse) and (width < 1400px) {
-  :root:has(.astrid-public-site[data-astrid-lifecycle='active']:not([data-reading], [data-long-opening])) {
+  :root:has(.astrid-public-site[data-astrid-lifecycle='active']:not([data-chapter-deck], [data-reading], [data-long-opening])) {
     scroll-snap-type: y mandatory;
     overscroll-behavior-y: none;
   }
-  .astrid-public-site[data-journey]:not([data-reading], [data-long-opening]) {
+  .astrid-public-site[data-journey]:not([data-chapter-deck], [data-reading], [data-long-opening]) {
     .j-story {
       padding-top: calc(var(--j-hero-overflow, 0px) + 90svh);
     }
@@ -1278,7 +1257,7 @@
     bottom: calc(var(--j-base) + var(--j-cap) / 2 - 22px);
     width: min(154px, calc(100% - var(--j-gutter) - 112px));
   }
-  .j-page-links:has(.j-pocket-day:active) .j-page-index > span {
+  .j-page-links:has(.j-pocket-day:active) .j-page-index {
     color: var(--astrid-accent);
   }
   @media (width <= 340px) {

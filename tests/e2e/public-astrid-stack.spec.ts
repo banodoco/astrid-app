@@ -9,9 +9,10 @@ test('Edit lends its timeline to the stack and the request reaches the example b
   const strip = await site.locator('.astrid-timeline-surface').elementHandle();
   const handoff = await site.evaluate(async root => {
     const score = root.querySelector('.j-rhythm')!;
-    root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
+    if (root.hasAttribute('data-chapter-deck')) location.hash = 'extend';
+    else root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
     // Inspect the browser's three actual cues on one paint. This also
-    // catches losing the outgoing panel before it has moved behind the film.
+    // catches losing the outgoing panel before it has travelled offscreen.
     const start = performance.now();
     while (performance.now() - start < 4000) {
       await new Promise(requestAnimationFrame);
@@ -21,7 +22,8 @@ test('Edit lends its timeline to the stack and the request reaches the example b
         const animation = stage.querySelector(selector)?.getAnimations()
           .find(a => a instanceof CSSAnimation && a.animationName === name);
         const timing = animation?.effect?.getTiming();
-        return timing && { start: timing.delay, end: timing.delay + Number(timing.duration) };
+        const start = timing?.delay ?? 0;
+        return timing && { start, end: start + Number(timing.duration) };
       };
       const chat = timing('.j-incoming path', 'j-plug-in');
       const example = timing('.j-layer-card', 'j-unfold-example') ?? timing('.j-layer-scene', 'j-load-example');
@@ -39,7 +41,10 @@ test('Edit lends its timeline to the stack and the request reaches the example b
   await expect(site.locator('.j-cable')).toHaveAttribute('data-positioned', '');
   await expect(site.locator('.j-layer-card')).toBeInViewport();
   await expect(site).toHaveAttribute('data-journey-settled', 'true');
-  await site.locator('#edit').evaluate(el => el.scrollIntoView({ behavior: 'instant' }));
+  await site.locator('#edit').evaluate(el => {
+    if (el.closest('[data-chapter-deck]')) location.hash = el.id;
+    else el.scrollIntoView({ behavior: 'instant' });
+  });
   await expect(site).toHaveAttribute('data-journey', '3');
   await expect(site).toHaveAttribute('data-journey-settled', 'true');
   expect(await strip!.evaluate(el => el.isConnected && el === document.querySelector('.astrid-timeline-surface'))).toBe(true);
@@ -47,7 +52,7 @@ test('Edit lends its timeline to the stack and the request reaches the example b
   await expect(site.locator('.j-stack')).toHaveCount(0);
 });
 
-test('returning to a pinned example restarts the wire before the sheet, even mid-reversal', async ({ page, isMobile }) => {
+test('returning to a pinned example restarts the wire and keeps the sheet intact mid-reversal', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=app#extend', { waitUntil: 'domcontentloaded' });
   const site = page.locator('.astrid-public-site');
@@ -67,19 +72,30 @@ test('returning to a pinned example restarts the wire before the sheet, even mid
           await new Promise(requestAnimationFrame);
         }
       };
-      root.querySelector('#edit')!.scrollIntoView({ behavior: 'instant' });
+      if (root.hasAttribute('data-chapter-deck')) location.hash = 'edit';
+      else root.querySelector('#edit')!.scrollIntoView({ behavior: 'instant' });
       await until(() => root.getAttribute('data-journey') === '3' && (quick || !first.isConnected));
-      root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
+      const film = root.querySelector('.astrid-timeline-surface')!.getBoundingClientRect();
+      if (root.hasAttribute('data-chapter-deck')) location.hash = 'extend';
+      else root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
       await until(() => root.getAttribute('data-journey') === '4' && !!root.querySelector('.j-cable[data-arriving]'));
       const sheet = root.querySelector('.j-layer-card')!;
       const output = root.querySelector('.j-outgoing path')!;
+      const box = sheet.getBoundingClientRect();
+      const dock = sheet.parentElement!.getBoundingClientRect();
       return {
         retained: sheet === first,
-        hidden: sheet.getBoundingClientRect().width < 2,
+        full: Math.abs(box.width - dock.width) < 1 && Math.abs(box.height - dock.height) < 1,
+        tucked: box.top >= film.top && box.bottom <= film.bottom && box.left >= film.left && box.right <= film.right,
+        clip: getComputedStyle(sheet).clipPath,
         retracted: Number.parseFloat(getComputedStyle(output).strokeDashoffset),
       };
     }, quick);
-    expect(start).toEqual({ retained: quick, hidden: !isMobile, retracted: 1 });
+    expect(start.retained).toBe(quick);
+    expect(start.full).toBe(true);
+    expect(start.clip).toBe('none');
+    if (!quick) expect(start.tucked).toBe(true);
+    expect(start.retracted).toBe(1);
     await expect(wire).not.toHaveAttribute('data-routing');
   }
 });
@@ -92,7 +108,10 @@ test('returning home trades one full-size chat icon for the other while the thre
     timeout: 60_000,
   });
   await expect(site.locator('.astrid-agent-launcher')).toBeVisible();
-  await site.locator('#generate').evaluate(el => el.scrollIntoView({ behavior: 'instant' }));
+  await site.locator('#generate').evaluate(el => {
+    if (el.closest('[data-chapter-deck]')) location.hash = el.id;
+    else el.scrollIntoView({ behavior: 'instant' });
+  });
   await expect(site).toHaveAttribute('data-journey', '2');
   await expect(site).toHaveAttribute('data-journey-settled', 'true');
   const result = await site.evaluate(async root => {
@@ -108,7 +127,8 @@ test('returning home trades one full-size chat icon for the other while the thre
     root.addEventListener('animationstart', started);
     const visible = (el: Element) => getComputedStyle(el).visibility === 'visible';
     const start = performance.now();
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (root.hasAttribute('data-chapter-deck')) location.hash = 'tour-start';
+    else window.scrollTo({ top: 0, behavior: 'instant' });
     let missing = false;
     let arrived = false;
     let offset = Infinity;
@@ -175,7 +195,8 @@ test.describe('phone layer examples', () => {
     const site = page.locator('.astrid-public-site');
     await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
     const start = await site.evaluate(async root => {
-      root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
+      if (root.hasAttribute('data-chapter-deck')) location.hash = 'extend';
+      else root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
       const limit = performance.now() + 4000;
       while (performance.now() < limit) {
         await new Promise(requestAnimationFrame);

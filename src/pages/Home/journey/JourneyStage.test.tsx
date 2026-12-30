@@ -55,13 +55,9 @@ describe('changing illustrations', () => {
     view.rerender(<JourneyStory director={frame(EDIT)} />);
     expect(next).toHaveFocus();
     expect(next).toHaveAttribute('href', '#extend');
-    for (const selector of ['.j-story .j-eyebrow', '.j-page-index > span']) {
-      const labels = Array.from(view.container.querySelectorAll(selector));
-      expect(labels.map((label) => label.textContent)).toEqual([
+    for (const selector of ['.j-story .j-eyebrow', '.j-page-index span']) {
+      expect(Array.from(view.container.querySelectorAll(selector), (label) => label.textContent)).toEqual([
         'Generate anywhere', 'Create together', 'Make it yours',
-      ]);
-      expect(labels.map((label) => label.querySelector('.j-tag-focus')?.textContent)).toEqual([
-        'anywhere', 'together', 'yours',
       ]);
     }
     expect(view.getByRole('heading', { name: 'Every local model, live in your editor.' })).toBeVisible();

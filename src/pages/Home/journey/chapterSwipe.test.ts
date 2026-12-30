@@ -26,6 +26,88 @@ function setup(from: Section | undefined) {
 describe('chapter swipes', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('keeps tall deck reading native until a swipe starts at the chapter turn edge', () => {
+    const { target, step, send, stop: stopLegacy } = setup(1);
+    stopLegacy();
+    const page = target.parentElement!;
+    page.dataset.chapterDeck = '';
+    page.dataset.tallOpening = '';
+    const track = document.createElement('div');
+    track.className = 'j-track';
+    Object.defineProperties(track, {
+      scrollHeight: { value: 900 },
+      clientHeight: { value: 600 },
+      scrollTop: { value: 120, writable: true },
+    });
+    page.appendChild(track);
+    // Reinstall so the listener sees the deck marker and actual scroll area.
+    const stop = listenForChapterSwipes(page, () => 1, step);
+    send('touchstart', 420);
+    expect(send('touchmove', 330)).toBe(false);
+    expect(send('touchend', 330)).toBe(false);
+    expect(step).not.toHaveBeenCalled();
+    track.scrollTop = 300;
+    send('touchstart', 420);
+    expect(send('touchmove', 330)).toBe(true);
+    expect(send('touchend', 330)).toBe(true);
+    expect(step).toHaveBeenCalledExactlyOnceWith(1, 1);
+    stop();
+  });
+
+  it('allows the tall finale back command only from its top edge', () => {
+    const { target, step, send, stop: stopLegacy } = setup(5);
+    stopLegacy();
+    const page = target.parentElement!;
+    page.dataset.chapterDeck = '';
+    const finale = document.createElement('div');
+    finale.className = 'j-finale';
+    Object.defineProperties(finale, {
+      scrollHeight: { value: 900 },
+      clientHeight: { value: 600 },
+      scrollTop: { value: 120, writable: true },
+    });
+    page.appendChild(finale);
+    const stop = listenForChapterSwipes(page, () => 5, step);
+    send('touchstart', 300);
+    expect(send('touchmove', 390)).toBe(false);
+    expect(send('touchend', 390)).toBe(false);
+    finale.scrollTop = 0;
+    send('touchstart', 300);
+    expect(send('touchmove', 390)).toBe(true);
+    expect(send('touchend', 390)).toBe(true);
+    expect(step).toHaveBeenCalledExactlyOnceWith(5, -1);
+    stop();
+  });
+
+  it('keeps fitting first and last chapters on the usual swipe directions', () => {
+    const first = setup(1);
+    first.target.parentElement!.dataset.chapterDeck = '';
+    // Hidden work panels travel outside the opening's clipped surface.
+    const track = document.createElement('div');
+    track.className = 'j-track';
+    Object.defineProperties(track, { scrollHeight: { value: 1100 }, clientHeight: { value: 800 } });
+    first.target.parentElement!.appendChild(track);
+    first.send('touchstart', 300);
+    first.send('touchmove', 220);
+    first.send('touchend', 210);
+    first.send('touchstart', 300);
+    first.send('touchmove', 380);
+    first.send('touchend', 390);
+    expect(first.step).toHaveBeenCalledExactlyOnceWith(1, 1);
+    first.stop();
+
+    const last = setup(5);
+    last.target.parentElement!.dataset.chapterDeck = '';
+    last.send('touchstart', 300);
+    last.send('touchmove', 220);
+    last.send('touchend', 210);
+    last.send('touchstart', 300);
+    last.send('touchmove', 380);
+    last.send('touchend', 390);
+    expect(last.step).toHaveBeenCalledExactlyOnceWith(5, -1);
+    last.stop();
+  });
+
   it('uses the original chapter once, even if a tall swipe crosses several examples', () => {
     const { send, step, origin } = setup(5);
     send('touchstart', 110);

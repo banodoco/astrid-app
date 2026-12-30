@@ -113,7 +113,11 @@ function keepClosingNote(card: HTMLElement, previous: HTMLElement) {
 
 // Capture the last painted pin once, before the editor starts moving.
 // The wire uses stage coordinates, the paper uses its own border box.
-// Reversing halfway through a return must keep the original hinge.
+// Keep the same exit edge and pin if the reader reverses halfway.
+function sliding(card: HTMLElement) {
+  return card.getAnimations?.().some(a => 'transitionProperty' in a && a.transitionProperty === 'translate');
+}
+
 function pinCallouts(root: HTMLElement) {
   const stage = root.getBoundingClientRect();
   const opening = root.closest('[data-astrid-direct-entry]');
@@ -129,7 +133,8 @@ function pinCallouts(root: HTMLElement) {
     return {
       card, wire: dot.parentElement, x, y,
       px: (x + stage.left - box.left) / scale, py: (y + stage.top - box.top) / scale,
-      returning: !opening && box.width < card.offsetWidth - 1,
+      exitX: box.left + box.width / 2 < window.innerWidth / 2 ? -box.right - 20 : window.innerWidth - box.left + 20,
+      returning: !opening && (box.width < card.offsetWidth - 1 || sliding(card)),
       ink: style?.opacity ?? '',
       dash: opening && path ? getComputedStyle(path).strokeDashoffset : '',
     };
@@ -141,6 +146,7 @@ function pinCallouts(root: HTMLElement) {
     pin.card.style.setProperty('--j-note-ink', pin.ink);
     pin.wire.style.setProperty('--j-note-dash', pin.dash);
     if (pin.returning) continue;
+    pin.card.style.setProperty('--j-note-exit', `${Math.round(pin.exitX)}px`);
     pin.wire.style.setProperty('--j-note-pin', `${pin.x}px ${pin.y}px`);
     pin.card.style.setProperty('--j-note-pin', `${pin.px.toFixed(1)}px ${pin.py.toFixed(1)}px`);
   }
@@ -212,10 +218,10 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       const root = this.root.current!;
       root.toggleAttribute('data-note-return', this.props.active);
       if (!this.props.active) pinCallouts(root);
-      // A quick turn should open from the visible size without waiting
+      // A quick turn should open from the visible position without waiting
       // for the editor's usual return delay.
       root.toggleAttribute('data-note-reversal', this.props.active && [...root.querySelectorAll('article')]
-        .some(card => card.getAnimations?.().some(a => 'transitionProperty' in a && a.transitionProperty === 'scale')));
+        .some(sliding));
     }
     if (previous.audience === this.props.audience || !this.props.active || this.props.reducedMotion) return null;
     const root = this.root.current!;

@@ -7,6 +7,8 @@ type Contact = ReturnType<typeof tapOrigin> & {
   from: Section;
   claimed: boolean;
   arrow?: { box: DOMRect; direction: -1 | 1 };
+  deckTurn?: -1 | 1;
+  tallDeck?: boolean;
 };
 
 function insideArrow(contact: Contact, finger: Touch) {
@@ -47,6 +49,21 @@ export function listenForChapterSwipes(
     // gutter. A vertical gesture should work across the whole chapter.
     if (window.getSelection()?.isCollapsed === false) return;
     contact = { ...tapOrigin(finger), from, claimed: false };
+    // The fixed deck owns a tall opening and finale. Keep their reading
+    // gestures native until a swipe starts at the appropriate scroll edge.
+    if (page.matches('[data-chapter-deck]')) {
+      // Parked panels can extend the track's scrollHeight even when the
+      // entire opening fits. Only the measured reading area can scroll.
+      const scroller = from === 1 && page.hasAttribute('data-tall-opening')
+        ? page.querySelector<HTMLElement>('.j-track')
+        : from === 5 ? page.querySelector<HTMLElement>('.j-finale') : null;
+      if (scroller && scroller.scrollHeight > scroller.clientHeight + 1) {
+        contact.tallDeck = true;
+        const max = scroller.scrollHeight - scroller.clientHeight;
+        if (from === 1 && scroller.scrollTop >= max - 1) contact.deckTurn = 1;
+        if (from === 5 && scroller.scrollTop <= 1) contact.deckTurn = -1;
+      }
+    }
     const arrow = event.target.closest('.j-page-links a[href]');
     if (arrow && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       contact.arrow = {
@@ -71,7 +88,13 @@ export function listenForChapterSwipes(
       // Some engines stop sending cancellable moves after a sideways
       // start. Only continue if CSS already ruled out vertical panning.
       if (!event.cancelable && getComputedStyle(page).touchAction !== 'pan-x pinch-zoom') return reset();
-      if (!contact.arrow && contact.from === 1 && dy > 0) return reset();
+      if (!contact.arrow && contact.from === 1 && dy > 0 && !contact.tallDeck) return reset();
+      if (contact.tallDeck) {
+        const turnDirection = contact.from === 1 ? -1 : 1;
+        // A tall reading surface can scroll natively. Only take ownership
+        // for the deck command when the gesture began at its turn edge.
+        if (dy * turnDirection <= 0 || contact.deckTurn !== (contact.from === 1 ? 1 : -1)) return reset();
+      }
       // Allow scrolling to content below the fold on a short screen.
       // At the bottom, absorb the outward drag so rubber-banding cannot
       // take over a quick reversal or the next press.
@@ -104,6 +127,10 @@ export function listenForChapterSwipes(
     // Just beyond half a tablet arrow. A short swipe should work equally
     // well in both orientations, even if the toolbar changes height.
     if (Math.abs(dy) < swipeDistance || Math.abs(dy) <= Math.abs(held.x - finger.clientX)) return;
+    if (held.deckTurn) {
+      if ((held.deckTurn === 1 && dy <= 0) || (held.deckTurn === -1 && dy >= 0)) return;
+      return step(held.from, held.deckTurn);
+    }
     if (held.from === 5 && dy > 0) return;
     step(held.from, dy > 0 ? 1 : -1);
   }

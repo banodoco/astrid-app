@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode, type ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
@@ -290,33 +290,24 @@ describe('PublicAstridShell route announcements', () => {
     announcements.disconnect();
   });
 
-  it('keeps the launcher opening Agent after scrolling back from Generate', async () => {
+  it('keeps the launcher opening Agent after stepping back from Generate', async () => {
     vi.useRealTimers();
     configureMotionPreference(true);
     const { container } = render(<PublicAstridShell />);
     const page = screen.getByRole('main');
     const thread = container.querySelector('.j-thread');
-    container.querySelectorAll('.j-chapter, .j-finale').forEach((section, index) => {
-      section.getBoundingClientRect = () => new DOMRect(0, 1000 * (index + 1) - window.scrollY, 800, 1000);
-    });
     const launcher = await screen.findByRole('button', { name: 'Open Agent' }, { timeout: 4_500 });
-    const scroll = async (position: number, chapter: string) => {
-      vi.stubGlobal('scrollY', position);
-      fireEvent.scroll(window);
-      await waitFor(() => expect(page).toHaveAttribute('data-journey', chapter), { timeout: 4_500 });
-    };
-    try {
-      await scroll(1000, '2');
-      await scroll(0, '1');
-      expect(launcher).toHaveAccessibleName('Open Agent');
-      fireEvent.click(launcher);
-      expect(page).toHaveAttribute('data-audience', 'agent');
-      expect(thread).toHaveAttribute('inert');
-      expect(screen.queryByRole('button', { name: 'All messages' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Minimize conversation' })).toBeEnabled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(page).toHaveAttribute('data-chapter-deck');
+    fireEvent.click(page.querySelector('.j-page-links a:last-of-type')!);
+    expect(page).toHaveAttribute('data-journey', '2');
+    fireEvent.click(page.querySelector('.j-page-links a:first-of-type')!);
+    expect(page).toHaveAttribute('data-journey', '1');
+    expect(launcher).toHaveAccessibleName('Open Agent');
+    fireEvent.click(launcher);
+    expect(page).toHaveAttribute('data-audience', 'agent');
+    expect(thread).toHaveAttribute('inert');
+    expect(screen.queryByRole('button', { name: 'All messages' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Minimize conversation' })).toBeEnabled();
   });
 
   it('switches Agent to App when the receded editor behind the conversation is clicked', async () => {

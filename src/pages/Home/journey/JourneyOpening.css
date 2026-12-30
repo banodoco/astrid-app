@@ -118,6 +118,9 @@
      centre the orange ball has cleared its upper edge. Keep chat close to
      the strip so the legend has a surface underneath it when it opens. */
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
+    .astrid-editor-stage {
+      transition: background-color 240ms ease-out, border-color 240ms ease-out, box-shadow 240ms ease-out;
+    }
     .astrid-surface.astrid-player-surface {
       transition-duration: 850ms, 840ms, 460ms !important;
       transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
@@ -152,8 +155,6 @@
     .j-stack .j-work {
       --wait: 635ms;
       --j-open: 580ms;
-      --dock: -8% 2%;
-      --fold: 0.86 0.92;
     }
   }
 
@@ -183,28 +184,24 @@
     }
   }
   .astrid-public-site[data-journey='1'][data-journey-from] {
+    /* The editor sits in front of the travelling plates. Bring back its
+       paper only once the gallery has gone under the timeline. */
+    .astrid-editor-stage {
+      transition:
+        background-color 330ms ease 335ms,
+        border-color 330ms ease 335ms,
+        box-shadow 330ms ease 335ms;
+    }
     .astrid-preview-transport-outlet {
       transition:
         scale 215ms var(--j-rise) 465ms,
         visibility 0s 465ms;
     }
-    .j-stack .j-work {
-      --j-close: 325ms;
-      --dock: -8% 2%;
-      --fold: 0.86 0.92;
-    }
-    .j-stack .j-agent {
-      --j-close: 290ms;
-    }
-    .j-stack .j-runtime {
-      --j-close: 240ms;
-    }
   }
 }
 
-/* The paper and the wire meet at the orange pin. Draw the wire back
-   first, then gather the whole card into that same point. Reverse the
-   reading order on departure so the first note is the last to leave. */
+/* Release the cables first. Each note clears its nearest screen edge as
+   a single piece, then retraces that path when the editor returns. */
 @media (prefers-reduced-motion: no-preference) {
   /* The travelling avatar occupies this exact socket until the editor
      has settled. Exchange the two discs on a single frame, at full size. */
@@ -218,13 +215,13 @@
     }
   }
   .astrid-public-site[data-journey][data-audience] {
-    --j-note-leave: 265ms;
+    --j-note-leave: 365ms;
     --j-note-home: 330ms;
-    --j-note-step: 27ms;
+    --j-note-step: 38ms;
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-      --j-note-leave: 225ms;
+      --j-note-leave: 300ms;
       --j-note-home: 435ms;
-      --j-note-step: 19ms;
+      --j-note-step: 28ms;
     }
     .astrid-callouts {
       opacity: 1;
@@ -250,12 +247,23 @@
       }
     }
     &:not([data-journey='1']) {
-      --j-note-wait: calc(var(--j-note-leave) + 2 * var(--j-note-step));
+      --j-note-wait: calc(40ms + var(--j-note-leave) + 2 * var(--j-note-step));
       .astrid-callout {
         opacity: var(--j-note-ink, 1);
-        scale: 0;
-        transition: scale var(--j-note-leave) cubic-bezier(0.52, 0, 0.36, 1)
-          calc((2 - var(--order)) * var(--j-note-step));
+        translate: var(--j-note-exit, var(--j-note-edge, 100vw)) 0;
+        transition: translate var(--j-note-leave) cubic-bezier(0.48, 0, 0.54, 1)
+          calc(40ms + (2 - var(--order)) * var(--j-note-step));
+        /* Deep links have no measured pin until the first visit home. */
+        @media (width > 640px) {
+          &:is([data-callout='timeline'], [data-callout='community'], [data-callout='workflows']) {
+            --j-note-edge: -100vw;
+          }
+        }
+        @media (width <= 640px) {
+          &:not([data-callout='timeline'], [data-callout='workflows']) {
+            --j-note-edge: -100vw;
+          }
+        }
       }
       .astrid-callout-connectors g {
         --j-wire-time: 175ms cubic-bezier(0.47, 0, 0.33, 1) calc((2 - var(--order)) * 12ms);
@@ -272,7 +280,8 @@
         --j-note-step: 0ms;
       }
       .astrid-callout {
-        transition: scale 355ms cubic-bezier(0.21, 0.76, 0.28, 1)
+        translate: 0 0;
+        transition: translate 420ms cubic-bezier(0.21, 0.76, 0.28, 1)
           calc(var(--j-note-home) + var(--order) * var(--j-note-step));
       }
       .astrid-callout-connectors g {
@@ -403,34 +412,6 @@
         scale var(--pull-time),
         transform var(--pull-time);
     }
-    .j-stage .j-stack .j-agent {
-      /* Match the centre of the live chat under this skewed plate. */
-      --hinge: center;
-      background: var(--astrid-panel);
-      --wait: 455ms;
-      --j-open: 190ms;
-      --j-close: 175ms;
-    }
-    .j-stack .j-runtime {
-      --wait: 510ms;
-      --j-open: 230ms;
-      --j-close: 180ms;
-    }
-    .j-stack :is(.j-agent, .j-runtime, .j-work) {
-      --shut: inset(-8px);
-      --fold: 0.97 0;
-      --dock: 0 0;
-      --hinge: center top;
-    }
-    .j-stack .j-work {
-      /* Unroll the selected result from the top of the stage. */
-      --fold: 0.96 0.76;
-      --shut: inset(0 0 100% round 14px);
-      --hinge: center top;
-      --wait: 310ms;
-      --j-open: 425ms;
-      --j-close: 205ms;
-    }
   }
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     &[data-audience='agent'] .astrid-surface.astrid-chat-surface {
@@ -440,9 +421,6 @@
     }
     &[data-audience='agent'] .astrid-chat-surface > * {
       scale: 1 2.85;
-    }
-    &[data-journey-settled='false'] .astrid-surface.astrid-timeline-surface {
-      animation: j-reveal-lanes 460ms var(--j-ease) 155ms backwards !important;
     }
   }
 }
@@ -527,12 +505,12 @@
   }
 }
 
-/* The send button sweeps across the typed line. Use the actual, sized
-   request as the orange copy, then tuck the excess paper in on the way up. */
+/* Lift the typed line into the conversation and slide the empty field
+   past the edge of the editor. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] {
     &:has(.j-sending) .astrid-next {
-      animation: j-empty-field 210ms ease-out both;
+      animation: j-empty-field 275ms cubic-bezier(0.4, 0, 0.55, 1) both;
       & span:first-child {
         visibility: hidden;
         transition: visibility 110ms step-end;
@@ -554,9 +532,7 @@
       letter-spacing: -0.012em;
       transition: none;
       transform-origin: center;
-      animation:
-        j-send-request 564ms cubic-bezier(0.39, 0.1, 0.18, 1) 106ms backwards,
-        j-seal-request 112ms cubic-bezier(0.24, 0.56, 0.45, 1) backwards;
+      animation: j-send-request 564ms cubic-bezier(0.39, 0.1, 0.18, 1) 106ms backwards;
       &::before {
         content: '';
         position: absolute;
@@ -570,20 +546,8 @@
   }
 }
 @keyframes j-empty-field {
-  from,
-  55% {
-    clip-path: inset(0 round 12px);
-  }
   to {
-    clip-path: inset(28% 100% 32% 0 round 8px);
-  }
-}
-@keyframes j-seal-request {
-  from {
-    clip-path: inset(3px calc(-1 * var(--j-tail)) 3px calc(100% + var(--j-tail) - 33px) round 8px);
-  }
-  to {
-    clip-path: inset(0 calc(-1 * var(--j-tail)) 0 0 round 12px);
+    translate: -100vw 0;
   }
 }
 @keyframes j-fold-request {

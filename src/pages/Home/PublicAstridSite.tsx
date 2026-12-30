@@ -136,6 +136,10 @@ export function PublicAstridSite() {
     const landing = page === 'home' && returnLink ? document.querySelector<HTMLElement>(returnLink) : null;
     const target = landing ?? document.querySelector<HTMLElement>(page === 'vision' ? '.astrid-vision' : '.astrid-public-site');
     target?.focus({ preventScroll: true });
+    // The phone tour restores a chapter. Its document has no scroll
+    // positions, and reading the sliding room here would measure a frame
+    // of its entrance rather than a destination.
+    if (page === 'home' && document.querySelector('.astrid-public-site[data-chapter-deck]')) return;
     window.scrollTo({ left: 0, top: page === 'vision' ? visionScrollRef.current : homeScrollTarget(saved), behavior: 'instant' });
   }, [page, environment.visible]);
 

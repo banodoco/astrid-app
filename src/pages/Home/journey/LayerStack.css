@@ -320,19 +320,16 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .j-layer-button span,
-  .j-layer-card > :is(.j-layer-title, .j-layer-media) {
-    transition:
-      translate 0.15s ease-in,
-      clip-path 0.15s ease-in;
-    clip-path: inset(-12px -10px -12px -10px);
+  /* Change the example inside the monitor's fixed bezel. Keep its
+     frame in place while the cable connects to the next layer. */
+  .j-layer-card :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
+    transition: translate var(--j-withdraw) ease-in;
   }
-  .j-layer-button[aria-selected='true'] span {
-    translate: 1px 0;
+  .j-stack[data-withdraw='true'] .j-layer-title {
+    translate: 0 calc(-100% - 10px);
   }
-  .j-stack[data-withdraw='true'] .j-layer-card > :is(.j-layer-title, .j-layer-media) {
-    translate: 0 -8px;
-    clip-path: inset(-10px -10px 100% -10px);
+  .j-stack[data-withdraw='true'] :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+    translate: 0 -100%;
   }
   .j-layer-scene,
   .j-layer-view:not([hidden]),
@@ -352,36 +349,38 @@
     }
   }
   @keyframes j-layer-open {
-    from {
-      transform: translateY(14px);
-      clip-path: inset(100% 0 0 round 6px);
-    }
-    to {
-      transform: translateY(0);
-      clip-path: inset(0 round 6px);
-    }
+    from { transform: translateY(100%); }
   }
   /* The Timeline label leads. Let its neighbours follow their cards
      out from the centre. Keyboard focus can expose any label at once. */
   .j-layer-button {
     --tag-delay: 810ms;
+    --tag-away: 0 -105lvh;
     &:nth-child(2), &:nth-child(4) { --tag-delay: 715ms; }
     &:nth-child(3) { --tag-delay: 620ms; }
     @container style(--j-reopen: ready) {
       --tag-delay: 0ms;
     }
     .j-layer-list:not(:focus-within) & span {
-      transition:
-        translate 150ms ease-in,
-        clip-path 315ms var(--j-rise) var(--tag-delay);
-      @starting-style {
-        clip-path: inset(-12px -10px -12px 110%);
-      }
+      transition: translate 395ms var(--j-in) var(--tag-delay);
+      @starting-style { translate: var(--tag-away); }
+    }
+  }
+  .j-layer-button[aria-selected='true'] span {
+    translate: 1px 0;
+  }
+  .j-stage[data-fan] .j-layer-list {
+    /* The legends sit under the opaque plates. The top one needs
+       a little more travel to reach the ruler on a wide stage. */
+    z-index: 0;
+    .j-layer-button {
+      --tag-away: 175% 0;
+      &:nth-child(5) { --tag-away: 175% calc(19 * var(--j-scene, 100cqh) / 100); }
     }
   }
   .j-illustration[data-leaving='true'] .j-layer-list .j-layer-button span {
-    transition: clip-path 175ms ease-in;
-    clip-path: inset(-12px -10px -12px 110%);
+    transition: translate 435ms var(--j-out);
+    translate: var(--tag-away);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -394,22 +393,16 @@
     outline: none;
     background: var(--astrid-panel);
     box-shadow: 0 1px 5px #160a002b;
+    overflow: hidden;
     > * {
-      animation: j-runtime-dock 290ms var(--j-ease) both;
+      translate: 0 400%;
+      transition: translate 290ms var(--j-out);
     }
   }
   .j-stage:has(.j-illustration[data-leaving='true'] .j-runtime) .j-illustration .j-lakes {
-    --wait: 295ms;
-    --j-open: 335ms;
-    --dock: 0 0;
-    --fold: 1;
-    --shut: inset(100% 0 0 round 14px);
-  }
-  @keyframes j-runtime-dock {
-    to {
-      translate: 0 35%;
-      clip-path: inset(0 0 100%);
-    }
+    --wait: 70ms;
+    --j-open: 565ms;
+    background-color: var(--astrid-panel);
   }
 }
 .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='4'] .j-cable:not([data-routing]))

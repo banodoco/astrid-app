@@ -21,20 +21,11 @@ import './JourneyReading.css';
 import './JourneyColumn.css';
 import './JourneyMessenger.css';
 import './LayerStack.css';
+import './JourneyDeck.css';
 
 export { JourneyStage } from './JourneyStage';
 
 const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
-
-function ChapterTag({ tag }: { tag: string }) {
-  const start = tag.lastIndexOf(' ') + 1;
-  return (
-    <>
-      {tag.slice(0, start)}
-      <span className="j-tag-focus">{tag.slice(start)}</span>
-    </>
-  );
-}
 
 function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void }) {
   const page = d.section === 5 ? 4 : d.section;
@@ -61,8 +52,10 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
           aria-label="Chapters"
           data-title={d.reading ? '0' + page + ' / ' + stops[page - 1] : undefined}
           onFocusCapture={(event) => {
-            if (d.section === 5 && event.target.matches(':focus-visible'))
-              document.getElementById(chapterIds[2])?.scrollIntoView?.({ behavior: 'instant' });
+            if (d.section === 5 && event.target.matches(':focus-visible')) {
+              if (event.currentTarget.closest('[data-chapter-deck]')) d.moveChapter(-1);
+              else document.getElementById(chapterIds[2])?.scrollIntoView?.({ behavior: 'instant' });
+            }
           }}
         >
           <div className="j-page-rule" aria-hidden="true">
@@ -72,9 +65,7 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
               accessible label, including when the page becomes a column. */}
           <div className="j-page-index" aria-hidden="true">
             {chapters.map(({ tag }) => (
-              <span key={tag}>
-                <ChapterTag tag={tag} />
-              </span>
+              <span key={tag}>{tag}</span>
             ))}
           </div>
           {onPlayDay && (
@@ -178,9 +169,7 @@ export const JourneyStory = memo(function JourneyStory({
                   }
                 >
                   <div className="j-note">
-                    <div className="j-eyebrow">
-                      <ChapterTag tag={tag} />
-                    </div>
+                    <div className="j-eyebrow">{tag}</div>
                     <h2 id={id + '-title'} tabIndex={-1} aria-label={title + ' ' + accent}>
                       <span>{title} </span>
                       <em>{accent}</em>
@@ -237,7 +226,7 @@ export const JourneyFinale = memo(function JourneyFinale({
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
-        <h2 id="j-vision-title">What if your tools <em>learned from us all?</em></h2>
+        <h2 id="j-vision-title" tabIndex={-1}>What if your tools <em>learned from us all?</em></h2>
         <p>
           We want every layer of Astrid to adapt to how you work, drawing on the best tools and
           techniques shared by the open-source community.

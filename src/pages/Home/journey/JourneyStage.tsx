@@ -277,6 +277,7 @@ export const JourneyStage = memo(function JourneyStage({
       className="j-stage"
       aria-hidden={d.section !== EXTEND}
       data-splice={splice}
+      data-stow-clips={splice === 'generate' && outgoing?.settled ? '' : undefined}
       data-fan={fan || undefined}
       onAnimationEnd={(event) => {
         if (

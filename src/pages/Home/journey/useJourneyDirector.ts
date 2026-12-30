@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { isStackedLayout } from '../publicAstridLayout';
+import { isStackedLayout, STACKED_QUERY } from '../publicAstridLayout';
 import { tapOrigin, withinTap } from '../publicAstridLinks';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
@@ -28,6 +28,7 @@ type Jump = {
   card?: { chapter: Chapter; keyboard: boolean };
   request?: (() => SuggestedRequest) | 'restore';
   smoothHome?: boolean;
+  hold?: boolean;
 };
 type Landing = Jump & {
   section: Section;
@@ -93,6 +94,7 @@ function revealControl(target: HTMLElement) {
     }
     return false;
   }
+  if (target.closest('[data-chapter-deck]')) return false;
   // Bring controls in the desktop column back inside the page margins.
   const style = getComputedStyle(target);
   const top = Math.max(12, parseFloat(style.scrollMarginTop) || 0);
@@ -123,6 +125,7 @@ export function useJourneyDirector(
   const [sends, setSends] = useState(0);
   const current = useRef<Section>(1);
   const chapterMove = useRef<(to: Section, jump?: Jump) => void>();
+  const localChapter = useRef<(to: Chapter) => boolean>();
   // A swipe, a tap and a keyboard activation share the same bounds,
   // history update and landing. Vision has no bar but is a real stop.
   const stepChapter = useCallback((from: Section, direction: -1 | 1) => {
@@ -140,6 +143,8 @@ export function useJourneyDirector(
   // A phone can turn while this tab is asleep. Keep the last measured
   // anchors so the first frame back can map the old reading position.
   const bookmark = useRef<{ tops: number[]; width: number; height: number; lastY: number }>();
+  const deckBookmark = useRef<string>();
+  const readingLineHeight = useRef(0);
   const cachedChapter = useRef<Section>();
   const focused = useRef<HTMLElement | null>(null);
   const countdown = useRef<Countdown | null>(null);
@@ -176,12 +181,19 @@ export function useJourneyDirector(
     let confirmed: Landing | undefined;
     let contactStart: ReturnType<typeof tapOrigin> | undefined;
     const page = root.current;
+    const track = page.querySelector<HTMLElement>('.j-track');
+    const previousDeckHash = deckBookmark.current;
+    deckBookmark.current = undefined;
+    let deck = false;
+    let deckHash = location.hash;
+    let stopSwipes: () => void;
     const pull = reduced ? null : createChapterPull(page, queue);
     let clearRequest: (() => void) | undefined;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const intro = grid?.querySelector<HTMLElement>('.j-intro');
     const wordmark = intro?.querySelector<HTMLElement>('.astrid-brand');
     const home = page.querySelector<HTMLElement>('.j-home-link');
+    let readingLayout = page.hasAttribute('data-reading');
     let pinAt = Infinity;
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function destinationTop({ section, card }: Landing) {
@@ -198,6 +210,7 @@ export function useJourneyDirector(
     }
     function read(timestamp = performance.now()) {
       frame = 0;
+      if (deck) return;
       // The first sample may be a restored page halfway through a chapter.
       const elapsed = lastFrame === undefined ? Infinity : Math.max(8, Math.min(32, timestamp - lastFrame));
       lastFrame = timestamp;
@@ -370,10 +383,7 @@ export function useJourneyDirector(
       const end = box ? box.bottom + y - height : 0;
       const distance = (y - tops[0]) / Math.max(1, end - tops[0]);
       const atPeak = next === 5 && (reduced || distance >= (lookingUp ? 0.9 : 0.98));
-      if (lookingUp !== atPeak) {
-        lookingUp = atPeak;
-        finale.toggleAttribute('data-peak', atPeak);
-      }
+      setPeak(atPeak);
       // When a flick travels a screen in under 240ms, don't start prints,
       // cuts and messages in each chapter it crosses. Leave room for one
       // missed scroll event. The column, wordmark, sky and progress line
@@ -412,7 +422,28 @@ export function useJourneyDirector(
         const offset = next === 1 ? y - heroOverflow : y - tops[next - 2];
         if (offset >= -height * (phone ? 0.10 : 0.17) && offset <= height * 0.10) departure = next;
       }
-      if (next === current.current || passing) {
+      if (passing) {
+        setJourneySky(session, sky);
+        return;
+      }
+
+      // Native scrolling already carries the sticky layers away. Only
+      // compensate for an instant jump between the two adjacent scenes.
+      if (next !== current.current) {
+        if (directed?.turnStart !== undefined && phone) turn?.land(directed.turnStart);
+        else turn?.clear();
+      }
+      enterChapter(next, sky, phone, directed, !!directed);
+    }
+
+    function setPeak(atPeak: boolean) {
+      if (lookingUp === atPeak) return;
+      lookingUp = atPeak;
+      finale.toggleAttribute('data-peak', atPeak);
+    }
+
+    function enterChapter(next: Section, sky: number, phone: boolean, directed?: Jump, immediate = false) {
+      if (next === current.current) {
         setJourneySky(session, sky);
         return;
       }
@@ -428,16 +459,13 @@ export function useJourneyDirector(
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current !== 5 && next === 1;
       const returnFocus = next === 1 && page.querySelector('.j-messenger:focus-within');
-      // Native scrolling already carries the sticky layers away. Only
-      // compensate for an instant jump between the two adjacent scenes.
-      if (directed?.turnStart !== undefined && phone) turn?.land(directed.turnStart);
-      else turn?.clear();
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesLayer(current.current, next);
       // A jump straight to Vision parks the same layer a visit to Extend
       // would show. Returning must not invent a completed Orbit request.
       const chapter = next === 5 ? EXTEND : next;
+      const card = directed?.card;
       const visit = chapter === 1 || opening || card ? undefined : visits.current[chapter];
       current.current = next;
       function enter() {
@@ -447,9 +475,10 @@ export function useJourneyDirector(
         if (!turnPage) {
           // Sending the opening prompt explicitly starts the first tool.
           const animate = chapter !== 1 && !reduced && !pausedRef.current;
-          const start = animate && (visit?.playing ?? true);
+          const start = !directed?.hold && animate && (visit?.playing ?? true);
           const frozen = chapter === EXTEND ? 0 : lastStep[chapter];
-          if (card && next === card.chapter) {
+          if (directed?.hold) setStep(visit?.step ?? frozen);
+          else if (card && next === card.chapter) {
             const agent = page.dataset.audience === 'agent';
             // Both views use the lake. Agent opens the shared beat markers
             // and synced cuts. App opens the orbit and the first trim.
@@ -467,7 +496,7 @@ export function useJourneyDirector(
       // frame, or the browser can repaint the old editor in the new colors.
       // On the way home, change the phone's held request and direction
       // together so its entrance doesn't restart for one frame.
-      if (directed || betweenChapters || foldingBack || returnFocus) flushSync(enter);
+      if (immediate || (!deck && (betweenChapters || foldingBack || returnFocus))) flushSync(enter);
       else enter();
       if (card?.keyboard && next === card.chapter)
         sections[next - 2].querySelector('h2')?.focus({ preventScroll: true });
@@ -477,10 +506,40 @@ export function useJourneyDirector(
       }
       if (request) clearRequest = deliverRequest(page, request, reduced);
     }
+
+    function showDeck(next: Section, jump?: Jump, immediate = false) {
+      const from = current.current;
+      const control = document.activeElement;
+      const transferFocus = immediate && next !== from && (
+        (next === 5 && track?.contains(control) && control?.matches(':focus-visible')) ||
+        (from === 5 && finale.contains(control))
+      );
+      if (next !== from) page.toggleAttribute('data-chapter-turn', immediate);
+      if (next === 5 && next !== from) finale.scrollTop = 0;
+      if (intro) intro.inert = next !== 1;
+      finale.inert = next !== 5;
+      setPeak(next === 5);
+      const progress = (next - 1) / chapterIds.length;
+      const read = progress * 100;
+      if (playhead && lastRead !== read) {
+        playhead.toggleAttribute('data-jump', !reduced && lastRead !== undefined);
+        playhead.style.setProperty('--read', read + '%');
+        lastRead = read;
+      }
+      const sky = reduced ? Number(next === 5) : progress * progress * (3 - 2 * progress);
+      enterChapter(next, sky, true, jump, immediate);
+      if (next === 1 && next !== from && track) track.scrollTop = 0;
+      if (transferFocus) {
+        const heading = sections[next - 2]?.querySelector<HTMLElement>('h2') ?? page;
+        heading.focus({ preventScroll: true });
+      }
+    }
+
     function queue() {
       if (!frame) frame = requestAnimationFrame(read);
     }
     function onScroll() {
+      if (deck) return;
       pull?.moved();
       queue();
     }
@@ -491,7 +550,8 @@ export function useJourneyDirector(
       // pixel. Don't give a fitting opening another native snap stop.
       const excess = gridHeight - window.innerHeight;
       heroOverflow = excess > 1 ? excess : 0;
-      page.toggleAttribute('data-tall-finale', finale.offsetHeight > window.innerHeight + 1);
+      const tallFinale = deck ? finale.scrollHeight > finale.clientHeight + 1 : finale.offsetHeight > window.innerHeight + 1;
+      page.toggleAttribute('data-tall-finale', tallFinale);
       page.toggleAttribute('data-tall-opening', heroOverflow > 0);
       // Free scrolling keeps even an unusually tall introduction reachable.
       page.toggleAttribute('data-long-opening', gridHeight > 2.8 * window.innerHeight);
@@ -501,6 +561,53 @@ export function useJourneyDirector(
       const style = root.current?.style;
       if (style && style.getPropertyValue('--j-hero-overflow') !== offset)
         style.setProperty('--j-hero-overflow', offset);
+    }
+    function syncReadingLayout() {
+      const width = window.innerWidth;
+      const short = width < 275 || (width < 540 && window.innerHeight < 380);
+      const next = isStackedLayout(width) && (short || readingLineHeight.current > 28);
+      if (next === readingLayout) return;
+      readingLayout = next;
+      setReading(next);
+    }
+
+    function syncDeckLayout() {
+      if (!track) return false;
+      syncReadingLayout();
+      const stacked = isStackedLayout();
+      if (!stacked && !deck) return false;
+      syncPinnedEdge();
+      const useDeck = stacked && !readingLayout && !page.hasAttribute('data-long-opening');
+      if (deck === useDeck) return deck;
+
+      deck = useDeck;
+      page.toggleAttribute('data-chapter-deck', deck);
+      // Discard any finger still down across a layout change. A new
+      // contact always has a single owner and a single release handler.
+      stopSwipes?.();
+      stopSwipes = listen();
+      syncPinnedEdge();
+      if (deck) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pull?.cancel();
+        turn?.clear();
+        const pending = landing;
+        landing = confirmed = undefined;
+        page.removeAttribute('data-brand-pinned');
+        deckHash = location.hash;
+        lastRead = undefined;
+        showDeck(pending?.section ?? current.current, pending);
+      } else {
+        finale.inert = false;
+        page.removeAttribute('data-chapter-turn');
+        // The layout changed while this chapter was open. Its logical stop
+        // is the new document anchor, even if the browser preserved y=0.
+        tops = [];
+        desktopStops = [];
+        jumpTo(current.current, {}, false, true);
+      }
+      return true;
     }
     function readBounds(provisional = false, restoring = false) {
       // A width change can reflow the chapter without changing orientation.
@@ -582,6 +689,7 @@ export function useJourneyDirector(
       }
     }
     function measure() {
+      if (syncDeckLayout()) return;
       if (viewportChanged()) pull?.cancel();
       dirty = true;
       // Keep the sticky editor on screen as soon as the anchors move.
@@ -592,6 +700,7 @@ export function useJourneyDirector(
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function interruptLanding(event?: Event) {
+      if (deck) return;
       if (event?.type === 'touchmove' && event.defaultPrevented) return;
       if (event instanceof WheelEvent) pull?.wheel(event, lastY);
       else pull?.cancel();
@@ -642,7 +751,79 @@ export function useJourneyDirector(
       landing = undefined;
       queue();
     }
+    // Narrow desktop windows and trackpads on a tablet have no document
+    // scroll range in the deck. Consume one vertical wheel burst as one
+    // arrow press. Its inertial tail must never turn a second page.
+    let lastWheel = -Infinity;
+    let wheelDistance = 0;
+    let usedWheel = false;
+    function onWheel(event: WheelEvent) {
+      if (!deck) return interruptLanding(event);
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+          Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
+          !(event.target instanceof Element) || !page.contains(event.target) ||
+          event.target.closest('.j-messenger[data-open="true"], .j-copy[tabindex="0"], input, textarea, select, [role="dialog"]')) return;
+      const now = performance.now();
+      if (now - lastWheel > 160 || Math.sign(event.deltaY) !== Math.sign(wheelDistance)) {
+        usedWheel = false;
+        wheelDistance = 0;
+      }
+      lastWheel = now;
+      if (usedWheel) return;
+      const from = current.current;
+      const direction = event.deltaY < 0 ? -1 : 1;
+      wheelDistance += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+      const scroller = from === 1 && page.hasAttribute('data-tall-opening') ? track : from === 5 ? finale : null;
+      if (scroller && (direction < 0 ? scroller.scrollTop > 1 :
+        scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1)) {
+        usedWheel = true;
+        return;
+      }
+      if (Math.abs(wheelDistance) >= 38) {
+        usedWheel = true;
+        stepChapter(from, direction);
+      }
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (!deck) return interruptLanding(event);
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof Element && (
+        (!page.contains(target) && target !== document.body && target !== document.documentElement) ||
+        target.closest('.j-messenger[data-open="true"], input, textarea, select, [contenteditable], [role="slider"], [role="dialog"]')
+      )) return;
+      const from = current.current;
+      if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const to = event.key === 'Home' ? 1 : 5;
+        if (from === to) {
+          if (to === 5) finale.scrollTop = finale.scrollHeight;
+          else if (track) track.scrollTop = 0;
+        } else if (!event.repeat) chapterMove.current?.(to);
+        return;
+      }
+      const paging = event.key === 'PageDown' || event.key === 'PageUp' || event.key === ' ';
+      const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+      if (!paging && !arrow) return;
+      if (event.key === ' ' && target instanceof Element && target.closest('a, button, [role="button"]')) return;
+      event.preventDefault();
+      const direction = event.key === 'PageUp' || event.key === 'ArrowUp' || (event.key === ' ' && event.shiftKey) ? -1 : 1;
+      const scroller = from === 1 && page.hasAttribute('data-tall-opening') ? track : from === 5 ? finale : null;
+      if (scroller) {
+        const remaining = direction < 0 ? scroller.scrollTop : scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+        if (remaining > 1) {
+          scroller.scrollTop += direction * (paging ? scroller.clientHeight * 0.9 : 40);
+          return;
+        }
+      }
+      if (!event.repeat) stepChapter(from, direction);
+    }
     function jumpTo(section: Section, options: Jump, smooth: boolean, initialLoad = false) {
+      if (deck) {
+        showDeck(section, options, !initialLoad);
+        return;
+      }
       pull?.cancel();
       // Another arrow can land cleanly while the first tap's interrupted
       // fling is still pending. Only the newest destination may correct it.
@@ -686,6 +867,10 @@ export function useJourneyDirector(
       pull?.cancel();
       if (!event.persisted || !isStackedLayout()) return;
       const section = current.current;
+      if (deck) {
+        cachedChapter.current = section;
+        return;
+      }
       const top = section === 1 ? 0 : tops[section - 2];
       // Leave a reader between stops at their actual scroll position.
       if (Math.abs(window.scrollY - top) < 1) cachedChapter.current = section;
@@ -700,23 +885,28 @@ export function useJourneyDirector(
       frame = 0;
       jumpTo(section, {}, false, true);
     }
-    function navigate(event?: HashChangeEvent) {
-      if (event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
+    function navigate(event?: HashChangeEvent, roomReturn = false) {
+      if (deck ? location.pathname === '/vision' : event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
       if (event?.newURL && event.newURL !== location.href) return;
-      if (!event && !location.hash) return;
+      if (!event && !roomReturn && !location.hash) return;
       interruptLanding();
       const home = !location.hash || location.hash === '#tour-start';
       const index = sections.findIndex((el) => '#' + el.id === location.hash);
       if (!home && index < 0) return;
       const section = home ? 1 : ((index + 2) as Section);
-      const target = home ? page.querySelector('#tour-start') : sections[index];
-      target?.scrollIntoView?.({ behavior: 'instant' });
+      if (deck) deckHash = location.hash;
+      else {
+        const target = home ? page.querySelector('#tour-start') : sections[index];
+        target?.scrollIntoView?.({ behavior: 'instant' });
+      }
       // Forward restores the example, without replaying the send gesture.
-      const restore = event && history.state?.astridRequest && section === EXTEND;
+      const restore = (event || roomReturn) && history.state?.astridRequest && section === EXTEND;
       jumpTo(section, restore ? { request: 'restore' } : {}, false, !event);
     }
     chapterMove.current = (to, jump = {}) => {
       const from = jump.pressed ?? current.current;
+      if (deck && (from !== current.current || (typeof jump.request === 'function' && page.dataset.audience !== 'agent')))
+        return;
       // Before the scroll has left the opening a second click can still
       // hit the original card. Back must only cross that departure once.
       if (landing?.smooth && landing.section === to && !jump.card?.keyboard && !jump.request) return;
@@ -752,6 +942,7 @@ export function useJourneyDirector(
         // control the local page without a hashchange or a native link.
         if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
       }
+      if (deck) deckHash = location.hash;
       const desktop = !isStackedLayout();
       // A moving chapter bar can travel out from under a follow-up tap
       // between hit testing and touchstart. Land every phone step at once,
@@ -759,8 +950,13 @@ export function useJourneyDirector(
       const smooth = !reduced && desktop && (to === 5 || !!jump.smoothHome || jump.card?.keyboard === false);
       jumpTo(to, jump, smooth);
     };
+    localChapter.current = (to) => {
+      if (!deck) return false;
+      showDeck(to, { hold: true });
+      return true;
+    };
     function swipeOrigin() {
-      if (!isStackedLayout()) return;
+      if (deck || !isStackedLayout()) return;
       const from = landing?.pressed ? landing.section : current.current;
       // Earlier chapters can need native scrolling. In Extend the
       // enlarged text pane keeps its own gestures, even on a short phone.
@@ -768,44 +964,51 @@ export function useJourneyDirector(
       if (from === 1 && heroOverflow && window.scrollY < heroOverflow - 1) return;
       return from;
     }
-    const stopSwipes = listenForChapterSwipes(page, swipeOrigin, stepChapter, () => {
-      // Only an outward swipe needs room to read. A return belongs to
-      // Previous even below the anchor or during a toolbar resize.
-      const box = finale.getBoundingClientRect();
-      return box.height > innerHeight + 1 && box.bottom > innerHeight + 1;
-    }, turn);
-    // Even reading the viewport can force layout during the hero's first
-    // commit. Check for a restored scroll in the first frame instead.
-    // An explicit chapter or a return from Vision needs its bounds now.
-    if (location.hash || current.current !== 1) readBounds(false, rotatedAway);
-    queue();
+    function listen() {
+      if (deck) return listenForChapterSwipes(page, () => current.current, stepChapter);
+      return listenForChapterSwipes(page, swipeOrigin, stepChapter, () => {
+        const box = finale.getBoundingClientRect();
+        return box.height > innerHeight + 1 && box.bottom > innerHeight + 1;
+      }, turn);
+    }
+    syncDeckLayout();
+    if (!deck) {
+      stopSwipes = listen();
+      // Check for a restored scroll in the first frame. An explicit chapter
+      // or a return from Vision needs its bounds on this commit.
+      if (location.hash || current.current !== 1) readBounds(false, rotatedAway);
+      queue();
+    }
     if (initial.current) {
       initial.current = false;
       navigate();
+    } else if (previousDeckHash !== undefined && previousDeckHash !== location.hash) {
+      navigate(undefined, true);
+    } else if (previousDeckHash !== undefined && !deck) {
+      jumpTo(current.current, {}, false, true);
     } else restorePage();
     // Measure one line that is outside both phone layouts. Using the
     // chapter text itself as a probe would cause a resize feedback loop.
-    const line = page.querySelector('.j-home-link');
-    let lineHeight = 0;
     const observer = new ResizeObserver((entries) => {
       // WebKit can deliver empty boxes while styles are still loading.
       // Reading offsetHeight then forces layout inside that same delivery.
       // Wait for the first actual size and keep later resizes synchronous.
       if (!tops.length && entries.every(({ contentRect }) => !contentRect.width && !contentRect.height))
         return;
-      const sample = entries.find(({ target }) => target === line);
-      if (sample?.contentRect.height) lineHeight = sample.contentRect.height;
-      const width = window.innerWidth;
-      const short = width < 275 || (width < 540 && window.innerHeight < 380);
-      setReading(isStackedLayout(width) && (short || lineHeight > 28));
+      const sample = entries.find(({ target }) => target === home);
+      if (sample?.contentRect.height) readingLineHeight.current = sample.contentRect.height;
+      if (!track) syncReadingLayout();
       measure();
     });
-    if (line) observer.observe(line);
+    if (home) observer.observe(home);
     // The pinned edge changes the page height. Watch its inputs only,
     // or WebKit has to deliver the resulting page resize in the same pass.
     if (grid) observer.observe(grid);
     if (intro) observer.observe(intro);
     sections.forEach((section) => observer.observe(section));
+    if (track) Array.from(finale.children).forEach((child) => observer.observe(child));
+    const layout = track ? window.matchMedia?.(STACKED_QUERY) : undefined;
+    layout?.addEventListener?.('change', measure);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', measure);
     window.addEventListener('hashchange', navigate);
@@ -814,16 +1017,23 @@ export function useJourneyDirector(
     window.addEventListener('touchstart', interruptLanding, { passive: true });
     window.addEventListener('touchmove', interruptLanding, { passive: true });
     window.addEventListener('pointerdown', interruptLanding, { passive: true });
-    window.addEventListener('wheel', interruptLanding, { passive: true });
-    window.addEventListener('keydown', interruptLanding);
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('popstate', interruptLanding);
     return () => {
       stopSwipes();
       turn?.clear();
       chapterMove.current = undefined;
-      if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
+      localChapter.current = undefined;
+      if (deck) {
+        deckBookmark.current = deckHash;
+        finale.inert = false;
+        page.removeAttribute('data-chapter-turn');
+      } else if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
+      page.removeAttribute('data-chapter-deck');
       clearRequest?.();
       observer.disconnect();
+      layout?.removeEventListener?.('change', measure);
       pull?.cancel();
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', measure);
@@ -833,8 +1043,8 @@ export function useJourneyDirector(
       window.removeEventListener('touchstart', interruptLanding);
       window.removeEventListener('touchmove', interruptLanding);
       window.removeEventListener('pointerdown', interruptLanding);
-      window.removeEventListener('wheel', interruptLanding);
-      window.removeEventListener('keydown', interruptLanding);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('popstate', interruptLanding);
       cancelAnimationFrame(frame);
       setJourneySky(session, 0);
@@ -992,24 +1202,26 @@ export function useJourneyDirector(
   return useMemo(() => {
     function focusChapter(chapter: Chapter, target: HTMLElement) {
       if (current.current !== chapter) {
+        focused.current = target;
         // A sticky column can leave its last control visible after the
         // next chapter has taken over. Anchor the chapter first, then
         // reveal the control on short screens without advancing past it.
-        root.current?.querySelector('#' + chapterIds[chapter - 2])?.scrollIntoView?.({ behavior: 'instant' });
-        focused.current = target;
-        if (!sharesLayer(current.current, chapter)) {
-          setStep(visits.current[chapter]?.step ?? (chapter === EXTEND ? 0 : lastStep[chapter]));
-          play(false);
-          settle(false);
+        if (!localChapter.current?.(chapter)) {
+          root.current?.querySelector('#' + chapterIds[chapter - 2])?.scrollIntoView?.({ behavior: 'instant' });
+          if (!sharesLayer(current.current, chapter)) {
+            setStep(visits.current[chapter]?.step ?? (chapter === EXTEND ? 0 : lastStep[chapter]));
+            play(false);
+            settle(false);
+          }
+          current.current = chapter;
+          setSection(chapter);
         }
-        current.current = chapter;
-        setSection(chapter);
       }
       revealControl(target);
     }
 
     function replay(chapter: Chapter) {
-      if (current.current !== chapter) {
+      if (current.current !== chapter && !localChapter.current?.(chapter)) {
         current.current = chapter;
         setSection(chapter);
         settle(false);
@@ -1021,7 +1233,7 @@ export function useJourneyDirector(
       play(true);
     }
     function select(index: number) {
-      if (current.current !== EXTEND) {
+      if (current.current !== EXTEND && !localChapter.current?.(EXTEND)) {
         current.current = EXTEND;
         setSection(EXTEND);
         settle(false);

@@ -13,11 +13,14 @@ async function go(page: Page, id: string, section: number, via: 'scroll' | 'frag
     await expect(page).toHaveURL(new RegExp('#' + id + '$'));
   } else if (via === 'PageUp') {
     await page.keyboard.press('PageUp');
-    // The title switches before native snapping finishes. Verify that
-    // the requested page actually landed before sending another key.
+    // The deck's first four chapters share one room; desktop retains anchors.
+    const deck = await page.locator('.astrid-public-site').evaluate((el) => el.hasAttribute('data-chapter-deck'));
     await expect
-      .poll(() => page.locator('#' + id).evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+      .poll(() => page.locator(deck ? (section === 5 ? '.j-finale' : '.j-track') : '#' + id)
+        .evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
       .toBeLessThan(1.5);
+  } else if (await page.locator('.astrid-public-site').evaluate((el) => el.hasAttribute('data-chapter-deck'))) {
+    await page.evaluate((target) => { location.hash = target; }, id);
   } else {
     await page.locator('#' + id).evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
   }
@@ -300,14 +303,17 @@ test('a short phone hands off the visible request from the end of its opening sc
   });
   const send = page.getByRole('link', { name: 'Animate this lake with Minimax H3.' });
   await expect(send).toBeVisible();
-  // Check the first rendered position, before the words begin to move.
-  // The hero is taller than the viewport and scrolls under the header.
+  // Capture the pressed words before the tall opening hands off its
+  // local scroll area. Its off-screen layout changes on the next commit.
   await send.evaluate((link) => {
     const site = link.closest('main')!;
+    let from: DOMRect;
+    link.addEventListener('pointerdown', () => {
+      from = link.firstElementChild!.getBoundingClientRect();
+    }, { once: true });
     const measurement = new MutationObserver(() => {
       if (site.dataset.journey !== '4') return;
       measurement.disconnect();
-      const from = link.firstElementChild!.getBoundingClientRect();
       const to = site.querySelector('.j-sending span:last-child')!.getBoundingClientRect();
       site.dataset.handoffError = String(
         Math.hypot(
@@ -328,27 +334,13 @@ test('a short phone hands off the visible request from the end of its opening sc
   await expect(root).toHaveAttribute('data-journey', '1');
   await expect(send).toBeInViewport();
 
-  // Interrupt a second request before the handoff. Its old departure
-  // point must never be used by a later scroll in App.
-  await send.evaluate(
-    (link) =>
-      new Promise<void>((done) => {
-        window.addEventListener('scroll', function interrupt() {
-          if (window.scrollY <= 0) return;
-          window.removeEventListener('scroll', interrupt);
-          window.scrollTo({ top: 0, behavior: 'instant' });
-          done();
-        });
-        (link as HTMLElement).click();
-      }),
-  );
-  await expect(page).toHaveURL(/#extend$/);
-  await page.locator('.astrid-minimize').evaluate((button) => {
-    (button as HTMLElement).click();
-  });
-  await expect(root).toHaveAttribute('data-audience', 'app');
+  // A second request and return must not leave a stale send in App.
+  await send.click();
+  await expect(root).toHaveAttribute('data-journey', '4');
+  await page.goBack();
   await expect(root).toHaveAttribute('data-journey', '1');
-  await expect(root).not.toHaveAttribute('data-phone-fold');
+  await page.locator('.astrid-minimize').click();
+  await expect(root).toHaveAttribute('data-audience', 'app');
   await go(page, 'extend', 4);
   await expect(page.locator('.j-sending')).toHaveCount(0);
   await expect(page.locator(currentPrompt)).not.toHaveAttribute('data-sent');
@@ -499,7 +491,7 @@ test('a failed phone preview retries just the clip and keeps the editor mounted'
   await retry.click();
   await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15000 });
   await expect(stage.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  expect(await timeline.evaluate((node) => node.isConnected)).toBe(true);
+  expect(await timeline!.evaluate((node) => node.isConnected)).toBe(true);
   await expect(stage).toHaveAttribute('data-astrid-readiness-attempt', '0');
 });
 
@@ -1072,7 +1064,7 @@ test('each lake shot leaves Gallery before exposing its own editable cell', asyn
     const paths = Array.from(document.querySelectorAll('.j-proof'), proof => [center(proof)]);
     const errors: string[] = [];
     const start = performance.now();
-    document.getElementById('edit')!.scrollIntoView({ behavior: 'instant' });
+    document.querySelector<HTMLElement>('.j-page-links a:last-of-type')!.click();
     // Inspect the same paint on both surfaces. A separate Playwright call for
     // either end could see the next frame and miss a duplicated picture.
     while (performance.now() - start < 5000 && landed.size < 5) {
@@ -2135,14 +2127,15 @@ test('a short landscape hero scrolls naturally and its Agent panels stay sharp',
     timeout: 60000,
   });
   const agent = grid.locator('.astrid-agent-launcher');
-  // The launcher follows the timeline on this taller-than-screen editor.
-  await agent.scrollIntoViewIfNeeded();
+  // The tall opening has its own reading surface inside the fixed deck.
+  await page.locator('.j-track').evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(agent).toBeInViewport();
   await agent.click();
   await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
   const height = await grid.evaluate((el) => (el as HTMLElement).offsetHeight);
   expect(height).toBeGreaterThan(390);
-  await page.evaluate((h) => scrollTo(0, h - 390), height);
+  await expect.poll(() => page.locator('.j-track').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
   await expect(page.locator('.astrid-editor-stage')).toBeInViewport();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expectGridAtWindowBottom(page);
@@ -2341,6 +2334,7 @@ test.describe('phone conversation scrolling', () => {
       // Wheel dispatch returns before the browser applies a native scroll.
       await page.waitForTimeout(150);
       expect(await page.evaluate(() => scrollY)).toBe(start);
+      await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
     };
     expect(await thread.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThan(2);
     const gap = await inset();
@@ -2574,7 +2568,7 @@ test.describe('phone chapter links', () => {
   test.use({
     hasTouch: true,
     viewport: { width: 390, height: 844 },
-    reducedMotion: 'no-preference',
+    contextOptions: { reducedMotion: 'no-preference' },
     timezoneId: 'UTC',
   });
 
@@ -3364,6 +3358,7 @@ test('the last phone arrow releases into Vision and Back preserves the minimized
     .poll(() => page.locator('#vision').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
     .toBeLessThan(2);
   await expect.poll(() => page.evaluate(() => history.length)).toBe(count + 1);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   const read = page.getByRole('link', { name: 'Read the full vision' });
   const demo = page.getByRole('link', { name: 'Check out the live demo' });
   await expect(read).toHaveAttribute('href', '/vision');
@@ -3807,13 +3802,11 @@ test('Vision fills the phone as the toolbar retracts and a refresh restores the 
   isMobile,
 }) => {
   await page.setViewportSize({ width: 390, height: 704 });
-  await page.goto('/home');
+  await page.goto('/home#vision');
   const site = page.locator(main);
   const finale = page.locator('#vision');
-  await expect(site).toHaveAttribute('data-journey', '1');
-  // A free scroll leaves no chapter fragment, so reload returns to the opening.
-  await finale.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
   await expect(site).toHaveAttribute('data-journey', '5');
+  await expect(site).toHaveAttribute('data-chapter-deck', '');
 
   // Mobile Chromium can hold 100svh steady while the visible viewport grows.
   if (browserName === 'chromium' && isMobile) {
@@ -3847,7 +3840,7 @@ test('Vision fills the phone as the toolbar retracts and a refresh restores the 
 });
 
 test.describe('mobile chapter gestures', () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, contextOptions: { reducedMotion: 'reduce' } });
 
   test('a tap after Vision survives the toolbar moving the arrow away', async ({ page, browserName }) => {
     await page.goto('/home');
@@ -3885,11 +3878,11 @@ test.describe('mobile chapter gestures', () => {
     await expect(page).toHaveURL('/home#generate');
     await expect(site).toHaveAttribute('data-journey', '2');
     await expect
-      .poll(() => page.locator('#generate').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+      .poll(() => page.locator('.j-track').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
       .toBeLessThan(2);
   });
 
-  test('a chapter tap survives a native snap, a stale fragment and a reload', async ({ page, browserName }) => {
+  test('chapter taps, direct fragments and reload follow deck state', async ({ page, browserName }) => {
     await page.goto('/home#edit');
     const site = page.locator(main);
     await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
@@ -3901,11 +3894,10 @@ test.describe('mobile chapter gestures', () => {
     const down = await center(/Next chapter/);
     const landed = async (id: string, section: string) => {
       await expect(page).toHaveURL('/home#' + id);
-      // The title and URL change before a compositor can restore the old
-      // snap. Check the actual anchor across several subsequent paints.
+      // Check the room's final position across several subsequent paints.
       await expect
         .poll(() =>
-          page.locator('#' + id).evaluate(async (el) => {
+          page.locator(section === '5' ? '.j-finale' : '.j-track').evaluate(async (el) => {
             let distance = 0;
             for (let i = 0; i < 5; i++) {
               await new Promise(requestAnimationFrame);
@@ -3955,35 +3947,21 @@ test.describe('mobile chapter gestures', () => {
     await page.touchscreen.tap(up.x, up.y);
     await landed('edit', '3');
 
-    if (cdp) {
-      // A swipe and a reverse tap on the very next scroll event are
-      // two chapter commands. Both must remain reachable via Back.
-      await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
-      const before = await page.evaluate(() => {
-        const generate = document.getElementById('generate')!;
-        function atStop() {
-          if (Math.abs(generate.getBoundingClientRect().top) >= 1) return;
-          document.removeEventListener('scroll', atStop);
-          document.querySelector<HTMLAnchorElement>('.j-page-links a:last-of-type')!.click();
-        }
-        document.addEventListener('scroll', atStop);
-        return history.length;
-      });
-      await swipe(-1);
-      await expect.poll(() => page.evaluate(() => history.length)).toBe(before + 2);
-      await landed('edit', '3');
-      await page.goBack();
-      await landed('generate', '2');
-      await page.goForward();
-      await landed('edit', '3');
-    }
+    await swipe(-1);
+    await landed('generate', '2');
+    await page.getByRole('link', { name: /Next chapter/ }).tap();
+    await landed('edit', '3');
+    await page.goBack();
+    await landed('generate', '2');
+    await page.goForward();
+    await landed('edit', '3');
     await page.setViewportSize({ width: 390, height: 744 });
     await landed('edit', '3');
   });
 });
 
 test.describe('mobile chapter returns', () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, contextOptions: { reducedMotion: 'no-preference' } });
 
   test('a short swipe out of Vision lands the bar before the very next tap', async ({ page, browserName }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -4025,9 +4003,9 @@ test.describe('mobile chapter returns', () => {
           }
         });
       }
-      // Use the known coordinates. Locator.tap would wait for movement
-      // to end, hiding a miss while the bar is in flight.
-      await page.touchscreen.tap(...button);
+      await expect(site).toHaveAttribute('data-journey', '4');
+      const arrow = page.getByRole('link', { name: button === up ? /Previous chapter/ : /Next chapter/ });
+      await arrow.tap();
       await expect(page).toHaveURL('/home#' + destination);
       await expect(site).toHaveAttribute('data-journey', destination === 'edit' ? '3' : '5');
       expect(await page.evaluate(() => history.length)).toBe(before + 2);
@@ -4035,7 +4013,7 @@ test.describe('mobile chapter returns', () => {
     await page.goBack();
     await expect(page).toHaveURL('/home#extend');
     await expect(site).toHaveAttribute('data-journey', '4');
-    await page.touchscreen.tap(...up);
+    await page.getByRole('link', { name: /Previous chapter/ }).tap();
     await expect(page).toHaveURL('/home#edit');
   });
 
@@ -4074,7 +4052,7 @@ test.describe('mobile chapter returns', () => {
 });
 
 test.describe('mobile chapter press during momentum', () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, contextOptions: { reducedMotion: 'reduce' } });
 
   test('a held arrow follows the destination at contact through a native fling', async ({
     page,

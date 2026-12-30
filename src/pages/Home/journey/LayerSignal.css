@@ -111,20 +111,25 @@
       --j-connect: 790ms;
     }
   }
+  /* Leave the sockets fixed on .j-work. Its sheet can return from
+     any point on the trip without changing the layout of the cable. */
   .j-stack .j-layer-card {
-    transform-origin: inherit;
-    transition:
-      scale 400ms var(--j-rise),
-      rotate 400ms var(--j-rise);
+    --entry: 815ms cubic-bezier(0.49, 0, 0.19, 1) 100ms;
+    @container style(--j-reopen: ready) {
+      --entry: 690ms var(--j-in);
+    }
+    translate: 0 0;
+    scale: 1;
+    transition: translate var(--entry), scale var(--entry);
+    @starting-style {
+      translate: var(--monitor-park, 0 var(--j-above));
+      scale: var(--monitor-depth, 1);
+    }
   }
-  /* Hold the hinge where the reader turned. The outer scale/rotation
-     retracts the sheet without finishing a half-open request. */
   .j-illustration[data-leaving='true'] .j-stack .j-layer-card {
-    scale: 0;
-    rotate: x -63deg;
-    transition:
-      scale 360ms var(--j-ease) 95ms,
-      rotate 315ms ease-in 85ms;
+    --entry: 665ms cubic-bezier(0.42, 0, 0.25, 1);
+    translate: var(--monitor-park, 0 var(--j-above));
+    scale: var(--monitor-depth, 1);
   }
   .j-cable path:first-child {
     stroke-dasharray: 1;
@@ -137,14 +142,14 @@
       transition: stroke-dashoffset 175ms ease-in;
     }
     .j-incoming path:first-child {
-      transition-delay: 380ms;
+      transition-delay: 50ms;
     }
     .j-outgoing :is(circle, polyline, .j-cable-pulse) {
       opacity: 0;
     }
     .j-incoming {
       opacity: 0;
-      transition: opacity 65ms linear 465ms;
+      transition: opacity 65ms linear 165ms;
     }
   }
   @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
@@ -157,34 +162,15 @@
   .j-illustration[data-leaving='true'] .j-stack .j-cable * {
     animation-play-state: paused;
   }
+  /* The orange rim acknowledges contact even on a quick return.
+     Replaying it must never reset the position of the moving sheet. */
   @keyframes j-unfold-example {
-    0% {
-      transform: perspective(860px) rotateX(-69deg) scale(0);
-      animation-timing-function: cubic-bezier(0.25, 0.6, 0.34, 1);
-    }
-    29% {
-      transform: perspective(860px) rotateX(-49deg) scale(0.79, 0.13);
+    35% {
       box-shadow:
-        inset 0 0 0 5px #ff8e43,
+        inset 0 0 0 3px #ff8e43,
         0 1px 14px #ff792b6b;
-      animation-timing-function: cubic-bezier(0.32, 0.1, 0.18, 1);
     }
-    79% {
-      transform: perspective(860px) rotateX(2deg) scale(1, 1.012);
-      box-shadow:
-        inset 0 0 0 1px #ff8e4370,
-        var(--j-shadow);
-      animation-timing-function: ease-in-out;
-    }
-    100% {
-      transform: perspective(860px) rotateX(0) scale(1);
-    }
-  }
-  .j-stack[data-withdraw='true'] .j-layer-card {
-    transform-origin: inherit;
-    scale: 0;
-    rotate: x -56deg;
-    transition: scale var(--j-withdraw) ease-in, rotate var(--j-withdraw) ease-in;
+    100% { box-shadow: var(--j-shadow); }
   }
   .j-stack[data-withdraw='true'] .j-cable {
     path:first-child {
@@ -238,19 +224,6 @@
       animation-name: j-contact;
     }
     .j-stage .j-stack[data-withdraw='true'] {
-      .j-layer-card {
-        scale: 1;
-        rotate: none;
-      }
-      .j-layer-card > .j-layer-media {
-        translate: none;
-        clip-path: none;
-      }
-      :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
-        translate: 0 -4px;
-        clip-path: inset(0 100% 0 0 round 5px);
-        transition: translate 115ms ease-in 115ms, clip-path 115ms ease-in 115ms;
-      }
       .j-cable path:first-child {
         transition-duration: 125ms;
       }
@@ -268,8 +241,8 @@
     38% { opacity: 1; fill: #ffce90; stroke: #fff3d8; }
   }
   @keyframes j-load-example {
-    from { clip-path: inset(0 0 0 100% round 5px); }
-    to { clip-path: inset(0 round 5px); }
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
   }
   /* A second pulse follows the same live cable when the work finishes. */
   [data-live='true'] .j-cable,

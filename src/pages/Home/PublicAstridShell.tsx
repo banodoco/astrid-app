@@ -284,7 +284,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const atHero = journey.section === 1;
   const atFinale = journey.section === 5;
   useEffect(() => {
-    if (!editorRevealed || !window.location.hash) return;
+    if (!editorRevealed || !window.location.hash || mainRef.current?.hasAttribute('data-chapter-deck')) return;
     // WebKit can keep restoring an opening fragment as the editor loads,
     // swallowing the first Page Down. Confirm the current position once,
     // only if the reader is still exactly at the original chapter.
@@ -825,6 +825,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         {routeStatusMessage}
       </div>
       <JourneyContext.Provider value={journey}>
+      <div className="j-rooms">
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
         <div className="j-intro">
@@ -1089,6 +1090,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         copyRef={finaleCopyRef}
         phone={environment.phone}
       />
+      </div>
       </JourneyContext.Provider>
       {/* Mount after the copy so its ref exists when the sky registers
           the reading mask. Editor mutations don't affect this geometry. */}

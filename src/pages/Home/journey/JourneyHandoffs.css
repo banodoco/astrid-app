@@ -11,140 +11,151 @@
   .j-stage .j-illustration {
     animation: j-reverse-ready 0s 720ms forwards;
   }
-  /* The score starts to open before the stack or gallery. It can fold
-     back into the film as soon as its leading edge becomes visible. */
-  .j-stage .j-illustration:has(.j-edit) {
-    animation-delay: 510ms;
+  /* Keep the gallery and score as soon as their leading edges enter.
+     A second turn can now reverse them without remounting either one. */
+  .j-stage .j-illustration:has(.j-edit, .j-tray) {
+    animation-delay: 305ms;
   }
   @keyframes j-reverse-ready {
     to {
       --j-reopen: ready;
     }
   }
-  .j-stack .j-agent {
-    --dock: 3% -72%;
-    --fold: 0.91 0.42;
-    --hinge: center;
-    --shut: inset(0 6% 100% round 8px);
+  /* Leave room for the shadow beyond the edge. The stage is centred
+     on desktop and starts just below the header on a phone. */
+  .j-stage {
+    --j-below: calc(100% + var(--j-margin) + 18svh + 64px);
+    --j-out: cubic-bezier(0.42, 0, 0.48, 1);
+    --j-in: cubic-bezier(0.36, 0.02, 0.21, 1);
+  }
+  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+    .j-stage {
+      /* The opaque sheet covers the bottom of the stage. */
+      --j-below: calc(100% + var(--j-result) + 52px);
+    }
+  }
+  /* These routes also serve direct jumps past the adjacent chapter. */
+  .j-stack :is(.j-agent, .j-runtime) {
+    --park: 0 calc(52svh + 84px);
     --wait: 480ms;
-    --j-close: 380ms;
+    --j-close: 420ms;
   }
   .j-stack .j-runtime {
-    --dock: 5% -114%;
-    --fold: 0.85 0.35;
-    --hinge: center;
-    --shut: inset(0 6% 100% round 8px);
     --wait: 565ms;
-    --j-close: 460ms;
   }
-
-  /* Lift the contact sheet clear before the expanding timeline can
-     cross it. The same edge clears the first picture on the way back. */
+  /* Park the gallery inside the live Source strip. On a phone the
+     monitor is taller than the strip, so recess it just far enough for
+     all four corners to disappear behind the editor's actual surface. */
   .j-tray .j-lakes {
-    --dock: 0 -21%;
-    --fold: 0.94;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 620ms;
-    --j-close: 405ms;
-    --j-open: 540ms;
+    --park: 0 109%;
+    --depth: 0.9;
+    --wait: 320ms;
+    --j-open: 675ms;
+    --j-close: 375ms;
+    --j-out: cubic-bezier(0.35, 0, 0.24, 1);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --park: 0 75%;
+      --depth: 0.4;
+    }
   }
-  .j-edit .j-rhythm {
-    --dock: 0 24%;
-    --fold: 0.82 0.8;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 240ms;
-    --j-open: 930ms;
+  /* The Beat-sync extension always travels in from the right. The
+     score, flags and project stay at their working size throughout. */
+  .j-edit :is(.j-rhythm, .j-project) {
+    --park: calc(50vw + 50% + 56px) 0;
+    --wait: 265ms;
+    --j-open: 1040ms;
+    --j-close: 575ms;
   }
-  .j-edit :is(.j-caption, .j-project) {
-    --dock: 0 -14px;
-    --shut: inset(0 100% 0 0);
-    --wait: 645ms;
-    --j-close: 240ms;
+  .j-edit .j-caption {
+    --park: 0 var(--j-below);
+    --wait: 675ms;
+    --j-open: 520ms;
+    --j-close: 340ms;
   }
 
-  /* Keep these moves above the shared sky colour transition, but leave
-     the Runtime lift into Generate in charge of its own transform. */
+  /* Only cards that pass behind the film change depth. */
   .j-stage
     .j-illustration[data-leaving]
     :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
-    --move: var(--j-open) var(--j-open-ease, var(--j-ease)) var(--wait);
+    --move: var(--j-open) var(--j-in) var(--wait);
     @container style(--j-reopen: ready) {
-      --move: var(--j-open) var(--j-open-ease, var(--j-ease));
+      --move: var(--j-open) var(--j-in);
     }
     transition:
       translate var(--move),
       scale var(--move),
-      clip-path var(--move),
       --j-phase var(--j-duration) steps(4);
-    transform-origin: var(--hinge, center bottom);
     translate: 0 0;
     scale: 1;
-    clip-path: var(--open-tray, inset(-120px round 14px));
     @starting-style {
-      translate: var(--dock, 0 0);
-      scale: var(--fold, 1);
-      clip-path: var(--shut);
+      translate: var(--park);
+      scale: var(--depth, 1);
     }
   }
-  /* The timeline and its caption scroll out of the viewport together. */
   .j-stage
     .j-illustration[data-leaving='true']
     :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
-    --move: var(--j-close) var(--j-ease);
-    translate: var(--dock, 0 0);
-    scale: var(--fold, 1);
-    clip-path: var(--shut);
+    --move: var(--j-close) var(--j-out);
+    translate: var(--park);
+    scale: var(--depth, 1);
   }
 
-  /* The film is the front card. Move the illustration behind the real
-     editor while the cards overlap. The film edge itself hides the score
-     and reveals the lower cards, including halfway through a reversal. */
-  .j-stage[data-fan] {
+  /* The actual editor sits between the plates and the loose prints.
+     Keep that order during reversals and pending-editor replacement. */
+  .j-stage[data-fan],
+  .j-stage:has(.j-lakes) {
     z-index: auto;
+    .j-pending-editor { z-index: 2; }
   }
-  .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) {
+  .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan], + .j-stage .j-lakes) {
     z-index: 2;
-    pointer-events: none;
-
-    /* Its blank chat backing would cover the type on the Agent card.
-       Keep one sheet of paper until the two surfaces coincide. */
-    .astrid-surface.astrid-chat-surface {
-      background: transparent;
-    }
+  }
+  /* The home editor can still have open gaps while its surfaces
+     converge. Keep the parked gallery behind them until they meet. */
+  .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-tray .j-lakes {
+    transition:
+      translate var(--move),
+      scale var(--move),
+      visibility 0s var(--wait),
+      --j-phase var(--j-duration) steps(4);
+    @starting-style { visibility: hidden; }
+  }
+  .j-stage:not([data-splice]) .j-illustration[data-leaving='true'] .j-tray .j-lakes {
+    --wait: var(--j-close);
+    visibility: hidden;
+  }
+  .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) .astrid-surface.astrid-chat-surface {
+    background: transparent;
   }
   .j-stage[data-fan] .j-illustration[data-leaving] {
     &[data-leaving='true'] .j-edit-actors {
       z-index: 3;
-      > * {
-        scale: 0;
-        transform-origin: left top;
-        transition: scale 180ms cubic-bezier(0.5, 0, 0.75, 0.4);
-      }
+      translate: 100vw 0;
+      transition: translate 420ms var(--j-out);
     }
-    .j-rhythm {
-      --hinge: center;
-      --dock: calc(-1 * var(--j-fan-x)) var(--j-score-drop);
-      --fold: 0.26 0.21;
-      --wait: 405ms;
-      --j-close: 570ms;
-      --j-open: 900ms;
-      --shut: inset(-120px round 14px);
+    :is(.j-rhythm, .j-project) {
+      --wait: 275ms;
+    }
+    /* The monitor shares the film's centre until the stack starts
+       spreading. Leave the cable's measuring box in its final place. */
+    .j-stack .j-work {
+      z-index: 1;
+      --monitor-park: -104% 75%;
     }
     /* Each offset is the distance from that plate's resting centre to
        the film's, expressed in heights of the translating card. */
     .j-agent {
       --lift: 115%;
       --spread: 960ms cubic-bezier(0.52, 0, 0.15, 1);
-      z-index: 1;
     }
     .j-runtime {
       --lift: 195%;
       --spread: 1130ms cubic-bezier(0.53, 0, 0.18, 1.035);
     }
     :is(.j-agent, .j-runtime) {
-      --dock: var(--j-fan-x) calc(var(--j-fan-y) - var(--lift));
-      --fold: 0.79;
-      --shut: inset(-120px round 14px);
+      --park: var(--j-fan-x) calc(var(--j-fan-y) - var(--lift));
+      --depth: 0.79;
+      z-index: 1;
       background-color: var(--astrid-panel);
       transition:
         translate var(--spread),
@@ -154,48 +165,11 @@
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       .j-agent { --lift: 136%; }
       .j-runtime { --lift: 261%; }
-      /* In a single column the monitor takes the score's place. Slide
-         the waveform under its own lower edge at full size, keeping the
-         beat markers aligned. Both moves can reverse from any frame. */
-      @container illustration (height >= 270px) and (aspect-ratio < 3/2) {
-        .j-rhythm {
-          --dock: 0 124%;
-          --fold: 1;
-          --shut: inset(0 -32px 100% round 10px);
-          --open-tray: inset(-22px -32px -32px round 10px);
-          --wait: 60ms;
-          --j-close: 325ms;
-          --j-open: 940ms;
-          --j-open-ease: cubic-bezier(0.35, 0, 0.21, 1);
-        }
-        .j-project {
-          --dock: 0 55%;
-          --shut: inset(0 0 100%);
-          --open-tray: inset(0);
-          --wait: 110ms;
-          --j-close: 310ms;
-          --j-open: 495ms;
-          --j-open-ease: cubic-bezier(0.35, 0, 0.21, 1);
-        }
-        /* Keep the cable's measuring box stationary. Only its contents
-           cross the top edge, once the project name has cleared it. */
-        .j-work {
-          clip-path: inset(-28px -44px -48px);
-        }
-        .j-stack .j-layer-card {
-          --away: 0 calc(-100% - 62px);
-          scale: 1;
-          rotate: none;
-          translate: 0 0;
-          transition: translate 615ms cubic-bezier(0.35, 0, 0.2, 1) 90ms;
-          @starting-style { translate: var(--away); }
-        }
-        &[data-leaving='true'] .j-stack .j-layer-card {
-          translate: var(--away);
-          transition: translate 335ms cubic-bezier(0.4, 0, 0.3, 1);
-        }
-        &[data-leaving='true'] .j-stack .j-cable .j-incoming {
-          transition-delay: 50ms;
+      .j-stack .j-work {
+        --monitor-park: 0 105%;
+        @container illustration (width >= 430px) and (aspect-ratio >= 3/2) {
+          --monitor-park: -60% 19%;
+          --monitor-depth: 0.62;
         }
       }
     }
@@ -221,109 +195,54 @@
     }
   }
 
-  /* The status rail separates from the ruler, opening the image tray
-     above it. Clip the tray at its natural size so labels and empty
-     frames never stretch from a one-pixel sliver. Use the same edge
-     through a reversal, even if the opening is only part way through. */
-  :is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
-    .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-lakes {
-    --dock: 0 24px;
-    --fold: 1;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 290ms;
-    --j-open: 625ms;
-    --j-close: 365ms;
-    --j-open-ease: cubic-bezier(0.38, 0.04, 0.24, 1);
-    --open-tray: inset(-22px -36px -44px round 14px);
-    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-      --dock: 0 10px;
-      --wait: 260ms;
-      --j-open: 540ms;
-    }
-  }
-
-  /* Keep the plate still until all five pictures have started lifting.
-     The waveform opens underneath. The edge can turn around as soon as
-     the reader scrolls back, even halfway through the last flight. */
+  /* Wait for the last lift, then slide the empty tray under the
+     expanding timeline. The extension crosses from the right while
+     the pictures land. Both paths reverse from their current frame. */
   .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
-    --closed: inset(0 0 0 100% round 14px);
-    --close: 590ms var(--j-ease);
-    --wipe: 580ms var(--j-ease);
-    z-index: 1;
-    translate: none;
-    scale: none;
-    clip-path: inset(0 round 14px);
-    transition:
-      clip-path var(--wipe),
-      --j-phase var(--j-duration) steps(4);
-    @starting-style {
-      clip-path: var(--closed);
-    }
+    --park: 0 96%;
+    --depth: 0.94;
+    --j-open: 815ms;
+    --j-close: 570ms;
+    --wait: 165ms;
+    background-color: var(--astrid-panel);
   }
-  .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-lakes {
-    --wipe: var(--close);
-    clip-path: var(--closed);
-  }
-  /* Hold the open tray through the first measurement. Closing it while
-     looking for the receiving row flashes the score before the lift. */
   .j-stage[data-splice='edit']:has(.j-source-prints:not([data-skipped])) .j-lakes:has(.j-image:not([data-departed])) {
-    --wipe: 130ms var(--j-rise);
-    clip-path: inset(0 round 14px);
-  }
-  /* Let the gallery uncover the label, then trace the waveform across
-     its time axis while the shots settle. Keep the ticks at full size. */
-  .j-stage[data-splice='edit'] .j-edit .j-rhythm {
-    --dock: 0 8px;
-    --fold: 1;
-    --shut: inset(-20px 100% -30px -20px round 14px);
-    --open-tray: inset(-20px -20px -30px -20px round 14px);
-    --wait: 180ms;
-    --j-open: 1040ms;
-    --j-open-ease: cubic-bezier(0.33, 0.07, 0.23, 1);
-  }
-  /* On Extend → Edit → Generate the score may still be rising from
-     behind the film. Let that move finish under the incoming tray. */
-  .j-stage[data-splice='generate'] .j-illustration[data-leaving] .j-rhythm {
-    --move: 480ms var(--j-ease);
+    --move: 225ms var(--j-in);
     translate: 0 0;
     scale: 1;
-    clip-path: inset(-120px round 14px);
   }
-  .j-stage[data-splice='edit'] .j-edit .j-caption {
-    --wait: 1060ms;
-    --j-open: 365ms;
+  .j-stage[data-splice] .j-edit :is(.j-rhythm, .j-project) {
+    z-index: 1;
+    --wait: 720ms;
+    --j-open: 1080ms;
+    --j-in: cubic-bezier(0.39, 0, 0.24, 1);
   }
-  .astrid-public-site .j-stage[data-splice] .j-illustration .j-lakes {
-    background-color: var(--astrid-panel);
-    box-shadow: none;
+  .j-stage[data-splice] .j-edit .j-caption {
+    --wait: 1030ms;
+    --j-open: 435ms;
   }
-  /* On small screens the video lane rises under the tray. Lift its
-     bottom edge out of the way, leaving the project and score above it. */
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+    .astrid-landing-grid:has(.j-stage[data-splice='edit']):not([data-journey-refit])
+      .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+      transition: transform 765ms var(--j-ease) 565ms !important;
+    }
+  }
+  /* The phone proofs travel in a tighter group. Keep the score with
+     the project name and make room for the first edit above the lane. */
   @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
     .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
-      --closed: inset(0 0 100% round 14px);
-      --close: 430ms cubic-bezier(0.35, 0, 0.33, 1);
+      --park: 0 41%;
+      --depth: 0.75;
+      --j-close: 540ms;
+      --j-open: 760ms;
     }
-    /* Roll the old monitor off the score and introduce its name on
-       the same beat. The status follows the expanding lower edge. */
-    .j-stage[data-splice] .j-edit .j-project {
-      --dock: 0 55%;
-      --shut: inset(0 0 100%);
-      --open-tray: inset(0);
-      --wait: 65ms;
-      --j-open: 440ms;
-      --j-close: 245ms;
+    .j-stage[data-splice] .j-edit :is(.j-project, .j-rhythm) {
+      --wait: 350ms;
+      --j-open: 1060ms;
     }
     .j-stage[data-splice] .j-edit .j-caption {
-      --dock: 0 -12px;
-      --shut: inset(100% 0 0);
-      --open-tray: inset(0);
-      --wait: 420ms;
-      --j-open: 360ms;
-      --j-close: 165ms;
-    }
-    .j-stage[data-splice='generate'] .j-illustration[data-leaving] .j-lakes {
-      --wipe: 580ms cubic-bezier(0.45, 0, 0.22, 1) 110ms;
+      --wait: 535ms;
+      --j-open: 405ms;
     }
     .j-source-prints[data-ready] i[data-flying] {
       filter: none;

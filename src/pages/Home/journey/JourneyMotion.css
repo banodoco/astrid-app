@@ -12,11 +12,12 @@
 }
 @keyframes j-land {
   from {
-    clip-path: inset(0 100% 0 0);
-    translate: -3px 2px;
+    translate: 0 -0.33em;
+    scale: .82;
   }
   to {
-    clip-path: inset(0);
+    translate: 0;
+    scale: 1;
   }
 }
 /* This sprite has a transparent surround. Keep its footprint in the row. */

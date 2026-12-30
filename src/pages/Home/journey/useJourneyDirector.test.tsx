@@ -48,6 +48,134 @@ function advance(ms: number) {
   });
 }
 
+describe('stacked chapter deck', () => {
+  function setupDeck() {
+    const { root, session } = setupDirector(true);
+    const track = document.createElement('div');
+    track.className = 'j-track';
+    const playhead = document.createElement('div');
+    playhead.className = 'j-page-rule';
+    playhead.append(document.createElement('i'));
+    const finale = root.current.querySelector<HTMLElement>('#vision')!;
+    finale.className = 'j-finale';
+    track.append(playhead, ...Array.from(root.current.children).slice(0, -1));
+    root.current.prepend(track);
+    return { root, session, track, playhead: playhead.firstElementChild as HTMLElement, finale };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('scrollTo', vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top)));
+    history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    history.replaceState(null, '', '/');
+  });
+
+  it('resolves even a long swipe once on release and ignores a physical scroll offset', () => {
+    const { root, session, track, playhead, finale } = setupDeck();
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    const touch = (type: string, y: number) => {
+      const finger = { identifier: 1, clientX: 120, clientY: y };
+      track.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        touches: type === 'touchend' ? [] : [finger],
+        changedTouches: [finger],
+      }));
+    };
+
+    expect(root.current.hasAttribute('data-chapter-deck')).toBe(true);
+    expect(finale.inert).toBe(true);
+    act(() => {
+      touch('touchstart', 790);
+      touch('touchmove', 60);
+    });
+    expect(view.result.current.section).toBe(1);
+    expect(location.hash).toBe('');
+    expect(playhead.style.getPropertyValue('--read')).toBe('0%');
+    act(() => touch('touchend', 60));
+    expect(view.result.current.section).toBe(GENERATE);
+    expect(location.hash).toBe('#generate');
+    expect(playhead.style.getPropertyValue('--read')).toBe('25%');
+
+    act(() => {
+      view.result.current.moveChapter(1, 1);
+      vi.stubGlobal('scrollY', 3100);
+      window.dispatchEvent(new Event('scroll'));
+    });
+    advance(128);
+    expect(view.result.current.section).toBe(GENERATE);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(location.hash).toBe('#generate');
+  });
+
+  it('keeps a trackpad flick to one step on narrow screens and ignores zoom and reading gestures', () => {
+    const { root, session, track } = setupDeck();
+    const thread = document.createElement('div');
+    thread.className = 'j-messenger';
+    thread.dataset.open = 'true';
+    track.appendChild(thread);
+    document.body.appendChild(root.current);
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    const wheel = (deltaY: number, target = track, options: WheelEventInit = {}) => {
+      act(() => { target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY, ...options })); });
+    };
+    wheel(100, thread);
+    wheel(90, track, { ctrlKey: true });
+    wheel(50, track, { deltaX: 60 });
+    expect(view.result.current.section).toBe(1);
+    for (const delta of [15, 28, 93, 120, 80, 60, 33, 10]) wheel(delta);
+    expect(view.result.current.section).toBe(GENERATE);
+    wheel(-65);
+    root.current.remove();
+    expect(view.result.current.section).toBe(1);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('opens a fragment directly, restores history and moves between the deck and the desktop anchor', () => {
+    const { root, session, finale } = setupDeck();
+    history.replaceState(null, '', '#vision');
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    expect(view.result.current.section).toBe(5);
+    expect(finale.inert).toBe(false);
+    expect(root.current.hasAttribute('data-chapter-turn')).toBe(false);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    act(() => {
+      history.replaceState(null, '', '#edit');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(view.result.current.section).toBe(EDIT);
+    expect(finale.inert).toBe(true);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.stubGlobal('innerWidth', 1440);
+      window.dispatchEvent(new Event('resize'));
+    });
+    advance(64);
+    expect(root.current.hasAttribute('data-chapter-deck')).toBe(false);
+    expect(finale.inert).toBe(false);
+    expect(view.result.current.section).toBe(EDIT);
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 1200, behavior: 'instant' });
+
+    vi.mocked(scrollTo).mockClear();
+    act(() => {
+      vi.stubGlobal('innerWidth', 820);
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }));
+    });
+    expect(root.current.hasAttribute('data-chapter-deck')).toBe(true);
+    expect(view.result.current.section).toBe(EXTEND);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
 describe('chapter playback time', () => {
   beforeEach(() => {
     vi.useFakeTimers({

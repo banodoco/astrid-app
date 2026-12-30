@@ -10,19 +10,10 @@ test.use({
 async function landed(page: Page, id: string, section: string) {
   await expect(page).toHaveURL(new RegExp('#' + id + '$'));
   await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-journey', section);
-  // The fragment can change before the browser finishes snapping.
-  await expect
-    .poll(() =>
-      page.locator('#' + id).evaluate(async (el) => {
-        let error = 0;
-        for (let frame = 0; frame < 3; frame++) {
-          await new Promise(requestAnimationFrame);
-          error = Math.max(error, Math.abs(el.getBoundingClientRect().top));
-        }
-        return error;
-      }),
-    )
-    .toBeLessThan(2);
+  // Chapter copy shares the first room; only Vision occupies the second.
+  await expect.poll(() => page.locator(section === '5' ? '.j-finale' : '.j-track')
+    .evaluate((el) => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
 }
 
 test('a second contact during a flick back to the hero keeps the next chapter links usable', async ({
@@ -138,6 +129,7 @@ test('a press on the returning chapter bar survives a resize after reading Visio
   // place. A locator would wait for the full-page snapshot to disappear.
   await page.evaluate(() => history.go(-2));
   await page.waitForSelector('.astrid-public-site[data-astrid-lifecycle="active"][data-journey="4"]');
+  await expect.poll(() => site.locator('.j-track').evaluate((el) => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
   if (cdp) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await page.setViewportSize({ width: 390, height: 844 });

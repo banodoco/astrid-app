@@ -9,6 +9,7 @@ export type PreviewMediaFailure = Readonly<{
 
 export type PreviewMediaFailurePolicy = Readonly<{
   enabled: boolean;
+  preferNativeVideo?: boolean;
   failure: PreviewMediaFailure | null;
   retryPending: boolean;
   retryTokenFor: (clipId: string, source: string) => number;
@@ -38,9 +39,11 @@ export function previewMediaFailureIdentity(clipId: string, source: string): str
 export function PublicPreviewMediaFailureProvider({
   children,
   enabled,
+  preferNativeVideo = false,
 }: {
   children: ReactNode;
   enabled: boolean;
+  preferNativeVideo?: boolean;
 }) {
   const [failure, setFailure] = useState<PreviewMediaFailure | null>(null);
   const [retryState, setRetryState] = useState<{identity: string; token: number; pending: boolean}>({
@@ -113,6 +116,7 @@ export function PublicPreviewMediaFailureProvider({
 
   const value = useMemo<PreviewMediaFailurePolicy>(() => ({
     enabled,
+    preferNativeVideo,
     failure,
     retryPending: retryState.pending && retryState.identity === failure?.identity,
     retryTokenFor,
@@ -121,7 +125,7 @@ export function PublicPreviewMediaFailureProvider({
     markFrameReady,
     markRetryFailed,
     syncActiveClips,
-  }), [enabled, failure, markFrameReady, markRetryFailed, reportFailure, retry, retryState.identity, retryState.pending, retryTokenFor, syncActiveClips]);
+  }), [enabled, preferNativeVideo, failure, markFrameReady, markRetryFailed, reportFailure, retry, retryState.identity, retryState.pending, retryTokenFor, syncActiveClips]);
 
   return <PreviewMediaFailurePolicyProvider policy={value}>{children}</PreviewMediaFailurePolicyProvider>;
 }

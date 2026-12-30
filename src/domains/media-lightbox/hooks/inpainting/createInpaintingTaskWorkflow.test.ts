@@ -59,4 +59,21 @@ describe('createInpaintingTaskWorkflow', () => {
     })).rejects.toThrow('did not produce a mask');
     expect(mockCreateImageInpaintTask).not.toHaveBeenCalled();
   });
+
+  it.each(['inpaint', 'annotate'] as const)('forwards explicit Edit Images origin for %s separately from params', async (taskType) => {
+    mockCreateImageInpaintTask.mockResolvedValue({ task_id: 'task-1', status: 'pending' });
+    const props = {
+      taskType, media: { id: 'media-1', imageUrl: 'https://example.com/source.png' } as never,
+      selectedProjectId: 'proj-1', toolTypeOverride: 'edit-images', qwenEditModel: 'qwen-edit-2511' as const,
+      inpaintPrompt: 'edit region', inpaintNumGenerations: 1, actualGenerationId: 'gen-1',
+      strokeOverlay: { exportMask: () => 'data:image/png;base64,mask' } as never,
+    };
+    await expect(createInpaintingTaskWorkflow(props)).resolves.toBe('task-1');
+    const [params] = mockCreateImageInpaintTask.mock.calls[0];
+    expect(mockCreateImageInpaintTask.mock.calls[0]).toHaveLength(1);
+    await expect(createInpaintingTaskWorkflow({ ...props, producerOrigin: 'astrid-app.edit-images.v1' })).resolves.toBe('task-1');
+    expect(mockCreateImageInpaintTask).toHaveBeenLastCalledWith(params, { producerOrigin: 'astrid-app.edit-images.v1' });
+    expect(params).not.toHaveProperty('producer_origin');
+    expect(params.edit_kind).toBe(taskType === 'annotate' ? 'annotated_edit' : 'inpaint');
+  });
 });

@@ -375,18 +375,20 @@
    the manifesto's first line wait on a delay, and this page paints its headline
    on the first frame. */
 .astrid-vision-bar > * { animation: astrid-vision-rise 560ms cubic-bezier(.22, .61, .36, 1) backwards; }
-.astrid-vision [data-reveal] {
-  transition:
-    opacity 560ms cubic-bezier(.22, .61, .36, 1) var(--reveal-delay, 0ms),
-    translate 560ms cubic-bezier(.22, .61, .36, 1) var(--reveal-delay, 0ms);
+/* Touch scrolling can advance while WebKit is still preparing the globe.
+   Keep every chapter readable without waiting for an observer callback. */
+@media (min-width: 961px) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .astrid-vision [data-reveal] {
+    transition:
+      opacity 560ms cubic-bezier(.22, .61, .36, 1) var(--reveal-delay, 0ms),
+      translate 560ms cubic-bezier(.22, .61, .36, 1) var(--reveal-delay, 0ms);
+  }
+  .astrid-vision [data-reveal]:not([data-shown]) { opacity: 0; translate: 0 14px; }
 }
-.astrid-vision [data-reveal]:not([data-shown]) { opacity: 0; translate: 0 14px; }
 @media (prefers-reduced-motion: reduce) {
   .astrid-vision-bar > *,
   .astrid-vision-part-body { animation: none; }
   .astrid-vision-part h3 svg { transition: none; }
-  .astrid-vision [data-reveal] { transition: none; }
-  .astrid-vision [data-reveal]:not([data-shown]) { opacity: 1; translate: 0 0; }
 }
 
 /* The home page's sky sits behind Vision too, and the page follows it through twilight with the same

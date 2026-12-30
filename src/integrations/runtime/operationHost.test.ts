@@ -5,6 +5,7 @@ import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from './
 import { acceptedCommit } from './__tests__/timelineCommitFixture.ts';
 import { RuntimeOperationHost } from './operationHost.ts';
 import { setRuntimeOrigin } from './connection.ts';
+import { withoutExpectedAuthority } from '@/test/fakeWorkspaceRuntime.ts';
 
 vi.mock('./client.ts', async (original) => ({
   ...await original<typeof import('./client.ts')>(),
@@ -30,14 +31,15 @@ function reply(value: unknown, status = 200): Response {
 }
 function fixture() {
   let nextHandle = 0;
-  const health: Record<string, unknown> = { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId };
+  const health: Record<string, unknown> = { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId, runtime_session_id: `${launch.runtimeInstanceId}-session` };
   const handshake: Record<string, unknown> = { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
     actor_id: launch.actorId, realm_id: launch.realmId, scopes: [...RUNTIME_CLIENT_SCOPES], capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] };
   const calls: { path: string; options: RequestInit }[] = [];
   let intercept: ((path: string, options: RequestInit, response: Response) => Response | Promise<Response>) | undefined;
   let data: unknown = { task_id: 'task', items: [], next_cursor: null };
   const fetchImpl = vi.fn(async (url: RequestInfo | URL, options: RequestInit = {}) => {
-    const path = String(url);
+    // The vendored client binds authority-owned reads with `expected_authority`; compare the path without it.
+    const path = withoutExpectedAuthority(String(url));
     calls.push({ path, options });
     let response: Response;
     if (path === O) response = options.method === 'POST'

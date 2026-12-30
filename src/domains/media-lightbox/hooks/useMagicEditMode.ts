@@ -8,6 +8,7 @@ import { getGenerationId } from '@/shared/lib/media/mediaTypeHelpers';
 import type { BrushStroke } from './inpainting/types';
 import { useTaskPlaceholder } from '@/shared/hooks/tasks/useTaskPlaceholder';
 import { createBoundedImageEditTask } from '@/shared/lib/tasks/imageEditing/imageInpaint';
+import type { RuntimeTaskSpec } from '@/shared/lib/taskCreation/types';
 
 interface UseMagicEditModeParams {
   media: GenerationRow;
@@ -23,6 +24,7 @@ interface UseMagicEditModeParams {
   sourceUrlForTasks: string;
   imageDimensions: { width: number; height: number } | null;
   toolTypeOverride?: string;
+  producerOrigin?: RuntimeTaskSpec['producer_origin'];
   // Variant tracking - when editing from a non-primary variant
   activeVariantId?: string | null;
   activeVariantLocation?: string | null;
@@ -71,6 +73,7 @@ export const useMagicEditMode = ({
   sourceUrlForTasks,
   imageDimensions,
   toolTypeOverride,
+  producerOrigin,
   activeVariantId,
   activeVariantLocation,
   createAsGeneration,
@@ -180,6 +183,7 @@ export const useMagicEditMode = ({
               qwenEditModel: qwenEditModel || '',
               basedOn: actualGenerationId ?? undefined,
               sourceVariantId: activeVariantId,
+              ...(producerOrigin === undefined ? {} : { producerOrigin }),
             });
           },
           onSuccess: async () => {
@@ -200,6 +204,7 @@ export const useMagicEditMode = ({
     editModeLoras,
     imageDimensions,
     toolTypeOverride,
+    producerOrigin,
     createAsGeneration,
     advancedSettings,
     inpaintNumGenerations,

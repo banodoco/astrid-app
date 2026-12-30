@@ -1,3 +1,6 @@
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
+import type { PublishedGenerationHistory } from '@/integrations/runtime/client';
+
 /**
  * The one settings store. Settings are declared in `defineSetting`, read and written through `useSetting`, and kept
  * in the Runtime's per-user app-state (one record per group: `ui.panes`, `ui.timeline.<id>`, `ext.<extension>`).
@@ -22,6 +25,10 @@ export interface SettingRef<T = unknown> {
   readonly mirrorKey?: string;
   readonly debounceMs?: number;
   readonly device?: boolean;
+  readonly scope?: 'project' | 'draft' | 'boot';
+  readonly scopeId?: string;
+  /** Private preferences require a verified owner before any cache or Runtime access. */
+  readonly ownerBound?: boolean;
 }
 
 export interface AppStateRecord {
@@ -30,8 +37,34 @@ export interface AppStateRecord {
 }
 
 export interface AppStateApi {
-  get(key: string): Promise<AppStateRecord>;
-  put(key: string, content: Record<string, unknown>, expectedVersion: number): Promise<AppStateRecord>;
+  get(key: string, expectedAuthority?: AppStateAuthority): Promise<AppStateRecord>;
+  put(key: string, content: Record<string, unknown>, expectedVersion: number, expectedAuthority?: AppStateAuthority): Promise<AppStateRecord>;
+  authority?(): Promise<Readonly<AppStateAuthority>>;
+  getProjectSettings?(projectId: string, expectedAuthority: AppStateAuthority): Promise<AppStateRecord>;
+  putProjectSettings?(projectId: string, content: Record<string, unknown>, expectedVersion: number, expectedAuthority: AppStateAuthority): Promise<AppStateRecord>;
+  history?(projectId: string, expectedAuthority: AppStateAuthority): Promise<PublishedGenerationHistory>;
+}
+
+export interface SettingState<T> {
+  status: 'loading' | 'unavailable' | 'ready';
+  present: boolean;
+  value: T;
+  authority: Readonly<AppStateAuthority> | null;
+}
+
+export function sameSettingsAuthority(a: AppStateAuthority | null, b: AppStateAuthority | null): boolean {
+  return a === b || (!!a && !!b && a.actor_id === b.actor_id && a.realm_id === b.realm_id
+    && a.runtime_instance_id === b.runtime_instance_id && a.runtime_session_id === b.runtime_session_id);
+}
+
+/** A user choice in a project is private app-state, not a shared project document. */
+export function toolPreferencesRef<T extends object>(toolId: string, projectId?: string | null): SettingRef<Partial<T> | undefined> {
+  return { group: `preferences:${JSON.stringify([toolId, projectId ?? null])}`, field: 'settings',
+    default: undefined, validate: value => !!value && typeof value === 'object' && !Array.isArray(value), ownerBound: true };
+}
+
+function boundRef(ref: SettingRef): boolean {
+  return ref.ownerBound === true || ref.scope === 'project' || ref.scope === 'draft';
 }
 
 export interface SettingsStoreOptions {
@@ -80,6 +113,10 @@ interface Group {
   flushAgain: boolean;
   /** The Runtime refused the pending changes (too large, or a 4xx): nothing more is sent until the next change. */
   blocked: boolean;
+  authority?: Readonly<AppStateAuthority>;
+  scope?: SettingRef['scope'];
+  scopeId?: string;
+  snapshotKey: string | null;
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -109,6 +146,12 @@ export class SettingsStore {
   private detach: (() => void) | null = null;
   private connected: boolean;
   private readonly isNavigating: () => boolean;
+  private owner: Readonly<AppStateAuthority> | null = null;
+  private ownerStatus: 'idle' | 'loading' | 'ready' | 'unavailable' = 'idle';
+  private ownerLoading: Promise<void> | null = null;
+  private ownerRequested = false;
+  private readonly ownerListeners = new Set<() => void>();
+  private disposed = false;
 
   constructor(options: SettingsStoreOptions) {
     this.api = options.api;
@@ -120,8 +163,9 @@ export class SettingsStore {
   // -- reading -------------------------------------------------------------------------------------------------
 
   get<T>(ref: SettingRef<T>): T {
-    if (ref.device) return this.getDevice(ref);
-    const g = this.group(ref.group);
+    if (ref.device || ref.scope === 'boot') return this.getDevice(ref);
+    const g = this.groupForRef(ref);
+    if (!g) return ref.default;
     this.register(g, ref);
     this.ensureLoaded(g);
     const stored = g.content[ref.field];
@@ -146,8 +190,9 @@ export class SettingsStore {
   // -- writing -------------------------------------------------------------------------------------------------
 
   set<T>(ref: SettingRef<T>, value: T): void {
-    if (ref.device) { this.setDevice(ref, value); return; }
-    const g = this.group(ref.group);
+    if (ref.device || ref.scope === 'boot') { this.setDevice(ref, value); return; }
+    const g = this.groupForRef(ref);
+    if (!g) throw new Error('Settings owner has not been verified');
     this.register(g, ref);
     if (sameJson(this.get(ref), value) && g.content[ref.field] !== undefined) return;
     this.mutate(g, ref.field, value, ref.debounceMs);
@@ -155,8 +200,9 @@ export class SettingsStore {
 
   /** Deletes a field (extension settings only; declared settings just take their default back by being set to it). */
   remove(ref: SettingRef): void {
-    if (ref.device) { this.removeDevice(ref); return; }
-    const g = this.group(ref.group);
+    if (ref.device || ref.scope === 'boot') { this.removeDevice(ref); return; }
+    const g = this.groupForRef(ref);
+    if (!g) throw new Error('Settings owner has not been verified');
     this.register(g, ref);
     if (g.content[ref.field] === undefined && !g.legacy.has(ref.field)) return;
     this.mutate(g, ref.field, REMOVED, ref.debounceMs);
@@ -176,10 +222,16 @@ export class SettingsStore {
   }
 
   subscribe(ref: SettingRef, listener: () => void): () => void {
-    if (ref.device) {
+    if (ref.device || ref.scope === 'boot') {
       this.deviceListeners.add(listener);
       this.attach();
       return () => { this.deviceListeners.delete(listener); };
+    }
+    if (boundRef(ref)) {
+      this.ownerListeners.add(listener);
+      this.attach();
+      this.get(ref);
+      return () => { this.ownerListeners.delete(listener); };
     }
     const g = this.group(ref.group);
     this.register(g, ref);
@@ -212,10 +264,157 @@ export class SettingsStore {
 
   /** Reads every group again: window focus. */
   async refresh(): Promise<void> {
+    if (this.ownerRequested) await this.resolveOwner(true);
     await Promise.all([...this.groups.values()].map(async (g) => {
       if (g.pending.size > 0) { await this.flushGroup(g); return; }
       await this.load(g);
     }));
+  }
+
+  /** Raw presence is kept separate from defaults, snapshots and an unavailable read. */
+  readSetting<T>(ref: SettingRef<T>): SettingState<T> {
+    const value = this.get(ref);
+    if (ref.device || ref.scope === 'boot') {
+      let present = false;
+      try { present = this.storage?.getItem(ref.field) != null; } catch { /* Device storage may be unavailable. */ }
+      return { value, authority: null, status: 'ready', present };
+    }
+    const g = this.groupForRef(ref);
+    return { value, authority: boundRef(ref) ? this.getAuthority() : null,
+      status: g?.status === 'loaded' ? 'ready'
+        : g?.status === 'unreachable' || this.ownerStatus === 'unavailable' ? 'unavailable' : 'loading',
+      present: !!g && Object.prototype.hasOwnProperty.call(g.content, ref.field) };
+  }
+
+  async loadSetting<T>(ref: SettingRef<T>): Promise<SettingState<T>> {
+    if (ref.device || ref.scope === 'boot') return this.readSetting(ref);
+    if (boundRef(ref)) await this.resolveOwner();
+    const g = this.groupForRef(ref);
+    if (g) {
+      this.register(g, ref);
+      if (g.status !== 'loaded') await this.load(g);
+    }
+    return this.readSetting(ref);
+  }
+
+  /** Capture this tuple in an edit callback; an old callback cannot write into a replacement owner. */
+  getAuthority(): Readonly<AppStateAuthority> | null { return this.ownerStatus === 'ready' ? this.owner : null; }
+
+  setForAuthority<T>(ref: SettingRef<T>, value: T, authority: AppStateAuthority): void {
+    if (!sameSettingsAuthority(this.getAuthority(), authority)) throw new Error('Settings owner changed; edit retained locally');
+    this.set(ref, value);
+  }
+
+  async saveSetting<T>(ref: SettingRef<T>, value: T, authority: AppStateAuthority): Promise<void> {
+    if (ref.device || ref.scope === 'boot') { this.set(ref, value); return; }
+    const state = await this.loadSetting(ref);
+    if (state.status !== 'ready') throw new Error('Settings could not be loaded; draft retained');
+    this.setForAuthority(ref, value, authority);
+    const g = this.groupForRef(ref)!;
+    await this.flushGroup(g);
+    if (!this.isCurrent(g) || g.pending.size || g.status !== 'loaded') throw new Error('Settings save was not acknowledged; draft retained');
+  }
+
+  async loadPublishedHistory(projectId: string): Promise<PublishedGenerationHistory> {
+    await this.resolveOwner();
+    const owner = this.owner;
+    if (!owner || !this.api.history) throw new Error('Generation history is unavailable');
+    try {
+      const history = await this.api.history(projectId, owner);
+      if (!sameSettingsAuthority(owner, this.owner) || !sameSettingsAuthority(owner, history.authority)) {
+        throw new Error('Generation history owner changed');
+      }
+      return history;
+    } catch (error) {
+      if (this.isAuthorityFailure(error)) this.forgetOwner(owner);
+      throw error;
+    }
+  }
+
+  private resolveOwner(refresh = false): Promise<void> {
+    if (this.ownerLoading) return this.ownerLoading;
+    if (!this.connected || this.disposed || this.isNavigating()) return Promise.resolve();
+    if (!refresh && this.ownerStatus !== 'idle') return Promise.resolve();
+    this.ownerStatus = 'loading';
+    this.ownerLoading = (async () => {
+      try {
+        const owner = await this.api.authority?.();
+        if (!owner || Object.keys(owner).length !== 4
+          || [owner.actor_id, owner.realm_id, owner.runtime_instance_id, owner.runtime_session_id]
+            .some(value => typeof value !== 'string' || !value)) throw new Error('Settings authority unavailable');
+        if (this.disposed) return;
+        if (!sameSettingsAuthority(owner, this.owner)) this.owner = Object.freeze({ ...owner });
+        this.ownerStatus = 'ready';
+      } catch {
+        this.owner = null;
+        this.ownerStatus = 'unavailable';
+      }
+    })().finally(() => {
+      this.ownerLoading = null;
+      for (const listener of [...this.ownerListeners]) listener();
+    });
+    if (refresh) for (const listener of [...this.ownerListeners]) listener();
+    return this.ownerLoading;
+  }
+
+  private isAuthorityFailure(error: unknown): boolean {
+    const value = error as { kind?: string; details?: { reason?: string }; message?: string } | null;
+    return value?.kind === 'identity' || /authority|owner changed/i.test(value?.details?.reason ?? value?.message ?? '');
+  }
+
+  private forgetOwner(owner: AppStateAuthority): void {
+    if (!sameSettingsAuthority(this.owner, owner)) return;
+    this.owner = null;
+    this.ownerStatus = 'unavailable';
+    for (const listener of [...this.ownerListeners]) listener();
+  }
+
+  private isCurrent(g: Group): boolean {
+    return !this.disposed && (!g.authority || sameSettingsAuthority(g.authority, this.owner));
+  }
+
+  private groupForRef(ref: SettingRef): Group | null {
+    if (!boundRef(ref)) return this.group(ref.group);
+    this.ownerRequested = true;
+    if (!this.owner || this.ownerStatus !== 'ready') { void this.resolveOwner(); return null; }
+    return this.group(ref.group, ref, this.owner);
+  }
+
+  private readGroup(g: Group): Promise<AppStateRecord> {
+    if (g.scope === 'draft') return draftRecord(g.snapshotKey!, undefined);
+    if (g.scope === 'project') {
+      if (!this.api.getProjectSettings) return Promise.reject(new Error('Project settings unavailable'));
+      return this.api.getProjectSettings(g.scopeId!, g.authority!);
+    }
+    return g.authority ? this.api.get(g.name, g.authority) : this.api.get(g.name);
+  }
+
+  private writeGroup(g: Group, body: Record<string, unknown>): Promise<AppStateRecord> {
+    if (g.scope === 'draft') return draftRecord(g.snapshotKey!, { content: body, version: g.version });
+    if (g.scope === 'project') {
+      if (!this.api.putProjectSettings) return Promise.reject(new Error('Project settings unavailable'));
+      return this.api.putProjectSettings(g.scopeId!, body, g.version, g.authority!);
+    }
+    return g.authority ? this.api.put(g.name, body, g.version, g.authority) : this.api.put(g.name, body, g.version);
+  }
+
+  /** A save receipt can only clear the exact durable draft revision its caller saved. */
+  async acknowledgeDraft(ref: SettingRef, version: number, receipt: { project_id: string }, authority: AppStateAuthority): Promise<boolean> {
+    if (ref.scope !== 'draft' || receipt.project_id !== ref.scopeId || !sameSettingsAuthority(this.owner, authority)) return false;
+    const g = this.groupForRef(ref);
+    if (!g || g.pending.size || g.version !== version) return false;
+    const removed = await deleteDraftRecord(g.snapshotKey!, version);
+    if (removed && this.isCurrent(g) && g.version === version && g.pending.size === 0) {
+      g.version = version + 1;
+      g.server = {};
+      this.rebuild(g);
+    }
+    return removed;
+  }
+
+  draftVersion(ref: SettingRef): number | null {
+    const g = this.groupForRef(ref);
+    return ref.scope === 'draft' && g?.status === 'loaded' && !g.pending.size ? g.version : null;
   }
 
   private ensureLoaded(g: Group): void {
@@ -224,19 +423,22 @@ export class SettingsStore {
 
   private load(g: Group): Promise<void> {
     if (g.loading) return g.loading;
-    if (!this.connected || this.isNavigating()) return Promise.resolve();
+    if (!this.connected || this.isNavigating() || !this.isCurrent(g)) return Promise.resolve();
     g.status = g.status === 'loaded' ? 'loaded' : 'loading';
     g.loading = (async () => {
       try {
-        const record = await this.api.get(g.name);
+        const record = await this.readGroup(g);
+        if (!this.isCurrent(g)) return;
         g.version = record.version;
         g.server = record.content ?? {};
         g.status = 'loaded';
         this.afterServerState(g);
-      } catch {
-        if (g.status !== 'loaded') g.status = 'unreachable';
+      } catch (error) {
+        if (g.authority || g.status !== 'loaded') g.status = 'unreachable';
+        if (g.authority && this.isAuthorityFailure(error)) this.forgetOwner(g.authority);
       } finally {
         g.loading = null;
+        if (g.authority) for (const listener of [...this.ownerListeners]) listener();
       }
     })();
     return g.loading;
@@ -244,7 +446,7 @@ export class SettingsStore {
 
   private flushGroup(g: Group): Promise<void> {
     if (g.timer) { clearTimeout(g.timer); g.timer = null; }
-    if (g.blocked || !this.connected || this.isNavigating()) return Promise.resolve();
+    if (g.blocked || !this.connected || this.isNavigating() || !this.isCurrent(g)) return Promise.resolve();
     // A write already in flight: this call resolves after the changes made meanwhile have been sent too.
     if (g.flushing) { g.flushAgain = true; return g.flushing.then(() => (g.pending.size > 0 ? this.flushGroup(g) : undefined)); }
     // A load in flight may import legacy values: wait for it, then send what it left pending.
@@ -252,7 +454,7 @@ export class SettingsStore {
     g.flushing = (async () => {
       if (g.loading) await g.loading;
       if (g.status !== 'loaded') await this.load(g);
-      if (g.status !== 'loaded') return;
+      if (g.status !== 'loaded' || !this.isCurrent(g)) return;
       for (let attempt = 0; attempt < 4 && g.pending.size > 0; attempt += 1) {
         const sent = new Map(g.pending);
         const body: Record<string, unknown> = { ...g.server };
@@ -265,22 +467,37 @@ export class SettingsStore {
           return;
         }
         try {
-          const record = await this.api.put(g.name, body, g.version);
+          if (!this.isCurrent(g)) return;
+          const record = await this.writeGroup(g, body);
+          if (!this.isCurrent(g)) return;
           g.version = record.version;
           g.server = record.content ?? body;
           for (const [field, value] of sent) if (g.pending.get(field) === value) g.pending.delete(field);
           this.afterServerState(g, false);
           return;
         } catch (error) {
+          if (g.authority && this.isAuthorityFailure(error)) {
+            g.blocked = true;
+            this.forgetOwner(g.authority);
+            return;
+          }
           const status = statusOf(error);
           if (status === 409) {
+            // A recovery slot belongs to one exact revision. A stale tab must retain
+            // its edit locally instead of rebasing it over a newer durable draft.
+            if (g.scope === 'draft') { g.blocked = true; return; }
             // Someone else wrote first: read again and lay only our changed fields back on top.
             try {
-              const record = await this.api.get(g.name);
+              const record = await this.readGroup(g);
+              if (!this.isCurrent(g)) return;
               g.version = record.version;
               g.server = record.content ?? {};
               this.afterServerState(g, false);
-            } catch { g.status = 'unreachable'; return; }
+            } catch (readError) {
+              g.status = 'unreachable';
+              if (g.authority && this.isAuthorityFailure(readError)) this.forgetOwner(g.authority);
+              return;
+            }
             continue;
           }
           if (status !== undefined && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) {
@@ -304,16 +521,21 @@ export class SettingsStore {
 
   // -- state ---------------------------------------------------------------------------------------------------
 
-  private group(name: string): Group {
-    let g = this.groups.get(name);
+  private group(name: string, ref?: SettingRef, authority?: Readonly<AppStateAuthority>): Group {
+    const identity = authority && [authority.realm_id, authority.actor_id, authority.runtime_instance_id, authority.runtime_session_id];
+    const key = authority ? JSON.stringify([identity, name]) : name;
+    let g = this.groups.get(key);
     if (!g) {
       g = {
         name, content: {}, server: {}, version: 0, status: 'idle', pending: new Map(), refs: new Map(), legacy: new Map(),
         legacyGarbage: new Set(), legacyPrefixes: new Set(), listeners: new Set(), timer: null, loading: null,
-        flushing: null, flushAgain: false, blocked: false,
+        flushing: null, flushAgain: false, blocked: false, authority, scope: ref?.scope, scopeId: ref?.scopeId,
+        snapshotKey: ref?.scope === 'draft'
+          ? JSON.stringify([authority!.realm_id, authority!.actor_id, name])
+          : authority ? `astrid.settings.snapshot.v2:${key}` : SNAPSHOT_PREFIX + name,
       };
-      this.restoreSnapshot(g);
-      this.groups.set(name, g);
+      if (g.scope !== 'draft') this.restoreSnapshot(g);
+      this.groups.set(key, g);
     }
     return g;
   }
@@ -322,7 +544,8 @@ export class SettingsStore {
     if (g.refs.has(ref.field)) return;
     g.refs.set(ref.field, ref);
     const legacyKey = ref.legacyKey ?? ref.mirrorKey;
-    if (legacyKey) this.readLegacy(g, ref, legacyKey);
+    // An unowned browser key cannot establish who owns a private preference.
+    if (legacyKey && !g.authority) this.readLegacy(g, ref, legacyKey);
     if (g.status === 'loaded') this.afterServerState(g);
   }
 
@@ -401,7 +624,10 @@ export class SettingsStore {
     g.content = next;
     this.writeSnapshot(g);
     this.mirror(g);
-    if (changed) for (const listener of [...g.listeners]) listener();
+    if (changed) {
+      for (const listener of [...g.listeners]) listener();
+      if (g.authority) for (const listener of [...this.ownerListeners]) listener();
+    }
   }
 
   private mirror(g: Group): void {
@@ -413,7 +639,7 @@ export class SettingsStore {
   }
 
   private restoreSnapshot(g: Group): void {
-    const raw = this.read(SNAPSHOT_PREFIX + g.name);
+    const raw = g.snapshotKey && this.read(g.snapshotKey);
     if (!raw) return;
     try {
       const snapshot = JSON.parse(raw) as { content?: unknown; pending?: unknown; removed?: unknown };
@@ -435,10 +661,11 @@ export class SettingsStore {
   }
 
   private writeSnapshot(g: Group): void {
+    if (g.scope === 'draft' || !g.snapshotKey) return;
     const pending: string[] = [];
     const removed: string[] = [];
     for (const [field, value] of g.pending) (value === REMOVED ? removed : pending).push(field);
-    this.write(SNAPSHOT_PREFIX + g.name, JSON.stringify({ content: g.content, pending, removed }));
+    this.write(g.snapshotKey, JSON.stringify({ content: g.content, pending, removed }));
   }
 
   // -- device settings -----------------------------------------------------------------------------------------
@@ -507,9 +734,66 @@ export class SettingsStore {
 
   /** Stops the window listeners and timers (tests). */
   dispose(): void {
+    this.disposed = true;
     this.detach?.();
     for (const g of this.groups.values()) if (g.timer) clearTimeout(g.timer);
   }
+}
+
+// Drafts are recovery slots, never an outbox. CAS and acknowledgement run in one IndexedDB transaction.
+async function openDrafts(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') throw new Error('IndexedDB draft recovery is unavailable');
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('astrid.settings-drafts', 1);
+    request.addEventListener('upgradeneeded', () => { request.result.createObjectStore('drafts'); });
+    request.addEventListener('success', () => resolve(request.result));
+    request.addEventListener('error', () => reject(request.error));
+  });
+}
+
+async function draftRecord(key: string, write: AppStateRecord | undefined): Promise<AppStateRecord> {
+  const db = await openDrafts();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('drafts', write ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('drafts');
+      const request = store.get(key);
+      let result: AppStateRecord;
+      let failure: Error | undefined;
+      request.addEventListener('success', () => {
+        result = request.result ?? { version: 0, content: null };
+        if (!write) return;
+        if (result.version !== write.version) {
+          failure = Object.assign(new Error('Draft version conflict'), { status: 409 });
+          return;
+        }
+        result = { version: result.version + 1, content: write.content };
+        store.put(result, key);
+      });
+      tx.addEventListener('complete', () => failure ? reject(failure) : resolve(result));
+      tx.addEventListener('abort', () => reject(tx.error ?? new Error('Draft transaction aborted')));
+      tx.addEventListener('error', () => reject(tx.error ?? new Error('Draft transaction failed')));
+    });
+  } finally { db.close(); }
+}
+
+async function deleteDraftRecord(key: string, version: number): Promise<boolean> {
+  const db = await openDrafts();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('drafts', 'readwrite');
+      const store = tx.objectStore('drafts');
+      const request = store.get(key);
+      let removed = false;
+      request.addEventListener('success', () => {
+        // Keep a versioned tombstone so an old receipt cannot match a later recreated slot (ABA).
+        if (request.result?.version === version) { store.put({ version: version + 1, content: null }, key); removed = true; }
+      });
+      tx.addEventListener('complete', () => resolve(removed));
+      tx.addEventListener('abort', () => reject(tx.error ?? new Error('Draft acknowledgement aborted')));
+      tx.addEventListener('error', () => reject(tx.error ?? new Error('Draft acknowledgement failed')));
+    });
+  } finally { db.close(); }
 }
 
 function safeLocalStorage(): Storage | null {

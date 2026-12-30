@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as policy from '../../../config/vite/pairedRoutePolicy';
 import { classifyPairedRoute, forwardHeaders, type PairedService } from '../../../config/vite/pairedRoutePolicy';
+import { WorkspaceClient, type Transport } from '../runtime/generated';
 import generatedClientSource from '../runtime/generated.ts?raw';
 import runtimeClientSource from '../runtime/client.ts?raw';
 
@@ -21,7 +22,9 @@ const productCalls: ReadonlyArray<readonly [string, string, PairedService]> = [
   ['PUT', runtime('/v1/app-state/user/editor-tour'), 'runtime'],
   ['GET', runtime('/v1/projects?limit=50&cursor=c1'), 'runtime'],
   ['POST', runtime('/v1/projects'), 'runtime'],
+  ['GET', runtime('/v1/projects/selection'), 'runtime'], // currentProject: Runtime-owned resume
   ['PUT', runtime('/v1/projects/selection'), 'runtime'], // selectProject: the open project, for terminal agents
+  ['DELETE', runtime('/v1/projects/selection'), 'runtime'], // clearProjectSelection: caller-keyed reset
   ['GET', runtime(`/v1/projects/${P}`), 'runtime'],
   ['PATCH', runtime(`/v1/projects/${P}`), 'runtime'],
   ['GET', runtime(`/v1/projects/${P}/timelines?limit=50`), 'runtime'],
@@ -244,6 +247,46 @@ const malformed: ReadonlyArray<readonly [string, string]> = [
 ];
 
 describe('paired route policy', () => {
+  it.each(prefixes)('passes generated selection restore and caller-keyed reset through both forwarding stages for %s', async prefix => {
+    const resetKey = 'logical-selection-reset';
+    const selection = { actor_id: 'actor-1', scope: 'workspace', project: { project_id: P, realm_id: 'realm-1' } };
+    const requests: Array<{ method: string; path: string; headers: Record<string, string> }> = [];
+    const transport: Transport = async (method, path, headers, body) => {
+      expect(path).toBe('/v1/projects/selection'); // No body or query on either generated operation.
+      expect(body).toBeUndefined();
+      const route = classifyPairedRoute(`${prefix}${path}`, method, headers);
+      expect(route).toEqual({ service: prefix === '/api/runtime' ? 'runtime' : 'astrid', upstreamPath: path, stream: false });
+      const relayed = forwardHeaders({ ...headers, cookie: 'browser-cookie', origin: 'https://app.example', host: 'app.example' });
+      expect(classifyPairedRoute(`${prefix}${path}`, method, relayed)).toEqual(route);
+      requests.push({ method, path: route!.upstreamPath, headers: policy.upstreamRequestHeaders(relayed) });
+      return {
+        status: method === 'DELETE' ? 204 : 200,
+        headers: {},
+        body: method === 'DELETE' ? new Uint8Array() : new TextEncoder().encode(JSON.stringify(selection)),
+      };
+    };
+    const client = new WorkspaceClient(prefix, 'browser-token', transport);
+    await expect(client.currentProject()).resolves.toEqual(selection);
+    await expect(client.clearProjectSelection(resetKey)).resolves.toBeUndefined();
+    expect(requests).toEqual([
+      { method: 'GET', path: '/v1/projects/selection', headers: {} },
+      { method: 'DELETE', path: '/v1/projects/selection', headers: { 'idempotency-key': resetKey } },
+    ]);
+  });
+
+  it.each(prefixes)('keeps selection PUT and literal method/path refusals for %s', prefix => {
+    const path = `${prefix}/v1/projects/selection`;
+    const headers = { 'idempotency-key': 'logical-selection-reset' };
+    expect(classifyPairedRoute(path, 'PUT', headers)?.upstreamPath).toBe('/v1/projects/selection');
+    for (const method of ['HEAD', 'POST', 'PATCH', 'OPTIONS']) {
+      expect(classifyPairedRoute(path, method, headers)).toBeNull();
+      expect(classifyPairedRoute(`${path}?limit=1`, method, headers)).toBeNull();
+    }
+    for (const suffix of [`/v1/projects/${P}`, '/v1/projects/selection/extra', '/v1/projects/selection/']) {
+      expect(classifyPairedRoute(`${prefix}${suffix}`, 'DELETE', headers)).toBeNull();
+    }
+  });
+
   it.each(productCalls)('allows product call %s %s', (method, path, service) => {
     const route = classifyPairedRoute(path, method);
     expect(route?.service).toBe(service);
@@ -341,11 +384,12 @@ describe('paired route policy', () => {
 // from them, so every call the App makes (such as composition-revisions, inspect
 // and /v1/capabilities) must be on the allowlist. Operations come from the
 // generated client (method + path template per `async op(...)`); the ones the App
-// uses are the `this.client.<op>(` calls in the runtime provider/adapter code.
+// uses are the WorkspaceClient calls in AstridRuntimeClient: made directly as
+// `this.client.<op>(`, or on the `client` a session, read or mutation callback receives.
 describe('paired route policy vs the App\'s Workspace v1 calls', () => {
   // AstridRuntimeClient is the one place that owns a WorkspaceClient; the providers
   // (dataProvider.ts etc.) reach the Runtime only through its wrappers.
-  const usedOperations = new Set([...runtimeClientSource.matchAll(/\bthis\.client\.(\w+)\(/g)].map((m) => m[1]));
+  const usedOperations = new Set([...runtimeClientSource.matchAll(/\b(?:this\.)?client\.(\w+)\(/g)].map((m) => m[1]));
 
   /** Source text of a template literal starting after its opening backtick (nested `${ }` aware). */
   const templateAt = (source: string, start: number) => {
@@ -400,11 +444,15 @@ describe('paired route policy vs the App\'s Workspace v1 calls', () => {
 
   // Reached through /api/astrid (nativeEditorConnection.ts:6); the Runtime alias deliberately has no capability catalog.
   const astridOnly = new Set(['listCapabilities']);
+
   // Verified media follows getProjectMediaSelection: both are local Runtime-door reads.
   // Previously getProjectVerifiedMedia fell into pairedCalls, which expected
   // /api/runtime -> runtime and /api/astrid -> astrid; the explicit mapping below
-  // replaces that with refusal through both aliases.
-  const localDoorOnly = new Set(['commitTimeline', 'listTimelineCommits', 'createTimeline', 'getProjectMediaSelection', 'getProjectVerifiedMedia']);
+  // replaces that with refusal through both aliases. Retained document reads
+  // (withRetainedRead: getProjectVerifiedDocument, getProjectVerifiedDocumentObject) are
+  // refused the same way: the relay carries no route for a verified-input read.
+  const localDoorOnly = new Set(['commitTimeline', 'listTimelineCommits', 'createTimeline', 'getProjectMediaSelection', 'getProjectVerifiedMedia',
+    'getProjectVerifiedDocument', 'getProjectVerifiedDocumentObject']);
   const pairedCalls = calls.filter(({ op }) => !localDoorOnly.has(op));
   const localDoorOnlyCalls = calls.filter(({ op }) => localDoorOnly.has(op));
 
@@ -412,14 +460,15 @@ describe('paired route policy vs the App\'s Workspace v1 calls', () => {
     const derived = calls.map(({ method, path }) => `${method} ${path.split('?')[0]}`);
     const id = encodeURIComponent('timeline:id-1');
     const timeline = `/v1/projects/${id}/timelines/${id}`;
-    for (const b1 of [`POST ${timeline}/composition-revisions`, `POST ${timeline}/inspect`, 'GET /v1/capabilities']) {
+    for (const b1 of [`POST ${timeline}/composition-revisions`, `POST ${timeline}/inspect`, 'GET /v1/capabilities',
+      'GET /v1/projects/selection', 'PUT /v1/projects/selection', 'DELETE /v1/projects/selection']) {
       expect(derived).toContain(b1);
     }
     expect(calls.length).toBeGreaterThan(25);
     expect(calls.every(({ path }) => path.startsWith('/v1/') && !path.includes('${'))).toBe(true);
     expect(calls.flatMap((call) => call.headers)).toEqual(expect.arrayContaining(['content-type', 'idempotency-key', 'x-original-name', 'range']));
     expect(new Set(localDoorOnlyCalls.map(({ op }) => op))).toEqual(localDoorOnly);
-    expect(localDoorOnlyCalls).toHaveLength(5);
+    expect(localDoorOnlyCalls).toHaveLength(7);
   });
 
   describe.each(pairedCalls)('$op: $method $path', ({ method, path, op }) => {

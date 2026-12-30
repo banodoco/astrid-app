@@ -132,8 +132,30 @@ if [[ "$CMD" == status ]]; then
   resolve_heads
   say "Release $BRANCH, root $ROOT"
   print_heads
-  print_derived "$STATE/install-manifest.json"
-  [[ ! -d "$APP/.git" ]] || say "App checkout (what the editor serves): $(git -C "$APP" rev-parse --short=12 HEAD) (the Agent and Runtime above are the installed pins)"
+  # state/install-manifest.json is written before the installer runs. Only
+  # the selected version can tell us which manifest was actually installed.
+  if [[ -f "$PROGRAM/current" ]]; then
+    version="$(cat "$PROGRAM/current")"
+    [[ "$version" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || fail 'Invalid installed version pointer.'
+    selected="$PROGRAM/versions/$version/manifest.json"
+    /usr/bin/python3 -I - "$selected" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as stream:
+    manifest = json.load(stream)
+print('[release] Selected Agent:', manifest['agent']['sha'])
+packs = manifest.get('packs', {})
+roots = manifest.get('requested_packs', packs)
+if packs:
+    print('[release] Selected manifest pins (add-ons may be disabled or removed)')
+    for name, pin in sorted(packs.items()):
+        role = 'root' if name in roots else 'add-on'
+        print(f"  {name} ({role}) {pin['repo']}@{pin['commit']} {pin['digest_rule']} {pin['digest']}")
+PY
+    print_derived "$selected"
+  else
+    say 'No installed version is selected.'
+  fi
+  [[ ! -d "$APP/.git" ]] || say "App checkout (what the editor serves): $(git -C "$APP" rev-parse --short=12 HEAD)"
   if saved_ports; then
     if is_running; then running=yes; else running=no; fi
     say "Running: $running. Editor http://127.0.0.1:$APP_PORT/tools/video-editor?connect=1 (ports editor $APP_PORT, proxy $PROXY_PORT, door $DOOR_PORT)"

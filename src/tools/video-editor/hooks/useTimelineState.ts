@@ -35,7 +35,7 @@ import { useRenderState } from '@/tools/video-editor/hooks/useRenderState.ts';
 import { useTimelineHistory } from '@/tools/video-editor/hooks/useTimelineHistory.ts';
 import { useTimelineQueries } from '@/tools/video-editor/hooks/useTimelineQueries.ts';
 import { useTimelineSave } from '@/tools/video-editor/hooks/useTimelineSave.ts';
-import { withTimelineSaveReadiness } from '@/tools/video-editor/lib/timeline-editability.ts';
+import { withTimelineSaveReadiness, type TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import { useTimelineSelection } from '@/tools/video-editor/hooks/useTimelineSelection.ts';
 import {
   createTimelineStore,
@@ -598,6 +598,19 @@ function useTimelinePlaybackContextValue({
   ]);
 }
 
+// Drag and overlay callbacks outlive individual renders. Keep the edit
+// guard in its own scope so they retain only this policy and save handler,
+// never the other handlers from a previous timeline.
+function useGuardedEdit(
+  applyEdit: ReturnType<typeof useTimelineSave>['applyEdit'],
+  editability: TimelineEditability,
+) {
+  return useCallback<typeof applyEdit>((mutation, options) => {
+    if (editability.checkTimeline?.().allowed === false) return;
+    applyEdit(mutation, options);
+  }, [applyEdit, editability]);
+}
+
 export function useTimelineState(services: TimelineHostServiceHooks, initialTimelineData?: TimelineData): UseTimelineStateResult {
   const runtime = useVideoEditorRuntime();
   const runtimeRef = useRef(runtime);
@@ -767,10 +780,7 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     pendingOpsRef,
     isLoading,
   } = save;
-  const applyEdit = useCallback<typeof applySaveEdit>((mutation, options) => {
-    if (timelineEditability.checkTimeline?.().allowed === false) return;
-    applySaveEdit(mutation, options);
-  }, [applySaveEdit, timelineEditability]);
+  const applyEdit = useGuardedEdit(applySaveEdit, timelineEditability);
   const {
     compositionSize,
     trackScaleMap,

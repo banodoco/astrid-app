@@ -1,5 +1,9 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type RefCallback } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { createJourneySession } from './journey/journeyTimeline.ts';
+import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
+import { mixAt } from './journey/journeyTiming.ts';
+import { useJourney } from './journey/JourneyContext.ts';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -13,6 +17,7 @@ import type { PublicAstridExampleBundle } from './publicAstridExample.tsx';
 export interface PublicAstridMountedEditorProps {
   example: PublicAstridExampleBundle;
   audience: 'app' | 'agent';
+  timelineRowHeight?: number;
   attempt: number;
   active?: boolean;
   transportOutlet: HTMLDivElement | null;
@@ -29,6 +34,7 @@ export interface PublicAstridMountedEditorProps {
   preloadConversation: boolean;
   /** The conversation is on screen (Agent, once the editor has been revealed). */
   conversationActive: boolean;
+  conversationHeaderAction?: ReactNode;
   onOpenVerifiedResult: () => void;
 }
 
@@ -76,6 +82,7 @@ class ConversationErrorBoundary extends Component<ConversationErrorBoundaryProps
 export function PublicAstridMountedEditor({
   example,
   audience,
+  timelineRowHeight = 52,
   attempt,
   active = true,
   transportOutlet,
@@ -91,7 +98,10 @@ export function PublicAstridMountedEditor({
   onOpenVerifiedResult,
   preloadConversation,
   conversationActive,
+  conversationHeaderAction,
 }: PublicAstridMountedEditorProps) {
+  const [session] = useState(() => createJourneySession(example));
+  const { section, step } = useJourney();
   const appView = audience === 'app';
   const agentView = audience === 'agent';
   const [conversationRequested, setConversationRequested] = useState(agentView);
@@ -118,9 +128,9 @@ export function PublicAstridMountedEditor({
   const playerContainerRef = useRef<HTMLDivElement>(null);
 
   return (
-    <PublicAstridEditorProvider example={example} previewFailureEnabled={active && appView}>
+    <PublicAstridEditorProvider example={session.example} previewFailureEnabled={active && appView}>
       <PublicAstridInitialSelection />
-      <PublicAstridPlaybackCoordinator audience={audience} active={active} previewRef={previewRef} />
+      <PublicAstridPlaybackCoordinator audience={audience} active={active && section === 1} previewRef={previewRef} />
       <div className="astrid-editor-tilt">
         <div className="astrid-editor-surfaces" data-astrid-editor-root>
           <section
@@ -144,10 +154,15 @@ export function PublicAstridMountedEditor({
           <section
             className="astrid-surface astrid-timeline-surface"
             ref={timelineRef}
+            style={section > 1 ? {
+              '--j-volume': section >= 4 ? mixAt(step).volume : 1,
+              '--j-row-height': `${timelineRowHeight}px`,
+            } as CSSProperties : undefined}
             aria-label="Timeline"
             aria-hidden={!appView}
           >
-            <PublicAstridTimeline active={active} onReady={markTimelineReady} />
+            <JourneyPublisher session={session} />
+            <PublicAstridTimeline active={active} onReady={markTimelineReady} rowHeight={timelineRowHeight} />
           </section>
           <aside
             className="astrid-surface astrid-chat-surface"
@@ -166,6 +181,7 @@ export function PublicAstridMountedEditor({
                     onReady={markConversationReady}
                     onOpenVerifiedResult={onOpenVerifiedResult}
                     active={conversationActive}
+                    headerAction={conversationHeaderAction}
                   />
                 </Suspense>
               </ConversationErrorBoundary>

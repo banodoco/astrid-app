@@ -1,4 +1,5 @@
 import type { GenerationRow } from '@/domains/generation/types';
+import type { RuntimeTaskSpec } from '@/shared/lib/taskCreation/types';
 
 // Import canonical types from single source of truth
 import type { EditAdvancedSettings, EditMode, QwenEditModel } from '../../model/editSettingsTypes';
@@ -47,6 +48,7 @@ export interface UseInpaintingProps {
   selectedProjectId: string | null;
   shotId?: string;
   toolTypeOverride?: string;
+  producerOrigin?: RuntimeTaskSpec['producer_origin'];
   isVideo: boolean;
   imageDimensions: ImageDimensions | null;
   imageContainerRef: React.RefObject<HTMLDivElement | null>;

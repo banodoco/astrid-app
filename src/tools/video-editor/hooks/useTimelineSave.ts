@@ -136,7 +136,7 @@ export function useTimelineSave(
   const headRevisionRef = useRef(initialData?.head);
   const recoveryPendingRef = useRef(false);
   // Includes the asynchronous initial draft check and Retry awaiting an ACK.
-  const recoveryActiveRef = useRef(true);
+  const recoveryActiveRef = useRef(isDataProviderPersistenceEnabled(provider));
   const eventBusRef = useRef(new TimelineEventBus());
   // Recovery Retry performs async read/build work before entering persistence.
   // Canonical reloads must invalidate that work at their shared boundary.

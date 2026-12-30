@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicAstridSite } from './PublicAstridSite';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 
+const previewLoad = vi.hoisted(() => ({ decoded: true }));
 const conversationLoad = vi.hoisted(() => ({ defer: false, ready: null as null | (() => void) }));
 
 vi.mock('./PublicAstridSky.tsx', async (original) => ({
@@ -28,7 +29,7 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       <button onClick={() => setSelection('second')}>Select second clip</button>
       <span data-testid="selection">{selection}</span>
       <div className="astrid-editor-tilt"><div className="astrid-editor-surfaces">
-        <div className="astrid-player-surface" data-astrid-preview-frame-ready="true" />
+        <div className="astrid-player-surface" data-astrid-preview-frame-ready={previewLoad.decoded} />
         <div className="astrid-timeline-surface" />
         <div className="astrid-chat-surface" />
         <div data-astrid-inspector-ready="true" />
@@ -55,9 +56,15 @@ function deferTransitions() {
     let resolve!: () => void;
     let reject!: (error: Error) => void;
     const finished = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
-    const skipTransition = vi.fn();
-    transitions.push({ update, resolve, reject, skipTransition });
-    return { finished, skipTransition };
+    let reveal!: () => void;
+    let cancel!: () => void;
+    const ready = new Promise<void>((ok, fail) => {
+      reveal = ok;
+      cancel = () => fail(new DOMException('Skipped before the first frame', 'AbortError'));
+    });
+    const skipTransition = vi.fn(cancel);
+    transitions.push({ update: () => { update(); reveal(); }, resolve, reject, skipTransition });
+    return { ready, finished, skipTransition };
   }) });
 }
 
@@ -117,7 +124,7 @@ beforeEach(() => {
   queries = new Map();
   motion = false;
   hidden = false;
-  // The App view is explicit; an unqualified home URL intentionally lands in Agent.
+  // Start with an explicit App URL to exercise both audience paths.
   window.history.replaceState(null, '', '/home?experience=app');
   delete (document as Document & { startViewTransition?: unknown }).startViewTransition;
   delete document.documentElement.dataset.astridPageTransition;
@@ -145,6 +152,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  previewLoad.decoded = true;
   conversationLoad.defer = false;
   conversationLoad.ready = null;
   cleanup();
@@ -157,6 +165,22 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
+  it('keeps the journey usable and the hero gated when the video has not decoded', async () => {
+    previewLoad.decoded = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage');
+    expect(stage).toHaveAttribute('data-journey-ready', 'true');
+    expect(stage).toHaveAttribute('data-revealed', 'false');
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(screen.getByText('Still loading the video…')).toBeVisible();
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    await act(async () => {
+      stage!.querySelector('.astrid-player-surface')!.setAttribute('data-astrid-preview-frame-ready', 'true');
+    });
+    expect(stage).toHaveAttribute('data-revealed', 'true');
+    expect(screen.queryByText('Still loading the video…')).toBeNull();
+  });
+
   it('reveals direct Agent entry only after the conversation has mounted', async () => {
     conversationLoad.defer = true;
     window.history.replaceState(null, '', '/home?experience=agent');
@@ -230,21 +254,22 @@ describe('public Site lifecycle and navigation ownership', () => {
     for (const listeners of queries.values()) expect(listeners.size).toBe(0);
   });
 
-  it('rejects deferred audience/page commits and same-destination stale cleanup', async () => {
+  it('restores App immediately on a same-page return and rejects the deferred Vision commit', async () => {
     await mountedHome();
     deferTransitions();
+    const home = document.querySelector('.astrid-public-site');
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    const audience = transitions[0];
+    expect(home).toHaveAttribute('data-audience', 'agent');
+    expect(transitions).toHaveLength(0);
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    const oldVision = transitions[1];
+    const oldVision = transitions[0];
     historyAt('/home?experience=app');
-    const home = transitions[2];
+    expect(home).toHaveAttribute('data-audience', 'app');
+    expect(oldVision.skipTransition).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    const currentVision = transitions[3];
-    await update(audience);
+    const currentVision = transitions[1];
     await update(oldVision);
-    await update(home);
-    expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-audience', 'app');
+    expect(home).toHaveAttribute('data-audience', 'app');
     expect(document.querySelector('.astrid-vision')).toBeNull();
     await finish(oldVision, true);
     expect(document.documentElement.dataset.astridPageTransition).toBe('vision');
@@ -252,21 +277,38 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(document.querySelector('.astrid-vision')).not.toBeNull();
     await finish(currentVision);
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
-    await finish(audience);
-    await finish(home);
     expect(document.title).toBe(PUBLIC_ASTRID_SHARE_PAGES.vision.title);
   });
 
-  it('allows a same-rendered-audience reversal to invalidate a deferred audience request', async () => {
+  it('keeps the active audience clickable without covering the next link in an empty transition', async () => {
     await mountedHome();
     deferTransitions();
-    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    const push = vi.spyOn(window.history, 'pushState');
     fireEvent.click(screen.getByRole('button', { name: 'App' }));
-    await update(transitions[1]);
+    expect(transitions).toHaveLength(0);
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    expect(transitions).toHaveLength(0);
+    expect(push).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
+    expect(transitions).toHaveLength(1);
     await update(transitions[0]);
-    await finish(transitions[0], true);
-    expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-audience', 'app');
+    await finish(transitions[0]);
+    expect(document.querySelector('.astrid-vision')).not.toBeNull();
+  });
+
+  it('handles a second press before the next paint without a document capture', async () => {
+    await mountedHome();
+    deferTransitions();
+    const home = document.querySelector('.astrid-public-site');
+    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    expect(home).toHaveAttribute('data-audience', 'agent');
+    expect(window.location.search).toBe('?experience=agent');
+    fireEvent.click(screen.getByRole('button', { name: 'App' }));
+    expect(home).toHaveAttribute('data-audience', 'app');
     expect(window.location.search).toBe('');
+    expect(transitions).toHaveLength(0);
   });
 
   it('deduplicates Vision links and invalidates pending commits at disposal', async () => {
@@ -325,6 +367,23 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(document.documentElement.dataset.astridPageTransition).toBe('vision');
     expect(document.querySelector('.astrid-vision')).toBeNull();
     // The transition never resolves `finished`, as when the main thread is starved.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(transitions[0].skipTransition).toHaveBeenCalledTimes(1);
+    expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
+    expect(document.querySelector('.astrid-vision')).not.toBeNull();
+  });
+
+  it('retires the page marker even when the transition refuses to be skipped', async () => {
+    await mountedHome();
+    deferTransitions();
+    fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
+    expect(document.documentElement.dataset.astridPageTransition).toBe('vision');
+    // Engines throw InvalidStateError when skipTransition() reaches a
+    // transition that already settled. The bound must still settle the
+    // navigation and take the marker down on its own.
+    transitions[0].skipTransition.mockImplementation(() => {
+      throw new DOMException('The transition has already finished', 'InvalidStateError');
+    });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(transitions[0].skipTransition).toHaveBeenCalledTimes(1);
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
@@ -407,14 +466,14 @@ describe('room scroll snapshot ownership', () => {
     deferTransitions();
     const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('crossfade');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('sheet');
     await update(transitions[0]);
     expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: 'instant' });
     scrollY.mockReturnValue(1500);
     historyAt('/home?experience=app');
     const returning = transitions[1];
     await finish(transitions[0]);
-    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('crossfade');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('sheet');
     await update(returning);
     expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 427, behavior: 'instant' });
     expect(document.querySelector('.astrid-public-site')).toHaveFocus();
@@ -422,25 +481,44 @@ describe('room scroll snapshot ownership', () => {
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition-style');
   });
 
-  it('discards accidental scroll offsets in single-screen Home layouts', async () => {
+  it('leaves same-page hash navigation to the journey director', async () => {
     await mountedHome();
-    const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
-    home.style.setProperty('--astrid-home-single-screen', '1');
-    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
-    fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    historyAt('/home?experience=app');
-    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: 'instant' });
-    expect(home).toHaveFocus();
+    deferTransitions();
+    const chapter = document.getElementById('generate')!;
+    chapter.scrollIntoView = vi.fn();
+    vi.mocked(window.scrollTo).mockClear();
+    historyAt('/home?experience=app#generate');
+    fireEvent(window, new HashChangeEvent('hashchange'));
+    expect(chapter.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+    expect(transitions).toHaveLength(0);
+    expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
-  it('drops saved desktop scroll when Home becomes single-screen while in Vision', async () => {
+  it('restores the visible chapter after rotation even when the URL names an earlier one', async () => {
+    window.history.replaceState(null, '', '/home?experience=app#generate');
     await mountedHome();
     const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
-    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
+    const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(3200);
+    vi.stubGlobal('innerHeight', 800);
+    let spacing = 1000;
+    ['extend', 'generate', 'edit', 'vision'].forEach((id, i) => {
+      vi.spyOn(document.getElementById(id)!, 'getBoundingClientRect').mockImplementation(
+        () => ({ top: (i + 1) * spacing - window.scrollY } as DOMRect));
+    });
+    fireEvent(window, new Event('resize'));
+    await paint();
+    expect(home).toHaveAttribute('data-journey', '4');
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    home.style.setProperty('--astrid-home-single-screen', '1');
-    historyAt('/home?experience=app');
-    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: 'instant' });
+    scroll.mockReturnValue(0);
+    spacing = 700;
+    vi.stubGlobal('innerHeight', 400);
+    const oldURL = window.location.href;
+    const staleAnchor = document.getElementById('generate')!;
+    staleAnchor.scrollIntoView = vi.fn();
+    historyAt('/home?experience=app#generate');
+    fireEvent(window, new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }));
+    expect(staleAnchor.scrollIntoView).not.toHaveBeenCalled();
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 2200, behavior: 'instant' });
     expect(home).toHaveFocus();
   });
 });

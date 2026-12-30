@@ -14,15 +14,13 @@ function arePerfDiagnosticsEnabled() {
     return true;
   }
 
-  if (typeof localStorage !== 'undefined') {
-    try {
-      return localStorage.getItem(PERF_DIAGNOSTICS_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
+  // Reading the `localStorage` property itself throws a SecurityError when storage is blocked,
+  // so the lookup belongs inside the boundary, not before it.
+  try {
+    return localStorage.getItem(PERF_DIAGNOSTICS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
   }
-
-  return false;
 }
 
 const logPerf = (message: string, ...args: unknown[]) => {

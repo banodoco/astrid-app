@@ -1,64 +1,55 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
-import type { Project } from '@/integrations/runtime/generated.ts';
-import { prepareStarterProject, STARTER_PROJECT_INTENT_METADATA } from './prepareStarterProject.ts';
+import { prepareStarterProject, type StarterProjectSelection } from './prepareStarterProject.ts';
+import { BINDING, project, runtimeWorkspace } from './starterRuntimeFixture.ts';
 
-function project(id: string, metadata: Record<string, unknown> = {}): Project {
-  return {
-    project_id: id, realm_id: 'realm', slug: id, name: id, metadata, version: 1,
-    created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
-  };
-}
-
-describe('prepareStarterProject cancellation recovery', () => {
-  it('recovers a committed slow create on retry without creating a second project', async () => {
-    const committed = project('committed-project', { [STARTER_PROJECT_INTENT_METADATA]: 'slow-intent' });
-    const projects: Project[] = [];
-    const timelines = new Map<string, Record<string, unknown>[]>();
-    let resolveCreate!: (value: Project) => void;
-    const createResponse = new Promise<Project>(resolve => { resolveCreate = resolve; });
-    let createStarted!: () => void;
-    const creating = new Promise<void>(resolve => { createStarted = resolve; });
-    const methods = {
-      listProjects: vi.fn(async () => [...projects]),
-      createProject: vi.fn(() => {
-        if (!projects.some(row => row.project_id === committed.project_id)) projects.push(committed);
-        createStarted();
-        return createResponse;
-      }),
-      listTimelines: vi.fn(async (id: string) => timelines.get(id) ?? []),
-      getProject: vi.fn(async (id: string) => projects.find(row => row.project_id === id)!),
-      // Catalog creation installs the canonical bootstrap atomically (createDefaultTimeline.ts).
-      createTimeline: vi.fn(async (id: string, timelineId: string, _key: string, name?: string) => {
-        timelines.set(id, [{ timeline_id: timelineId, head_revision_id: 'head', slug: 'main', name }]);
-        return { data: { timeline_id: timelineId } };
-      }),
-      updateProject: vi.fn(async (id: string, _key: string, _version: number, _name: string | undefined,
-        metadata: Record<string, unknown>) => {
-        const row = projects.find(item => item.project_id === id)!;
-        row.metadata = metadata;
-        return row;
-      }),
-    };
-    const client = methods as unknown as AstridRuntimeClient;
+describe('prepareStarterProject cancellation', () => {
+  it('recovers a committed create whose attempt was aborted, without a second project', async () => {
+    const workspace = runtimeWorkspace();
+    const { client, methods, projects } = workspace;
+    const commit = methods.createProject.getMockImplementation()!;
+    let answer!: () => void;
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    methods.createProject.mockImplementationOnce(async (...args) => {
+      const created = await commit(...args);
+      await answered;
+      return created;
+    });
     const controller = new AbortController();
-    const firstAttempt = prepareStarterProject({ intentId: 'slow-intent', client, signal: controller.signal });
-
-    await creating;
-    expect(methods.createProject).toHaveBeenCalledOnce();
-    expect(projects).toHaveLength(1); // The server committed even though its response is still pending.
+    const first = prepareStarterProject({ client, binding: BINDING, signal: controller.signal });
+    await vi.waitFor(() => expect(projects).toHaveLength(1)); // Committed, though its response is still pending.
     controller.abort();
-    const firstAttemptRejected = expect(firstAttempt).rejects.toThrow();
+    const firstRejected = expect(first).rejects.toThrow();
 
-    const recovered = await prepareStarterProject({ intentId: 'slow-intent', client });
-    resolveCreate(committed);
-    await firstAttemptRejected;
+    const recovered = await prepareStarterProject({ client, binding: BINDING }) as StarterProjectSelection;
+    answer();
+    await firstRejected;
 
-    expect(recovered.projectId).toBe('committed-project');
-    expect(recovered.timelineId).toBeTruthy();
+    expect(recovered).toEqual({ projectId: 'project-1', timelineId: expect.any(String) });
     expect(projects).toHaveLength(1);
     expect(methods.createProject).toHaveBeenCalledOnce();
-    expect(methods.createProject).toHaveBeenCalledWith('My first project', 'astrid-onboarding-project-slow-intent',
-      'my-first-project-slow-int', { aspect_ratio: '16:9', [STARTER_PROJECT_INTENT_METADATA]: 'slow-intent' });
+    // The aborted attempt wrote nothing after its create.
+    expect(methods.createTimeline).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['discovery of an empty workspace', 'listProjects', []],
+    ['discovery of existing projects', 'listProjects', [project('existing')]],
+    ['the selection read', 'currentWorkspaceProjectId', [project('existing')]],
+  ] as const)('writes nothing when aborted during %s', async (_name, method, initial) => {
+    const workspace = runtimeWorkspace([...initial]);
+    const { client, methods } = workspace;
+    const controller = new AbortController();
+    const read = methods[method].getMockImplementation() as () => Promise<never>;
+    methods[method].mockImplementationOnce((async () => {
+      const result = await read();
+      controller.abort();
+      return result;
+    }) as never);
+    const onMutate = vi.fn();
+    await expect(prepareStarterProject({ client, binding: BINDING, signal: controller.signal, onMutate }))
+      .rejects.toThrow(expect.objectContaining({ name: 'AbortError' }));
+    expect(onMutate).not.toHaveBeenCalled();
+    expect(methods.createProject).not.toHaveBeenCalled();
+    expect(methods.createTimeline).not.toHaveBeenCalled();
   });
 });

@@ -37,6 +37,13 @@
  * The `Focused proof` runner writes one JUnit report and prints no test output,
  * so every step states its verdict in an assertion message and the smoke rows
  * are additionally written to REPORT_DIR/p87-03-evidence.xml for the artifact.
+ *
+ * A non-zero render is the one step whose reason lives in a child process, so
+ * the failure branch copies the render command's own captured streams, a
+ * recursive listing of its SAVE_LOOP_ROOT/render-parity-* scratch directory and
+ * the tail of any *.log inside it to REPORT_DIR/p87-03-render-failure.txt (and
+ * its .xml twin, which the artifact's *.xml glob picks up) and into the
+ * assertion message. Nothing else about the smoke changes.
  */
 
 import test from 'node:test';
@@ -44,7 +51,7 @@ import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -58,6 +65,12 @@ const PACK_VERIFY_JSON = path.join(RUNNER_TEMP, 'p87-03-pack-verify.json');
 const DEFAULTS_REPAIR_JSON = path.join(RUNNER_TEMP, 'p87-03-defaults-needs-repair.json');
 const RESULTS_JSONL = path.join(SCRATCH, 'results.jsonl');
 const VERSIONS_JSON = path.join(SCRATCH, 'versions.json');
+
+// A failed render is invisible on the hosted runner (it prints no test output
+// and discards RUNNER_TEMP), so the failure branch below copies the render
+// command's own streams out to the artifact directory.
+const RENDER_FAILURE_TXT = 'p87-03-render-failure.txt';
+const RENDER_FAILURE_XML = 'p87-03-render-failure.xml';
 
 // The card's pinned inputs, verbatim from the authored workflow.
 const APP_REPO = 'https://github.com/banodoco/astrid-app';
@@ -384,8 +397,26 @@ test('runs the 23-clip film-shaped parity smoke', () => {
   writeFileSync(RESULT_JSON, result.stdout ?? '');
   console.log(result.stdout ?? '');
   if (result.stderr) console.log(result.stderr);
+  // The pass criterion is unchanged: a non-zero render exit still fails. This
+  // only makes the reason visible by copying the render command's own streams
+  // (SAVE_LOOP_ROOT/render-parity-*/render.{stdout,stderr}) and a listing of
+  // its scratch directory into the report directory and the assertion message.
+  let failure = `parity smoke exited ${result.status}: ${summarise(result.stdout ?? '')}`;
+  if (result.status !== 0) {
+    failure = renderFailure(result);
+    const reportDir = process.env.REPORT_DIR;
+    if (reportDir) {
+      mkdirSync(reportDir, {recursive: true});
+      writeFileSync(path.join(reportDir, RENDER_FAILURE_TXT), `${failure}\n`);
+      // The artifact upload globs REPORT_DIR/*.xml, so the same text also
+      // travels as an XML companion alongside the runner's JUnit report.
+      writeFileSync(path.join(reportDir, RENDER_FAILURE_XML),
+        `<?xml version="1.0" encoding="utf-8"?>\n<testsuite name="p87-03-render-failure">\n  <system-out>${escapeXml(failure)}</system-out>\n</testsuite>\n`);
+    }
+    console.log(failure);
+  }
   assert.equal(result.status, 0,
-    `parity smoke exited ${result.status}: ${summarise(result.stdout ?? '')}`);
+    `parity smoke exited ${result.status}; first ${FAILURE_MESSAGE_LINES} lines of ${RENDER_FAILURE_TXT}:\n${firstLines(failure, FAILURE_MESSAGE_LINES)}`);
 });
 
 test('summarises the smoke rows', () => {
@@ -449,4 +480,105 @@ function summarise(output) {
   } catch {
     return output.trim().split('\n').slice(-3).join(' | ');
   }
+}
+
+// astrid-dev render_parity.py runs the product render CLI as a child and keeps
+// that child's streams in SAVE_LOOP_ROOT/render-parity-*/render.{stdout,stderr}
+// (its run_render writes the files, then raises "product render command failed").
+// Nothing here changes the pinned tuple, the variant, the clip count or the pass
+// criterion: it only reports why the same smoke exited non-zero.
+const FAILURE_TAIL_LINES = 200;
+const FAILURE_MESSAGE_LINES = 40;
+
+function firstLines(text, count) {
+  return String(text ?? '').replace(/\r\n/g, '\n').split('\n').slice(0, count).join('\n').replace(/\s+$/, '');
+}
+
+function tailLines(text, count) {
+  const rows = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+  return (rows.length > count ? rows.slice(-count) : rows).join('\n').replace(/\s+$/, '');
+}
+
+function listTree(root, depth) {
+  const rows = [];
+  const walk = (directory, remaining) => {
+    for (const entry of readdirSync(directory, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        rows.push(`d          ${full}`);
+        if (remaining > 0) walk(full, remaining - 1);
+      } else if (entry.isSymbolicLink()) {
+        rows.push(`l          ${full}`);
+      } else {
+        rows.push(`f ${String(statSync(full).size).padStart(10)} ${full}`);
+      }
+    }
+  };
+  try {
+    walk(root, depth);
+  } catch (error) {
+    rows.push(`! ${root}: ${error.message}`);
+  }
+  return rows.join('\n');
+}
+
+// Every diagnostic file the render command left behind: its own captured streams
+// plus any *.log at any depth inside the scratch directory.
+function renderDiagnosticFiles(directory) {
+  const files = [];
+  const walk = (current, depth) => {
+    let entries = [];
+    try {
+      entries = readdirSync(current, {withFileTypes: true});
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (depth > 0) walk(full, depth - 1);
+      } else if (entry.name === 'render.stdout' || entry.name === 'render.stderr' || entry.name.endsWith('.log')) {
+        files.push(full);
+      }
+    }
+  };
+  walk(directory, 2);
+  return files.sort();
+}
+
+function renderScratchDirs(result) {
+  const dirs = [];
+  try {
+    const scratch = JSON.parse(result.stdout ?? '')?.scratch;
+    if (typeof scratch === 'string' && scratch) dirs.push(scratch);
+  } catch {
+    // The driver printed no report; fall back to the scratch root below.
+  }
+  if (dirs.length === 0 && stackRoot && existsSync(stackRoot)) {
+    for (const name of readdirSync(stackRoot)) {
+      if (name.startsWith('render-parity-')) dirs.push(path.join(stackRoot, name));
+    }
+  }
+  return dirs.filter((dir) => existsSync(dir));
+}
+
+function renderFailure(result) {
+  const lines = [
+    `parity smoke: python3 ${RENDER_PARITY_PATH} --app ${appDir} --variant film-shaped --clips 23 --content-extent --times ${TIMES}`,
+    `exit status=${result.status} signal=${result.signal ?? 'none'}`,
+    `driver verdict: ${summarise(result.stdout ?? '')}`,
+  ];
+  const dirs = renderScratchDirs(result);
+  if (dirs.length === 0) lines.push('(no render-parity-* scratch directory found under the isolated stack root)');
+  for (const directory of dirs) {
+    lines.push('', `=== ${directory} ===`);
+    for (const file of renderDiagnosticFiles(directory)) {
+      lines.push('', `--- ${file} (last ${FAILURE_TAIL_LINES} lines) ---`,
+        tailLines(readFileSync(file, 'utf8'), FAILURE_TAIL_LINES) || '(empty)');
+    }
+    lines.push('', `--- listing (depth 2, size in bytes) ---`, listTree(directory, 2));
+  }
+  lines.push('', '--- parity driver stdout (tail) ---', tailLines(result.stdout, FAILURE_TAIL_LINES) || '(empty)');
+  lines.push('', '--- parity driver stderr (tail) ---', tailLines(result.stderr, FAILURE_TAIL_LINES) || '(empty)');
+  return lines.join('\n');
 }

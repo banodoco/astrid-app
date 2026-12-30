@@ -62,9 +62,12 @@
 }
 
 /* On upright tablets keep the secondary cards at reading width, with
-   their goal and project counts together on one line. */
+   their goal and project counts together on one line and the same
+   comfortable vertical rhythm the stacked phone layout uses. A coarse
+   phone at the 760px edge lands here, so it must not inherit the tighter
+   tablet gap. */
 @media (pointer: coarse) and (720px <= width < 960px) and (orientation: portrait) {
-  .astrid-vision .astrid-vision-standards-list { grid-template-columns: minmax(0, 1fr); }
+  .astrid-vision .astrid-vision-standards-list { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
 }
 
 /* Thumb-friendly phone controls. Desktop keeps its heading above the content. */

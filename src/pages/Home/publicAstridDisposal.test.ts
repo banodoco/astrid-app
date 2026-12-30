@@ -16,6 +16,10 @@ vi.mock('./publicAstridSkyRender', async (original) => {
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); retainedCaches.length = 0; });
 
+// The twinkle clock only runs while stars are on screen, so pin a night clock
+// (01:00 local) and keep the timer count independent of when the suite runs.
+const NIGHT = (() => { const at = new Date(); at.setHours(1, 0, 0, 0); return at.getTime(); })();
+
 describe('F08 Site disposal evidence', () => {
   it('releases populated moon/star/mask caches and four image buffers on every disposal', () => {
     const owner = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: true, phone: false } });
@@ -59,7 +63,7 @@ describe('F08 Site disposal evidence', () => {
     const removeWindow = vi.spyOn(window, 'removeEventListener');
     const addDocument = vi.spyOn(document, 'addEventListener');
     const removeDocument = vi.spyOn(document, 'removeEventListener');
-    const owner = createPublicAstridSkySession({ environment: { visible: true, reducedMotion, phone } });
+    const owner = createPublicAstridSkySession({ environment: { visible: true, reducedMotion, phone }, now: () => NIGHT });
     const root = document.createElement('main');
     const reading = document.createElement('p');
     reading.textContent = 'Disposable reading root';

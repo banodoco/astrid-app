@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import { isStackedLayout } from '../publicAstridLayout';
 import { GENERATE, EDIT, EXTEND, type Section } from './JourneyContext';
 
@@ -269,6 +270,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       // Measure every surface before touching any styles. Alternating these
       // reads with writes forces layout in the middle of the panel transition.
       const positions: [HTMLElement, string][] = [];
+      const rhythm = section === EDIT ? frame.querySelector<HTMLElement>('.j-rhythm') : null;
+      let score: { left: number; width: number } | undefined;
       let inspectorFit: string | undefined;
       let previewFit: string | undefined;
       let tabFit = 1,
@@ -320,6 +323,18 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         if (name === 'timeline' && width && height) {
           strip = stripBox(surface, section, origin, box);
           stripHeight = strip.height;
+          // Fit Beat-sync to the destination on its first frame. The live
+          // strip can still be tilted or moving in from either chapter.
+          if (rhythm) {
+            const music = surface.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="music"]`);
+            if (music) {
+              const start = relativeOffset(music, surface).x + surface.clientLeft;
+              score = {
+                left: width * (x - w / 2) + start * sx - rhythm.offsetLeft,
+                width: (parseFloat(music.style.width) || music.offsetWidth) * sx,
+              };
+            }
+          }
           // On shallow phones the row height can reach its lower limit.
           // Compensate the film frames for the remaining unequal scales.
           if (Math.abs(vertical / sx - 1) > 0.02) stripFit = vertical / sx;
@@ -360,6 +375,10 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         });
       }
       previous = { width: stageWidth, height: stageHeight, top, viewport: window.innerWidth, stripHeight };
+      if (score && rhythm) {
+        rhythm.style.setProperty('--edit-zero', score.left + 'px');
+        rhythm.style.setProperty('--edit-width', score.width + 'px');
+      }
       if (strip) keepStripInPlace(lastStrip.current, strip);
       lastStrip.current = strip;
       // The unscaled Agent and Runtime cards start at the same pivot as

@@ -28,8 +28,6 @@
     --j-window: 100dvh;
     --j-toolbar-gap: 0px;
     --j-opening: calc(var(--j-safe-top) + var(--j-extra) + var(--j-toolbar-gap));
-    --j-after: calc(var(--j-result) + var(--j-foot) + var(--j-toolbar-gap));
-    --j-height: calc(var(--j-window) - var(--j-opening) - var(--j-after));
     --j-width: min(100%, 670px);
     --j-gutter: clamp(6px, 1.9vw, 14px);
     --j-cap: clamp(52px, 6.4svh, 60px);
@@ -76,9 +74,12 @@
     }
   }
   .j-stage {
+    /* The tablet's sheet is sized by the room containing this stage. */
+    --j-after: calc(var(--j-result) + var(--j-foot) + var(--j-toolbar-gap));
+    --j-available: calc(var(--j-window) - var(--j-opening) - var(--j-after));
     container: illustration / size;
     inset: calc(var(--j-hero-overflow, 0px) + var(--j-opening) + 6px) 0 auto;
-    height: calc(var(--j-height) - 8px);
+    height: calc(var(--j-height, var(--j-available)) - 8px);
     width: var(--j-width);
     margin: auto;
   }
@@ -962,6 +963,19 @@
     --j-control-gap: 10px;
     padding-inline: 0;
   }
+  /* iPad browser tabs can keep landscape media queries after returning
+     to portrait. Size both rooms and their controls from one visible box. */
+  .astrid-public-site[data-journey][data-chapter-deck] {
+    max-width: min(100dvw, var(--j-visible-width, 100%));
+    --j-window: var(--j-visible-height, 100dvh);
+    .j-rooms {
+      container: journey / size;
+    }
+    .astrid-landing-grid,
+    .j-messenger-pin {
+      height: var(--j-window);
+    }
+  }
   .astrid-public-site[data-journey] .astrid-landing-grid {
     width: 100%;
     min-width: 0;
@@ -1007,7 +1021,24 @@
   .astrid-hero-copy .j-sheet h1 {
     font-size: var(--j-title);
   }
-  @media (orientation: portrait) {
+  @container journey (orientation: portrait) {
+    /* A stale short-side svh must not leave the small landscape type
+       and sheet on an otherwise correctly sized portrait page. */
+    @container journey (height >= 820px) {
+      .j-track {
+        --j-title: clamp(36px, var(--j-window) * .0485, 51px);
+        --j-body: clamp(16px, var(--j-window) * .022, 19px);
+        --j-cap: 60px;
+        --j-pad: clamp(12px, var(--j-window) * .0165, 18px);
+        --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
+      }
+      .j-copy .j-note h2 {
+        font-size: var(--j-title);
+      }
+      .j-note .j-deck {
+        font-size: var(--j-body);
+      }
+    }
     .j-sheet .astrid-hero-subtitle {
       text-wrap: balance;
     }
@@ -1059,19 +1090,66 @@
       background-position: right 10%, 22% 32%, 98% 32%;
     }
   }
-  /* WebKit can paint a native media indicator in the letterbox while
-     decoding. The poster covers that area until playback advances. */
-  .astrid-public-site[data-journey='1'][data-audience] .astrid-player-surface > div::after {
-    background-color: var(--astrid-panel);
+  /* Divide the visible pane between the selected clip and two complete
+     rows of tabs. Inspector values can still scroll underneath them. */
+  .astrid-public-site[data-journey='1'][data-audience] .astrid-inspector-surface {
+    .astrid-inspector-panel-frame {
+      zoom: 1;
+    }
+    [role='tabpanel']:has([data-clip-inspector-read-only]) {
+      margin: 0;
+      > div {
+        padding: 5px;
+      }
+    }
+    [data-clip-inspector-read-only] {
+      display: grid;
+      height: 100%;
+      grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+      grid-template-columns: minmax(0, 1fr);
+      > * {
+        min-height: 0;
+        margin: 0;
+      }
+      > :first-child {
+        padding: 0 0 0 8px;
+        .truncate {
+          font-size: 13px;
+        }
+        button {
+          min-height: 0;
+          width: 32px;
+          height: 100%;
+        }
+      }
+      [role='tablist'].grid-cols-4 {
+        height: 100%;
+        min-height: 0;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: repeat(2, minmax(0, 1fr));
+        padding: 3px;
+        gap: 2px;
+        > [role='tab'] {
+          min-height: 0;
+          height: 100%;
+          padding: 0;
+          font-size: 12px;
+        }
+      }
+    }
   }
   /* In landscape put the sentence alongside its heading so the editor
      gets the extra row. The chapter marker and arrows keep their baseline. */
-  @media (orientation: landscape) and (width >= 900px) {
-    .astrid-public-site[data-journey] {
-      --j-inspector-top: 84px;
+  @container journey (orientation: landscape) and (width >= 900px) {
+    .j-track {
+      /* The effects card sits beside the editor now. Match the player. */
+      --j-inspector-top: 6%;
       --j-title: clamp(34px, 5.25svh, 48px);
       --j-body: clamp(16px, 2.4svh, 19px);
-      --j-pad: clamp(12px, 1.8svh, 18px);
+      /* Balance the two rows about the centre, counting the home
+         indicator once in the lower margin instead of adding it twice. */
+      --j-base: max(16px, var(--j-bottom-gap), env(safe-area-inset-bottom, 0px));
+      --j-pad: var(--j-base);
       --j-cap: 58px;
       --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + 8px + var(--j-cap) + var(--j-base));
     }
@@ -1106,11 +1184,12 @@
     .j-copy .j-note h2 {
       font-size: var(--j-title);
     }
-    /* Widen the illustration into the side gutters. Keep the player
-       level with the inspector and hang the labels outside the film. */
+    /* Keep the same height while opening the timeline into the side
+       gutters. Leave a column at either edge for the illustrated cards. */
     .astrid-public-site[data-journey] .astrid-editor-stage {
-      width: min(100cqw, 160cqh);
-      aspect-ratio: 8/5;
+      width: min(100cqw - 196px, 190cqh);
+      height: 100cqh;
+      aspect-ratio: auto;
     }
     .astrid-public-site[data-audience='app'] .astrid-player-surface {
       height: 43.9%;
@@ -1119,13 +1198,7 @@
     .astrid-public-site[data-audience='app'] .astrid-inspector-surface {
       top: var(--j-inspector-top);
     }
-    .astrid-public-site[data-audience='app'] .astrid-callout {
-      --astrid-callout-overhang: max(-100px, 50% - 50vw + 16px);
-    }
-    .astrid-public-site[data-audience='app'] .astrid-callout[data-callout='effects'] {
-      top: 0;
-    }
-    @media (height < 800px) {
+    @container journey (height < 800px) {
       .astrid-public-site[data-audience='agent'] .astrid-chat-surface {
         top: 0;
         height: 100%;

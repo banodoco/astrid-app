@@ -143,7 +143,13 @@ function Edit({ d, retiring }: { d: Director; retiring: boolean }) {
         </span>
       </div>
       <EditNotes key={d.take} d={d} />
-      <div className="j-rhythm">
+      <div
+        className="j-rhythm"
+        style={{
+          '--edit-volume': mixAt(step).volume,
+          '--edit-hold': `${(100 * HOLD_SECONDS) / SCORE_SECONDS}%`,
+        } as CSSProperties}
+      >
         <strong>
           <AudioLines size={16} />
           Beat-sync

@@ -351,8 +351,11 @@
   @keyframes j-layer-open {
     from { transform: translateY(100%); }
   }
-  /* The Timeline label leads. Let its neighbours follow their cards
-     out from the centre. Keyboard focus can expose any label at once. */
+  /* Keep the hit areas in place. Keyboard focus can expose a label
+     immediately, without pulling its neighbours out of their panels. */
+  .j-layer-button[aria-selected='true'] span {
+    translate: 1px 0;
+  }
   .j-layer-button {
     --tag-delay: 810ms;
     --tag-away: 0 -105lvh;
@@ -361,26 +364,39 @@
     @container style(--j-reopen: ready) {
       --tag-delay: 0ms;
     }
-    .j-layer-list:not(:focus-within) & span {
-      transition: translate 395ms var(--j-in) var(--tag-delay);
-      @starting-style { translate: var(--tag-away); }
+    &:not(:focus-visible) span {
+      transition:
+        translate var(--tag-slide, 395ms) var(--j-in) var(--tag-delay),
+        visibility 0s var(--tag-delay);
+      @starting-style {
+        translate: var(--tag-away);
+        visibility: var(--tag-tucked, visible);
+      }
     }
   }
-  .j-layer-button[aria-selected='true'] span {
-    translate: 1px 0;
-  }
   .j-stage[data-fan] .j-layer-list {
-    /* The legends sit under the opaque plates. The top one needs
-       a little more travel to reach the ruler on a wide stage. */
+    /* Each label waits under its own plate until the spread in
+       JourneyHandoffs has landed, then slides straight out to the left. */
     z-index: 0;
+    --tag-tucked: hidden;
+    --tag-slide: 280ms;
     .j-layer-button {
       --tag-away: 175% 0;
-      &:nth-child(5) { --tag-away: 175% calc(19 * var(--j-scene, 100cqh) / 100); }
+      --tag-delay: 1140ms; /* Runtime */
+      &:nth-child(2) { --tag-delay: 970ms; } /* Agent */
+      &:nth-child(3) { --tag-delay: 890ms; } /* Timeline */
+      &:nth-child(4) { --tag-delay: 1030ms; --tag-away: 190% 0; } /* Panels */
+      &:nth-child(5) { --tag-delay: 1090ms; --tag-away: 210% 0; } /* Preview */
     }
   }
   .j-illustration[data-leaving='true'] .j-layer-list .j-layer-button span {
     transition: translate 435ms var(--j-out);
     translate: var(--tag-away);
+    .j-stage[data-fan] & {
+      /* Return under the edge before the rising plate uncovers it. */
+      transition: translate 155ms var(--j-in), visibility 0s 120ms;
+      visibility: hidden;
+    }
   }
 }
 @media (prefers-reduced-motion: no-preference) {

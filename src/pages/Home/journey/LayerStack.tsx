@@ -78,6 +78,7 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
           className="j-layer-button"
           id={'example-' + i}
           role="tab"
+          aria-label={name}
           aria-controls="j-example-result"
           aria-selected={d.step === i}
           aria-description={conversations[EXTEND][i][1]}

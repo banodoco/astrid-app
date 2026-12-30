@@ -223,6 +223,11 @@
     --j-note-leave: 365ms;
     --j-note-home: 330ms;
     --j-note-step: 38ms;
+    @media (width > 640px) {
+      &[data-journey='1'] {
+        --j-note-step: 96ms;
+      }
+    }
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       --j-note-leave: 300ms;
       --j-note-home: 435ms;

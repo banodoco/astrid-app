@@ -7,6 +7,7 @@ import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackConte
 import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
+import { useHeroFrame } from './useHeroFrame.ts';
 
 function usePublicAstridTimelineObservations() {
   const {silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes} = usePublicAstridExample();
@@ -60,7 +61,8 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
  * Mount these siblings under one PublicAstridEditorProvider. The heavy parts are memoised: they read their
  * data from context, so switching App/Agent (which re-renders the mounted editor) doesn't re-render them.
  */
-export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet, previewRef, playerContainerRef}: {
+export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = true, transportOutlet, previewRef, playerContainerRef}: {
+  atHero?: boolean;
   transportOutlet: HTMLElement | null;
   // The standalone public surface owns its player handles; the mount point creates them
   // once and shares them with the playback coordinator.
@@ -73,13 +75,6 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   // The staged homepage editor hosts one player: it is the focused panel, so its
   // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
   useStandalonePreviewPanelFocus();
-  // Native video and the poster can use different colour conversions.
-  // Keep the opening still until playback or a seek actually leaves zero.
-  // Never put it back over an already interactive player on rewind.
-  const advanced = currentTime > 0;
-  useLayoutEffect(() => {
-    if (advanced) playerContainerRef.current?.setAttribute('data-astrid-advanced', '');
-  }, [advanced, playerContainerRef]);
   // Keep the paused player on its last hero frame while the same editor
   // adopts the illustrated edits. The waveform needs no audio request.
   const hero = useRef(resolvedConfig);
@@ -91,6 +86,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
     if (resolvedConfig && !hasSeparateSoundtrack) hero.current = resolvedConfig;
   }, [resolvedConfig, hasSeparateSoundtrack]);
   const playback = hasSeparateSoundtrack ? hero.current : resolvedConfig;
+  useHeroFrame(playerContainerRef, atHero, !!playback);
   if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   // A silent film should play even on a device with no audio output. Only
   // opt in when every clip still matches the example's verified files.

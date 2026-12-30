@@ -159,7 +159,7 @@ export function PublicAstridMountedEditor({
         appView={appView}
         filmLoader={filmLoader}
         playerRef={playerRef}
-        preview={<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />}
+        preview={<PublicAstridPreview atHero={section === 1} transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />}
       >
         <aside
           className="astrid-surface astrid-inspector-surface"

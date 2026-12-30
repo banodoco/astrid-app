@@ -283,9 +283,9 @@ function calloutSequenceIndex(audience: PublicAstridAudience, id: string, phone:
 function calloutTiming(index: number, audience: PublicAstridAudience, id: string, phone: boolean): CSSProperties {
   const mobileIndex = calloutSequenceIndex(audience, id, true);
   const start = 180 + (phone ? mobileIndex : index) * 680;
-  const card = 360;
+  const card = phone ? 360 : 540;
   const connector = 300;
-  const drawAt = start + card - 65;
+  const drawAt = start + 295;
   return {
     '--astrid-callout-index': index,
     '--astrid-mobile-callout-index': mobileIndex,
@@ -419,7 +419,7 @@ function resolveVisibleTarget(stage: HTMLElement, selector: string) {
   return null;
 }
 
-function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone: boolean, tablet: boolean) {
+function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone: boolean, tablet: boolean, card: DOMRect) {
   const precise = resolveVisibleTarget(stage, phone && callout.phoneTarget ? callout.phoneTarget : callout.target);
   // Chat content can mount or become measurable after the surface has landed. Its
   // readiness must not hide/restart the connector or delay the card-settle clock.
@@ -433,6 +433,14 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
   const ay = chatFallback ? callout.at[1] : preferredY;
   const box = resolved.rect;
   const end = { x: box.left + box.width * ax, y: box.top + (!phone && callout.atTop !== undefined ? callout.atTop : box.height * ay) };
+  // In the tablet side gutters the cable meets the facing edges.
+  // Use the actual gap so this also holds during a browser resize.
+  if (tablet && (callout.id === 'models' || callout.id === 'effects') && card.left > box.right) {
+    return { side: 'left' as const, end: { x: box.right, y: box.top + box.height / 2 } };
+  }
+  if (tablet && callout.id === 'timeline' && card.right < box.left) {
+    return { side: 'right' as const, end };
+  }
   // Surface-relative fallback coordinates are already inside the panel, even if
   // an empty mobile conversation has not acquired its content height yet.
   const clampBox = !chatFallback && phone && callout.phoneTarget ? resolved.element.closest(PHONE_CLAMP_SELECTOR)?.getBoundingClientRect() : undefined;
@@ -674,13 +682,11 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const path = svgElement.querySelector<SVGPathElement>(`path[data-callout="${callout.id}"]`);
         const dots = svgElement.querySelectorAll<SVGCircleElement>(`circle[data-callout="${callout.id}"]`);
         const card = cardRefs.current.get(callout.id);
-        const incoming = connectorGeometry(stageElement, callout, phone, tablet);
-        if (!path || dots.length !== 2 || !card) continue;
-        const destination = incoming;
+        const cardBox = cardBoxes[index];
+        if (!path || dots.length !== 2 || !card || !cardBox) continue;
+        const destination = connectorGeometry(stageElement, callout, phone, tablet, cardBox);
         if (move) move.targetReady[index] = !!destination;
         const side = destination?.side ?? (phone ? callout.phoneSide : tablet ? callout.tabletSide ?? callout.side : callout.side);
-        const cardBox = cardBoxes[index];
-        if (!cardBox) continue;
         const staggerIndex = move?.staggerIndices[index] ?? calloutSequenceIndex(audience, callout.id, phone);
         const slotExtendAt = Number.isFinite(baseExtendAt)
           ? baseExtendAt + staggerIndex * CALLOUT_VACUUM_RECONNECT_STAGGER_MS

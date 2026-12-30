@@ -661,15 +661,31 @@
   .astrid-player-surface:has([data-astrid-preview-frame-ready='true']) > [data-astrid-mink-circle] {
   display: none;
 }
-/* Extend has its own lake poster and Amber orbit. Neither depends on the
-   opening film decoding, so keep its fallback inside the hero player. */
-[data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after,
-[data-journey='1'] .astrid-player-surface > div:not([data-astrid-advanced])::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  pointer-events: none;
-  /* Match the live composition, including the letterbox in Agent view. */
-  background: var(--astrid-preview-poster) center / contain no-repeat;
+/* Keep the same picture while the monitor folds behind the timeline and
+   comes back. Extend paints its own lake and orbit in this surface. */
+:is([data-journey='1'], [data-journey='2'], [data-journey='3']) .astrid-player-surface > div {
+  &:not([data-astrid-advanced])::after,
+  > .astrid-frame-hold {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    pointer-events: none;
+    background-color: var(--astrid-panel);
+    background-image: var(--astrid-preview-poster);
+    background-position: center;
+    background-size: contain;
+    background-repeat: no-repeat;
+  }
+  &:not([data-astrid-advanced])::after {
+    content: '';
+  }
+  > .astrid-frame-hold {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+}
+.astrid-frame-hold {
+  display: none;
 }

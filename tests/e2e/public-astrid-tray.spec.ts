@@ -148,14 +148,16 @@ for (const phone of [false, true]) {
             if (!(score ? a > b && b > c : a < b && b < c)) throw new Error('Wrong direction for ' + name);
             moves.set(name, { from: a, to: c, duration: Number(duration) });
           };
-          // The two motions start on different commits. Observe each one
-          // before the next paint can retire a panel on a slow renderer.
+          // A mutation can precede style calculation, especially when the
+          // last print leaves. transitionrun observes the actual CSS move
+          // even if no later attribute change happens to wake the observer.
           let observer: MutationObserver | undefined;
+          let onTransitionRun: (() => void) | undefined;
           try {
             await new Promise<void>((resolve, reject) => {
               const timeout = setTimeout(() => reject(new Error('Missing move to ' + destination +
                 ', captured ' + [...moves.keys()].join(', '))), 6000);
-              observer = new MutationObserver(() => {
+              const inspectMoves = () => {
                 if (stage.getAttribute('data-splice') !== destination) return;
                 try {
                   inspect('.j-rhythm');
@@ -168,12 +170,16 @@ for (const phone of [false, true]) {
                   clearTimeout(timeout);
                   reject(error);
                 }
-              });
+              };
+              observer = new MutationObserver(inspectMoves);
+              onTransitionRun = inspectMoves;
               observer.observe(stage, { subtree: true, attributeFilter: ['data-splice', 'data-departed', 'data-skipped'] });
+              stage.addEventListener('transitionrun', onTransitionRun);
               location.hash = destination;
             });
           } finally {
             observer?.disconnect();
+            if (onTransitionRun) stage.removeEventListener('transitionrun', onTransitionRun);
           }
           return { score: moves.get('.j-rhythm')!, tray: moves.get('.j-lakes')! };
         }, destination);
@@ -192,3 +198,39 @@ for (const phone of [false, true]) {
     });
   });
 }
+
+test.describe('tablet', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 1180, height: 691 } });
+
+  test('Beat-sync keeps the same label and waveform as it lands from either chapter', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app#generate', { waitUntil: 'domcontentloaded' });
+    const site = page.locator('.astrid-public-site');
+    const score = () => site.locator('.j-rhythm').evaluate(panel => {
+      // Read panel-local geometry so the translation itself is free to move.
+      const label = panel.querySelector('strong')!;
+      const wave = panel.querySelector<HTMLElement>('.j-edit-score')!;
+      return {
+        label: label.offsetWidth, left: wave.offsetLeft,
+        width: wave.offsetWidth, height: wave.offsetHeight,
+      };
+    });
+    for (const chapter of ['2', '4']) {
+      if (chapter === '4') {
+        await page.setViewportSize({ width: 820, height: 1042 });
+        await page.evaluate(() => { location.hash = 'extend'; });
+      }
+      await expect(site).toHaveAttribute('data-journey', chapter);
+      await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+      await page.evaluate(() => { location.hash = 'edit'; });
+      await expect(site).toHaveAttribute('data-journey', '3');
+      await expect(site).toHaveAttribute('data-journey-settled', 'false');
+      const entering = await score();
+      await expect(site).toHaveAttribute('data-journey-settled', 'true');
+      expect(await score()).toEqual(entering);
+      const music = await site.locator('.astrid-timeline-surface [data-action-id="music"]')
+        .evaluate(slot => slot.getBoundingClientRect().width);
+      expect(Math.abs(entering.width - music)).toBeLessThan(2);
+    }
+  });
+});

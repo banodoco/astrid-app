@@ -4,6 +4,38 @@ import { verticalTouch } from './support/verticalTouch';
 const portrait = { width: 820, height: 1078 };
 test.use({ hasTouch: true, isMobile: true, viewport: portrait, contextOptions: { reducedMotion: 'no-preference' } });
 
+test('tablet rotation fits a portrait visual viewport before landscape layout catches up', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 1042 });
+  await page.goto('/home#extend');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey', '4', { timeout: 60_000 });
+  const resizeVisualFrame = (width: number, scale = 1) => page.evaluate(([width, scale]) => {
+    const viewport = window.visualViewport!;
+    Object.defineProperties(viewport, {
+      width: { configurable: true, value: width },
+      height: { configurable: true, value: 1042 / scale },
+      scale: { configurable: true, value: scale },
+    });
+    viewport.dispatchEvent(new Event('resize'));
+  }, [width, scale]);
+  await resizeVisualFrame(820);
+  for (const selector of ['.j-rooms', '.j-page-rule', '.j-stage', '.j-chapter[data-present=true] .j-note']) {
+    await expect.poll(() => site.locator(selector).evaluate(el => {
+      const { left, right } = el.getBoundingClientRect();
+      return left >= -1 && right <= 821 && Math.abs((left + right) / 2 - 410) < 2;
+    }), selector).toBe(true);
+  }
+  const next = page.getByRole('link', { name: /Next chapter/ });
+  await expect.poll(() => next.evaluate(el => el.getBoundingClientRect().right)).toBeLessThan(820);
+  await resizeVisualFrame(410, 2);
+  await expect(site.locator('.j-rooms')).toHaveCSS('width', '820px');
+  await resizeVisualFrame(820);
+  await next.tap();
+  await expect(site).toHaveAttribute('data-journey', '5');
+  await resizeVisualFrame(1180);
+  await expect(site.locator('.j-rooms')).toHaveCSS('width', '1180px');
+});
+
 test('tablet releases take one chapter step in either orientation and preserve history', async ({ page, browserName }) => {
   await page.goto('/home#extend');
   const site = page.locator('.astrid-public-site');

@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ hasTouch: true, isMobile: true, reducedMotion: 'reduce', deviceScaleFactor: 1 });
+test.use({ hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' }, deviceScaleFactor: 1 });
 
-test('portrait tablets show the illustration and explanation for every App and Agent card', async ({ page }) => {
+test('tablet cards keep their illustrations, explanations and primary panels visible', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.goto('/home?experience=app');
   const site = page.locator('.astrid-public-site');
@@ -18,8 +18,25 @@ test('portrait tablets show the illustration and explanation for every App and A
     await expect(site.locator('.astrid-callouts')).toHaveAttribute('data-audience', audience);
     await expect(cards).toHaveCount(3);
     // Include the smaller viewport left when Safari's controls are open.
-    for (const [width, height] of [[744, 1031], [768, 922], [768, 1024], [820, 1078], [820, 1180], [834, 1194], [1024, 1366]]) {
+    for (const [width, height] of [
+      [744, 1031], [768, 922], [768, 1024], [820, 1042], [820, 1078], [820, 1180], [834, 1194], [1024, 1366],
+      [1024, 768], [1133, 642], [1180, 691], [1180, 820],
+    ]) {
       await page.setViewportSize({ width, height });
+      if (audience === 'app') {
+        const inspector = site.locator('.astrid-inspector-surface [data-clip-inspector-read-only]');
+        await expect.poll(() => inspector.evaluate(el => {
+          const viewport = el.parentElement!.getBoundingClientRect();
+          const parts = el.querySelectorAll(':scope > :first-child .truncate, [role="tablist"] > [role="tab"]');
+          return [...parts].filter(part => {
+            const box = part.getBoundingClientRect();
+            return box.height >= 15 && box.width > 0 && box.top >= viewport.top && box.bottom <= viewport.bottom &&
+              box.left >= viewport.left && box.right <= viewport.right && part.scrollWidth <= part.clientWidth + 1;
+          }).map(part => part.textContent);
+        }), `Complete clip header and controls at ${width}×${height}`).toEqual([
+          'First light', 'Effects', 'Timing', 'Position', 'Audio',
+        ]);
+      }
       await expect.poll(() => cards.evaluateAll((articles) => {
         const top = document.querySelector('.astrid-brand')!.getBoundingClientRect().bottom;
         const bottom = document.querySelector('.j-page-rule')!.getBoundingClientRect().top;
@@ -36,10 +53,20 @@ test('portrait tablets show the illustration and explanation for every App and A
             return rect.width > 0 && rect.height > 0 && rect.left >= box.left && rect.right <= box.right &&
               rect.top >= box.top && rect.bottom <= box.bottom;
           });
+          const overlap = (other: DOMRect) => Math.min(box.right, other.right) - Math.max(box.left, other.left) > 2 &&
+            Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 2;
+          const audience = article.closest('.astrid-callouts')!.getAttribute('data-audience');
+          // In Agent mode the chat is the primary surface; the editor recedes behind it.
+          const panels = audience === 'app'
+            ? ['.astrid-player-surface', '.astrid-inspector-surface', '.astrid-timeline-surface']
+            : ['.astrid-chat-surface'];
+          const coversPanel = panels.some(selector => overlap(document.querySelector(selector)!.getBoundingClientRect()));
+          const coversCard = articles.some(other => other !== article && overlap(other.getBoundingClientRect()));
           return !inside || !body.textContent?.trim() || image.height < 32 || !link.contains(hit) ||
-            box.left < 0 || box.right > innerWidth || box.top < top || box.bottom > bottom;
+            coversPanel || coversCard || box.left < 0 || box.right > innerWidth || box.top < top || box.bottom > bottom;
         }).map(article => article.getAttribute('data-callout'));
       }), `${audience} cards with missing or obscured content at ${width}×${height}`).toEqual([]);
+      expect(await page.evaluate(() => scrollY)).toBe(0);
     }
   }
   await toggle.getByRole('button', { name: 'App' }).tap();

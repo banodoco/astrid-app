@@ -41,7 +41,6 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
     const rhythm = host.parentElement?.querySelector<HTMLElement>('.j-rhythm');
     host.parentElement?.style.setProperty('--edit-credit', captionDelay(step) + 'ms');
     host.parentElement?.style.setProperty('--edit-note', HOLD_SECONDS + 's');
-    rhythm?.style.setProperty('--edit-volume', String(mixAt(step).volume));
 
     // During a trim the actual clip edge is the cursor's anchor. A separate
     // left transition can start a frame late and freeze there on Pause.
@@ -101,20 +100,12 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
       const span = (audio.right - audio.center) * 2;
       const hold = (span * HOLD_SECONDS) / SCORE_SECONDS;
       beat = audio.right - hold;
-      // The tool and the cut list share one horizontal clock. Offset from
-      // the panel's padding edge, independent of chat and its vertical fold.
-      if (rhythm && rhythm.offsetWidth) {
-        const zero = audio.right - span - rhythm.offsetLeft - rhythm.clientLeft;
-        rhythm.style.setProperty('--edit-zero', px(zero));
-        rhythm.style.setProperty('--edit-width', px(span));
-        rhythm.style.setProperty('--edit-hold', px(hold));
-        if (cutting) {
-          // Short windows hide the times. Leave from the panel edge there.
-          const label = rhythm.querySelector<HTMLElement>('.j-edit-score span');
-          const origin = label?.offsetHeight ? label : rhythm;
-          const bottom = origin.getBoundingClientRect().bottom - stage.top;
-          host.style.setProperty('--edit-drop', px(Math.max(0, first.top - bottom - 6)));
-        }
+      if (cutting && rhythm?.offsetWidth) {
+        // Short windows hide the times. Leave from the panel edge there.
+        const label = rhythm.querySelector<HTMLElement>('.j-edit-score span');
+        const origin = label?.offsetHeight ? label : rhythm;
+        const bottom = origin.getBoundingClientRect().bottom - stage.top;
+        host.style.setProperty('--edit-drop', px(Math.max(0, first.top - bottom - 6)));
       }
       const at = (seconds: number) => audio.right - span + (span * seconds) / SCORE_SECONDS;
       const anchors = {

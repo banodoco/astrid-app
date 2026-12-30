@@ -450,7 +450,8 @@ test('a phone can return from Extend and use the editor before the first frame a
     await expect(page.locator(main)).toHaveAttribute('data-journey', '4', { timeout: 60000 });
     await expect(stage).toHaveAttribute('data-journey-ready', 'true', { timeout: 60000 });
     await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    // The phone deck keeps the document at scrollY=0 in every chapter.
+    await page.keyboard.press('Home');
     await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
     await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
     await expect(stage.locator('.astrid-editor-load-failure')).toHaveCount(0);
@@ -2764,7 +2765,8 @@ test('the hero callout leaves the launcher and its connector clear on tablets', 
             const line = document.querySelector<SVGPathElement>('path[data-callout="models"]')!;
             if (!el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)))
               return -1;
-            return Math.min(c.top - b.bottom, line.getTotalLength());
+            // In landscape the card docks beside the launcher instead of below it.
+            return Math.min(Math.max(c.left - b.right, c.top - b.bottom), line.getTotalLength());
           }),
         { message: width + ' × ' + height },
       )

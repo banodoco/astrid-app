@@ -10,8 +10,12 @@
 .j-edit .j-rhythm strong svg {
   color: var(--j-receipt);
 }
-/* Register the three saved marks with the score below. The initial fit
-   reserves the desktop track header while the timeline unfolds. */
+/* A direct link can arrive before the real music track. Keep the
+   extension parked until its first frame can use the live scale. */
+[data-journey-ready='false']:not([data-astrid-readiness='error']) + .j-stage .j-edit .j-rhythm {
+  translate: var(--park, 100vw 0);
+}
+/* Register the three saved marks with the score below. */
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   .j-stage .j-edit .j-rhythm {
     grid-template-columns: auto;

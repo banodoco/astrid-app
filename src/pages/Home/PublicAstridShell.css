@@ -1319,11 +1319,22 @@
     0 60px 100px -32px rgba(60, 45, 25, .3);
 }
 
-/* Each note settles in place, with no slide across the editor. */
+/* Approach from the same side the card will later leave through.
+   The last few pixels settle while the wire starts to unspool. */
 @keyframes astrid-callout-in {
-  from { opacity: 0; scale: .94; }
-  55% { opacity: 1; }
-  to { scale: 1; }
+  from {
+    opacity: 0;
+    scale: .84;
+    translate: var(--astrid-arrival-x) 7px;
+    animation-timing-function: cubic-bezier(.2, .65, .26, 1);
+  }
+  36% { opacity: 1; }
+  68% {
+    scale: 1.014;
+    translate: 0 -1px;
+    animation-timing-function: ease-in-out;
+  }
+  to { scale: 1; translate: 0 0; }
 }
 @keyframes astrid-dot-ping { from { r: 4px; opacity: .7; } to { r: 18px; opacity: 0; } }
 @keyframes astrid-connector-draw { from { stroke-dashoffset: 1; } }
@@ -2483,7 +2494,13 @@
 @media (prefers-reduced-motion: no-preference) {
   /* Phone labels belong to the initial layout. Only their cables arrive in sequence. */
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout:not([data-compact]) {
-    animation: astrid-callout-in var(--astrid-card-duration) cubic-bezier(.22, .76, .3, 1) var(--astrid-callout-start) backwards;
+    --astrid-arrival-x: 36px;
+    transform-origin: left center;
+    animation: astrid-callout-in var(--astrid-card-duration) ease-out var(--astrid-callout-start) backwards;
+    &:is([data-callout="timeline"], [data-callout="community"], [data-callout="workflows"]) {
+      --astrid-arrival-x: -36px;
+      transform-origin: right center;
+    }
   }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout-connectors path {
     animation: astrid-connector-draw var(--astrid-connector-duration) ease-in-out var(--astrid-connector-start) backwards;

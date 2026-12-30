@@ -57,6 +57,62 @@ test('the opening poster hands off directly to the picture on a slow night load'
   await expect(stage.getByTestId('preview-first-frame-cover')).toHaveCount(0);
 });
 
+test('the mobile monitor holds its own frame through Generate, before and after Play', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  const site = page.locator('.astrid-public-site');
+  const host = site.locator('.astrid-player-surface > div').first();
+  const play = site.getByRole('button', { name: 'Play', exact: true });
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
+  const step = async (direction: 'Next' | 'Previous') => {
+    await site.getByRole('link', { name: new RegExp(direction + ' chapter') }).click();
+    await expect(site).toHaveAttribute('data-journey', direction === 'Next' ? '2' : '1');
+    if (direction === 'Next') await expect(site).toHaveAttribute('data-journey-settled', 'true');
+    else await play.click({ trial: true });
+  };
+  const opening = () => host.evaluate(el => getComputedStyle(el, '::after').backgroundImage);
+  const poster = await opening();
+  expect(poster).toContain('url(');
+  await step('Next');
+  expect(await opening()).toBe(poster);
+  await step('Previous');
+  expect(await opening()).toBe(poster);
+
+  await play.click();
+  await expect.poll(() => host.locator('[data-preview-presented-frame]').first().evaluate(
+    el => Number(el.getAttribute('data-preview-presented-frame')),
+  )).toBeGreaterThan(3);
+  await expect.poll(opening).toBe('none');
+  await step('Next');
+  const still = host.locator(':scope > .astrid-frame-hold');
+  await expect(still).toHaveCount(1);
+  const frame = await still.getAttribute('data-frame');
+  expect(Number(frame)).toBeGreaterThan(0);
+  // Simulate a decoder that loses its surface while the tab is away.
+  await host.evaluate(el => {
+    const film = el.querySelector<HTMLCanvasElement | HTMLVideoElement>('[data-preview-presented-frame] + :is(canvas, video)');
+    if (film) film.style.opacity = '0';
+  });
+  await step('Previous');
+  await expect(still).toBeVisible();
+  await expect(still).toHaveAttribute('data-frame', frame!);
+  await expect(still).toHaveCSS('pointer-events', 'none');
+  // The opening film has a bright cream backdrop. A cleared or black
+  // backing store can pass visibility and geometry checks on its own.
+  expect(await still.evaluate((node: HTMLCanvasElement) => {
+    const pixel = node.getContext('2d')!.getImageData(20, 20, 1, 1).data;
+    return pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] > 300;
+  })).toBe(true);
+  await host.evaluate(el => {
+    const film = el.querySelector<HTMLElement>('[data-preview-presented-frame] + :is(canvas, video)');
+    if (film) film.style.removeProperty('opacity');
+  });
+  await play.click();
+  await expect(still).toHaveCount(0);
+  await expect.poll(opening).toBe('none');
+});
+
 test.describe('desktop editor', () => {
   test.use({ hasTouch: false, isMobile: false, viewport: { width: 1440, height: 900 } });
 

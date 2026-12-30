@@ -548,13 +548,14 @@ export function useJourneyDirector(
       const gridHeight = intro?.offsetHeight || grid?.offsetHeight || 0;
       // Fractional viewport units can round a full-screen grid up by a
       // pixel. Don't give a fitting opening another native snap stop.
-      const excess = gridHeight - window.innerHeight;
+      const available = (deck && page.clientHeight) || window.innerHeight;
+      const excess = gridHeight - available;
       heroOverflow = excess > 1 ? excess : 0;
       const tallFinale = deck ? finale.scrollHeight > finale.clientHeight + 1 : finale.offsetHeight > window.innerHeight + 1;
       page.toggleAttribute('data-tall-finale', tallFinale);
       page.toggleAttribute('data-tall-opening', heroOverflow > 0);
       // Free scrolling keeps even an unusually tall introduction reachable.
-      page.toggleAttribute('data-long-opening', gridHeight > 2.8 * window.innerHeight);
+      page.toggleAttribute('data-long-opening', gridHeight > 2.8 * available);
       // Subtract the same live height as the phone's sticky controls.
       // Otherwise the toolbar's height can push them below the opening.
       const offset = heroOverflow ? `max(0px, ${gridHeight}px - var(--j-window, 100svh))` : '';
@@ -571,17 +572,41 @@ export function useJourneyDirector(
       setReading(next);
     }
 
+    // On iPad a resumed tab can update its dynamic height and visible
+    // bounds before the layout viewport rotates. Never resize for a pinch.
+    const viewport = window.visualViewport;
+    function syncVisibleFrame() {
+      if (!deck || (viewport && Math.abs(viewport.scale - 1) > 0.01)) return;
+      const layoutWidth = document.documentElement.clientWidth;
+      const visibleWidth = Math.min(viewport?.width || layoutWidth, window.innerWidth);
+      const short = Math.min(screen.width, screen.height);
+      const long = Math.max(screen.width, screen.height);
+      // Some tabs retain even the old visual width. A frame taller than
+      // the short edge can't also occupy the full long edge horizontally.
+      const turned = short >= 720 && layoutWidth === long && page.clientHeight > short + 1;
+      const width = turned ? Math.min(short, visibleWidth) : visibleWidth;
+      const cropped = width >= 720 && width + 1 < layoutWidth;
+      const height = cropped && viewport && viewport.height > width ? viewport.height : 0;
+      const fit = (property: string, value: string) => {
+        if (page.style.getPropertyValue(property) !== value) page.style.setProperty(property, value);
+      };
+      fit('--j-visible-width', cropped ? width + 'px' : '');
+      fit('--j-visible-height', height ? height + 'px' : '');
+    }
+
     function syncDeckLayout() {
       if (!track) return false;
       syncReadingLayout();
       const stacked = isStackedLayout();
       if (!stacked && !deck) return false;
+      syncVisibleFrame();
       syncPinnedEdge();
       const useDeck = stacked && !readingLayout && !page.hasAttribute('data-long-opening');
       if (deck === useDeck) return deck;
 
       deck = useDeck;
       page.toggleAttribute('data-chapter-deck', deck);
+      if (deck) syncVisibleFrame();
       // Discard any finger still down across a layout change. A new
       // contact always has a single owner and a single release handler.
       stopSwipes?.();
@@ -1011,6 +1036,8 @@ export function useJourneyDirector(
     layout?.addEventListener?.('change', measure);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', syncVisibleFrame);
+    window.addEventListener('pageshow', syncVisibleFrame);
     window.addEventListener('hashchange', navigate);
     window.addEventListener('pagehide', rememberPage);
     window.addEventListener('pageshow', restorePage);
@@ -1037,6 +1064,10 @@ export function useJourneyDirector(
       pull?.cancel();
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', syncVisibleFrame);
+      window.removeEventListener('pageshow', syncVisibleFrame);
+      page.style.removeProperty('--j-visible-width');
+      page.style.removeProperty('--j-visible-height');
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('pagehide', rememberPage);
       window.removeEventListener('pageshow', restorePage);

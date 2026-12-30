@@ -189,6 +189,79 @@ test.describe('desktop editor', () => {
 test.describe('phone layer examples', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+  test('the layer labels slide from their own plates after landing and tuck back on return', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app#edit', { waitUntil: 'domcontentloaded' });
+    const site = page.locator('.astrid-public-site');
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    const sample = (opening: boolean) => site.evaluate(async (root, opening) => {
+      const target = opening ? 'extend' : 'edit';
+      const stage = root.querySelector('.j-stage')!;
+      const plates = ['.j-runtime', '.j-agent', '.astrid-timeline-surface', '.astrid-inspector-surface', '.astrid-player-surface'];
+      // WebKit can paint after the entire return. Catch the style change
+      // before the next frame and sample the five transitions together.
+      const labels = await new Promise<NodeListOf<Element>>((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+          const tags = stage.querySelectorAll(`[data-leaving="${!opening}"] .j-layer-button span`);
+          if (!stage.hasAttribute('data-fan') || !tags.length) return;
+          observer.disconnect();
+          clearTimeout(timeout);
+          resolve(tags);
+        });
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          reject(new Error('Missing layer labels on the way to ' + target));
+        }, 5000);
+        observer.observe(stage, { subtree: true, childList: true, attributeFilter: ['data-fan', 'data-leaving'] });
+        if (root.hasAttribute('data-chapter-deck')) location.hash = target;
+        else root.querySelector('#' + target)!.scrollIntoView({ behavior: 'instant' });
+      });
+      return Array.from(labels, (label, i) => {
+        const panel = root.querySelector(plates[i])!;
+        const moves = (el: Element) => el.getAnimations().filter(a => a instanceof CSSTransition);
+        const slide = moves(label).find(a => a.transitionProperty === 'translate')!;
+        const landing = moves(panel).find(a => ['transform', 'translate'].includes(a.transitionProperty))!;
+        if (!slide?.effect || !landing?.effect) throw new Error(`Missing ${label.textContent} move to ${target}`);
+        const { delay = 0, duration } = slide.effect.getTiming();
+        const motions = [...moves(label), ...moves(panel)].map(move => ({ move, time: move.currentTime }));
+        motions.forEach(({ move }) => move.pause());
+        const at = (time: number) => {
+          motions.forEach(({ move }) => { move.currentTime = time; });
+          const tag = label.getBoundingClientRect();
+          const face = panel.getBoundingClientRect();
+          return {
+            hidden: getComputedStyle(label).visibility === 'hidden',
+            left: tag.left,
+            inside: tag.left > face.left && tag.right < face.right && tag.top > face.top && tag.bottom < face.bottom,
+          };
+        };
+        const first = at(Math.max(0, delay - 1));
+        const dock = at(opening ? delay + 1 : 200);
+        const end = at(delay + Number(duration));
+        motions.forEach(({ move, time }) => { move.currentTime = time; move.play(); });
+        return { first, dock, end, delay, landed: Number(landing.effect!.getComputedTiming().endTime) };
+      });
+    }, opening);
+    for (const opening of [true, false]) {
+      const labels = await sample(opening);
+      expect(labels).toHaveLength(5);
+      if (opening) expect(new Set(labels.map(tag => tag.delay)).size).toBe(5);
+      for (const { first, dock, end, delay, landed } of labels) {
+        expect(first.hidden).toBe(opening);
+        expect(dock.hidden).toBe(!opening);
+        expect(end.hidden).toBe(!opening);
+        if (opening) {
+          expect(delay).toBeGreaterThanOrEqual(landed);
+          expect(dock.inside).toBe(true);
+          expect(end.left).toBeLessThan(dock.left);
+        } else {
+          expect(end.left).toBeGreaterThan(first.left);
+        }
+      }
+      await expect(site).toHaveAttribute('data-journey-settled', 'true');
+    }
+  });
+
   test('mobile shows the framed request and loading dots before the first cable lands', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home#edit');

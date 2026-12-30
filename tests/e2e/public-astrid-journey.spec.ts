@@ -619,10 +619,15 @@ test('the mobile film and its frame return together from Generate without a zoom
   const samples = await site.evaluate(async (root) => {
     const panel = root.querySelector('.astrid-player-surface')!;
     const film = panel.querySelector(':scope > div')!;
+    const gallery = root.querySelector('.j-lakes')!;
+    const timeline = root.querySelector('.astrid-timeline-surface')!;
     const sample = () => {
       const box = panel.getBoundingClientRect();
       const picture = film.getBoundingClientRect();
       return {
+        overhang: gallery.isConnected && getComputedStyle(gallery).visibility === 'visible'
+          ? gallery.getBoundingClientRect().bottom - timeline.getBoundingClientRect().bottom
+          : 0,
         ratio: picture.width / box.width,
         center: Math.abs(box.left + box.width / 2 - picture.left - picture.width / 2),
         width: picture.width,
@@ -640,6 +645,7 @@ test('the mobile film and its frame return together from Generate without a zoom
   await expect(site).toHaveAttribute('data-journey', '1');
   const last = samples[samples.length - 1];
   for (const sample of samples) {
+    expect(sample.overhang).toBeLessThan(2);
     expect(sample.center).toBeLessThan(1);
     expect(Math.abs(sample.ratio - last.ratio)).toBeLessThan(0.025);
     expect(sample.width).toBeLessThanOrEqual(last.width + 2);

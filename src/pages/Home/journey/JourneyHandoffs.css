@@ -123,6 +123,18 @@
   .j-stage:not([data-splice]) .j-illustration[data-leaving='true'] .j-tray .j-lakes {
     --wait: var(--j-close);
     visibility: hidden;
+    /* On the way home the tall Source track is already shrinking to
+       one row. Dock inside that smaller silhouette so the gallery
+       cannot peek out underneath the strip as the player opens. */
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      [data-journey='1'] & {
+        --depth: 0.18;
+        --park: 0 60%;
+        @media (max-width: 640px) {
+          --park: 0 64%;
+        }
+      }
+    }
   }
   .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) .astrid-surface.astrid-chat-surface {
     background: transparent;

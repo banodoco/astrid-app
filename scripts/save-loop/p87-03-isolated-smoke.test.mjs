@@ -34,6 +34,13 @@
  *     hand-off below is that same provenance-checked resolution.
  *   * Proof implementation: astrid-dev render_parity.py, bound by sha256 below.
  *
+ * Ordered steps. Every product checkout happens before the isolated stack
+ * starts (the App plan head in step 2, astrid-dev in step 4), and the stack is
+ * then restarted through the launcher the parity driver exports before it
+ * renders, so the owner's captured startup identity and the render CLI's
+ * requested identity are the same value. Nothing here changes a pinned input,
+ * the variant, the clip count, the disk floor or the pass/fail criterion.
+ *
  * The `Focused proof` runner writes one JUnit report and prints no test output,
  * so every step states its verdict in an assertion message and the smoke rows
  * are additionally written to REPORT_DIR/p87-03-evidence.xml for the artifact.
@@ -65,6 +72,7 @@ const PACK_VERIFY_JSON = path.join(RUNNER_TEMP, 'p87-03-pack-verify.json');
 const DEFAULTS_REPAIR_JSON = path.join(RUNNER_TEMP, 'p87-03-defaults-needs-repair.json');
 const RESULTS_JSONL = path.join(SCRATCH, 'results.jsonl');
 const VERSIONS_JSON = path.join(SCRATCH, 'versions.json');
+const RESTART_LOG = path.join(RUNNER_TEMP, 'p87-03-runtime-restart.log');
 
 // A failed render is invisible on the hosted runner (it prints no test output
 // and discards RUNNER_TEMP), so the failure branch below copies the render
@@ -374,6 +382,51 @@ print(json.dumps({'remotion_project': str(project), 'node': str(node), 'node_ver
   }
 });
 
+test('re-binds the isolated Runtime identity after every product checkout', async () => {
+  assert.ok(stackRoot && stackVersion && editorPort && stackEnv, 'the isolated stack is not running; step 5 did not finish');
+  const dataRoot = path.join(stackRoot, 'data');
+  const launcher = path.join(stackRoot, 'program/versions', stackVersion, 'py/bin/astrid-runtime');
+  assert.ok(existsSync(launcher), `the isolated stack installed no astrid-runtime launcher at ${launcher}`);
+
+  // Ordering only, and deliberately so. The parity driver renders through the
+  // installed `astrid` CLI, whose bootstrap re-derives this Runtime's startup
+  // identity from the Runtime source profile; scripts/save-loop/
+  // start-isolated-linux.sh started the owner earlier, through a different
+  // launcher path, and the render was refused with code=identity_mismatch /
+  // lifecycle_code=runtime_identity_mismatch before it produced a frame. Every
+  // product checkout is already on disk by now, so restarting the owner here,
+  // through the exact launcher the driver exports as ASTRID_RUNTIME_LAUNCHER
+  // and with the same base environment the driver passes, makes the two
+  // identities agree by construction.
+  const doorPort = readFileSync(path.join(stackRoot, 'ports'), 'utf8').trim().split(',')[2];
+  const env = {...process.env, ...stackEnv, ASTRID_RUNTIME_DATA_ROOT: dataRoot,
+    ASTRID_RUNTIME_DOOR_PORT: doorPort, ASTRID_RUNTIME_CLI: launcher, ASTRID_RUNTIME_LAUNCHER: launcher};
+  const restarted = spawnSync(launcher, ['restart', '--profile', 'astrid', '--data-root', dataRoot, '--json'],
+    {encoding: 'utf8', env, maxBuffer: 256 * 1024 * 1024});
+  const receipt = `${launcher} restart --profile astrid --data-root ${dataRoot} --json\n`
+    + `exit=${restarted.status} signal=${restarted.signal ?? 'none'}\n`
+    + `--- stdout ---\n${restarted.stdout ?? ''}--- stderr ---\n${restarted.stderr ?? ''}`;
+  writeFileSync(RESTART_LOG, receipt);
+  console.log(receipt);
+  assert.equal(restarted.status, 0,
+    `astrid-runtime restart exited ${restarted.status}; see ${RESTART_LOG}:\n${tailLines(receipt, FAILURE_MESSAGE_LINES)}`);
+
+  // Wait for the restarted owner to answer, exactly as step 5 waited for the stack.
+  const deadline = Date.now() + 300_000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    if (spawnSync('curl', ['--silent', '--fail', `http://127.0.0.1:${editorPort}/api/runtime/v1/health`],
+      {stdio: 'ignore'}).status === 0) {
+      ready = true;
+      break;
+    }
+    await sleep(2000);
+  }
+  assert.ok(ready,
+    `the restarted Runtime did not answer /api/runtime/v1/health within 300 s; see ${RESTART_LOG}`);
+  console.log(`restarted Runtime is ready; receipt at ${RESTART_LOG}`);
+});
+
 test('runs the 23-clip film-shaped parity smoke', () => {
   assert.ok(stackEnv && editorPort && stackPython && rendererEnv, 'the isolated stack is not running; step 5 or 6 did not finish');
   run('npx', ['playwright', 'install', 'chromium'], {cwd: REPO, timeout: 1_800_000});
@@ -580,5 +633,31 @@ function renderFailure(result) {
   }
   lines.push('', '--- parity driver stdout (tail) ---', tailLines(result.stdout, FAILURE_TAIL_LINES) || '(empty)');
   lines.push('', '--- parity driver stderr (tail) ---', tailLines(result.stderr, FAILURE_TAIL_LINES) || '(empty)');
+  const operands = runtimeIdentityFiles();
+  lines.push('', '=== runtime startup-identity operands (published owner identity vs the profile the render CLI resolves) ===');
+  if (operands.length === 0) lines.push('(no identity operand file was found under the isolated stack root)');
+  for (const [label, file] of operands) {
+    lines.push('', `--- ${label}: ${file} (last ${FAILURE_TAIL_LINES} lines) ---`,
+      tailLines(readFileSync(file, 'utf8'), FAILURE_TAIL_LINES) || '(empty)');
+  }
   return lines.join('\n');
+}
+
+// The two operands the Runtime's identity gate compares: the identity the live
+// owner published (the installed version's own record, which the driver's
+// owned_stack re-checks against /v1/health) and the Runtime source profile the
+// render CLI resolves. Naming both is what lets a refused render say which one
+// differed; the render command's own text alone cannot.
+function runtimeIdentityFiles() {
+  const files = [['runtime restart receipt', RESTART_LOG]];
+  if (stackRoot && stackVersion) {
+    const installed = path.join(stackRoot, 'program/versions', stackVersion);
+    files.push(
+      ['published owner identity (installed version record)', path.join(installed, 'version.json')],
+      ['installed Runtime source profile', path.join(installed, 'profile.json')],
+      ['profile the render CLI resolves', path.join(stackRoot, 'data/runtime/source-profiles/astrid.json')],
+      ['live owner discovery record', path.join(stackRoot, 'data/runtime/discovery.json')],
+    );
+  }
+  return files.filter(([, file]) => existsSync(file));
 }

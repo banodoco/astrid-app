@@ -105,6 +105,7 @@ let stackEnv;
 let editorPort;
 let stackPython;
 let stackVersion;
+let runtimeIdentity;
 let rendererEnv;
 
 function run(command, args = [], options = {}) {
@@ -424,7 +425,25 @@ test('re-binds the isolated Runtime identity after every product checkout', asyn
   }
   assert.ok(ready,
     `the restarted Runtime did not answer /api/runtime/v1/health within 300 s; see ${RESTART_LOG}`);
+
+  // Record the identity the render will be held to. The driver's owned_stack
+  // (astrid-dev render_parity.py) requires /v1/health identity to equal the
+  // installed version record's, and the render CLI refuses a live owner it
+  // cannot bind to, so both operands belong in the artifact: on 52670066558 the
+  // render was refused with code=identity_mismatch and the run captured neither.
+  const health = JSON.parse(run('curl', ['--silent', '--fail',
+    `http://127.0.0.1:${editorPort}/api/runtime/v1/health`]));
+  const installed = JSON.parse(readFileSync(path.join(stackRoot, 'program/versions', stackVersion,
+    'version.json'), 'utf8')).identity ?? null;
+  runtimeIdentity = {
+    live_health: health.identity ?? null,
+    installed_version: installed,
+    runtime_instance_id: health.runtime_instance_id ?? null,
+    restart_exit: restarted.status,
+  };
+  console.log(`runtime identity: ${JSON.stringify(runtimeIdentity)}`);
   console.log(`restarted Runtime is ready; receipt at ${RESTART_LOG}`);
+
 });
 
 test('runs the 23-clip film-shaped parity smoke', () => {
@@ -509,6 +528,9 @@ test('summarises the smoke rows', () => {
     `output_sha256=${report.output_sha256 ?? 'n/a'}`,
     `render_wall_seconds=${report.render_wall_seconds ?? 'n/a'}`,
     `preview_media_readiness=${report.preview_media_readiness?.status ?? 'n/a'}`,
+    `runtime_identity=${JSON.stringify(runtimeIdentity?.live_health ?? null)}`,
+    `installed_version_identity=${JSON.stringify(runtimeIdentity?.installed_version ?? null)}`,
+    `runtime_restart_exit=${runtimeIdentity?.restart_exit ?? 'n/a'}`,
     `results=${RESULTS_JSONL}`,
   ].join('\n'));
 

@@ -1,0 +1,452 @@
+/**
+ * Plan 87 card 87-03, "Small parity smoke before any heavy run". Proof only.
+ *
+ * This test is the whole change. Nothing in the product is touched, no workflow
+ * file is added — the App-broker token has no `workflows` write — and nothing is
+ * pushed to the Plan 87 branch. It reproduces, step for step, the isolated hosted
+ * job `film-shaped-23` (release-19-lead ruling R19-FIXES-8703-NO-WORKFLOW-VENUE,
+ * banodoco/astrid-dev#4423) on a standard hosted ubuntu-24.04 CPU runner ($0,
+ * public repository) through the App's existing `Focused proof` workflow:
+ *
+ *   python3 <astrid-dev>/plans/87-render-works/evidence/r16/render_parity.py \
+ *     --app <app> --variant film-shaped --clips 23 --content-extent \
+ *     --times 1,3,5,10,17,30,100,190
+ *
+ * Inputs, all pinned in this file:
+ *   * App under test: the Plan 87 product head, branch release/18/plan-87,
+ *     c763e9404346b71cce6efdfc1ed8654da7703944. It is checked out explicitly
+ *     because the parity driver needs 87-02/87-02a/87-02b (the independently
+ *     verified source-frame witness) which only that line carries. Its manifest
+ *     pins the Agent and Runtime below; assert the motion source rather than
+ *     trusting a moving branch.
+ *   * Motion source: the App manifest's own pin
+ *     (banodoco/poms_packs 81dcf0b4, pack-tree-v1 be6abd1f...), delivered by the
+ *     isolated installer as a release default. Never a local-folder `packs add`:
+ *     the pinned Agent treats a local source without commit provenance as
+ *     unpinned and the release-pin check refuses it. The default is verified
+ *     read-only (installed tree, PIN, group admission and build provenance) and
+ *     the smoke stops before rendering if it is absent or mismatched.
+ *   * Renderer environment: the App head's own Plan 87 focused proof resolves
+ *     ASTRID_REMOTION_PROJECT_DIR and ASTRID_NODE_EXECUTABLE from the selected
+ *     install's version.json and exports them before it renders. The card's
+ *     authored workflow omitted that hand-off, so its fixture stops at the
+ *     pinned Agent's renderer compiler with "does not declare esbuild"; the
+ *     hand-off below is that same provenance-checked resolution.
+ *   * Proof implementation: astrid-dev render_parity.py, bound by sha256 below.
+ *
+ * The `Focused proof` runner writes one JUnit report and prints no test output,
+ * so every step states its verdict in an assertion message and the smoke rows
+ * are additionally written to REPORT_DIR/p87-03-evidence.xml for the artifact.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn, spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
+import {closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const RUNNER_TEMP = process.env.RUNNER_TEMP || os.tmpdir();
+const SCRATCH = path.join(RUNNER_TEMP, 'p87-03-sl1');
+const STACK_LOG = path.join(RUNNER_TEMP, 'p87-03-stack.log');
+const RESULT_JSON = path.join(RUNNER_TEMP, 'p87-03-result.json');
+const PACK_VERIFY_JSON = path.join(RUNNER_TEMP, 'p87-03-pack-verify.json');
+const DEFAULTS_REPAIR_JSON = path.join(RUNNER_TEMP, 'p87-03-defaults-needs-repair.json');
+const RESULTS_JSONL = path.join(SCRATCH, 'results.jsonl');
+const VERSIONS_JSON = path.join(SCRATCH, 'versions.json');
+
+// The card's pinned inputs, verbatim from the authored workflow.
+const APP_REPO = 'https://github.com/banodoco/astrid-app';
+const APP_UNDER_TEST = 'c763e9404346b71cce6efdfc1ed8654da7703944';
+const ASTRID_DEV_REPO = 'https://github.com/banodoco/astrid-dev';
+const ASTRID_DEV_REF = '9777e527fe5dcd5f3e7156d6aa9c46a0a882b2b5';
+const RENDER_PARITY_PATH = 'plans/87-render-works/evidence/r16/render_parity.py';
+const RENDER_PARITY_SHA256 = 'eacdc1820b92a2c33516ba60d352e0d3c054d0f2e98d26d8c6e1be2f3dd13cb6';
+const MOTION_REPO = 'https://github.com/banodoco/poms_packs';
+const MOTION_COMMIT = '81dcf0b499217532140b3392b723b28575e6f7af';
+const MOTION_DIGEST = 'be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf';
+const RGB_BOUND = 3;
+const TIMES = '1,3,5,10,17,30,100,190';
+const TOOLCHAINS = ['/usr/local/lib/android', '/opt/ghc', '/usr/share/dotnet', '/usr/local/share/boost'];
+
+// State shared by the ordered steps below.
+let appDir;
+let astridDevDir;
+let renderParity;
+let stackProcess;
+let stackRoot;
+let stackHome;
+let stackEnv;
+let editorPort;
+let stackPython;
+let stackVersion;
+let rendererEnv;
+
+function run(command, args = [], options = {}) {
+  const result = spawnSync(command, args, {encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...options});
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args.join(' ')} exited ${result.status}\n--- stdout ---\n${result.stdout ?? ''}\n--- stderr ---\n${result.stderr ?? ''}`);
+  }
+  return result.stdout ?? '';
+}
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+// A clean, shallow checkout of one pinned commit, exactly as actions/checkout
+// resolves a full SHA: fetch just that commit, detach, then read it back.
+function checkout(repository, ref, destination) {
+  mkdirSync(destination, {recursive: true});
+  run('git', ['init', '--quiet', destination]);
+  run('git', ['-C', destination, 'remote', 'add', 'origin', repository]);
+  run('git', ['-C', destination, 'fetch', '--no-tags', '--depth=1', 'origin', ref], {timeout: 900_000});
+  run('git', ['-C', destination, 'checkout', '--quiet', '--detach', 'FETCH_HEAD']);
+  return run('git', ['-C', destination, 'rev-parse', 'HEAD']).trim();
+}
+
+function freeKiB(target) {
+  const rows = run('df', ['-Pk', target]).trimEnd().split('\n');
+  return Number(rows[1].split(/\s+/)[3]);
+}
+
+function escapeXml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => (
+    {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'}[character]));
+}
+
+function record(body) {
+  const reportDir = process.env.REPORT_DIR;
+  if (reportDir) {
+    mkdirSync(reportDir, {recursive: true});
+    writeFileSync(path.join(reportDir, 'p87-03-evidence.xml'),
+      `<?xml version="1.0" encoding="utf-8"?>\n<testsuite name="p87-03-isolated-smoke-evidence">\n  <system-out>${escapeXml(body)}</system-out>\n</testsuite>\n`);
+  }
+  return body;
+}
+
+test('records the runner image and frees runner disk for the isolated stack', () => {
+  console.log(`ImageOS=${process.env.ImageOS ?? ''} ImageVersion=${process.env.ImageVersion ?? ''}`);
+  console.log(run('uname', ['-a']).trimEnd());
+  console.log(readFileSync('/etc/os-release', 'utf8').trimEnd());
+  console.log(run('df', ['-h', '/']).trimEnd());
+
+  for (const toolchain of TOOLCHAINS) {
+    // Hosted images carry toolchains this smoke does not use; the isolated stack
+    // installs its own Runtime, Remotion tree and browsers and needs the 15 GiB
+    // floor in scripts/save-loop/start-isolated-linux.sh.
+    const removed = spawnSync('sudo', ['rm', '-rf', toolchain], {encoding: 'utf8'});
+    console.log(`free: sudo rm -rf ${toolchain} -> ${removed.status === 0 ? 'ok' : 'tolerated'}`);
+  }
+
+  console.log(run('df', ['-h', '/']).trimEnd());
+});
+
+test('checks out the App plan product head and asserts its manifest pins', () => {
+  appDir = path.join(RUNNER_TEMP, 'p87-03-app');
+  const head = checkout(APP_REPO, APP_UNDER_TEST, appDir);
+  assert.equal(head, APP_UNDER_TEST, `App checkout is not the pinned product head: ${head}`);
+
+  const manifest = JSON.parse(readFileSync(path.join(appDir, 'public/install-manifest.json'), 'utf8'));
+  for (const [name, sha] of [['agent', manifest.agent?.sha], ['runtime', manifest.runtime?.sha]]) {
+    assert.match(sha ?? '', /^[0-9a-f]{40}$/, `App manifest ${name} pin is not a full SHA: ${sha}`);
+  }
+
+  const motion = manifest.packs?.astrid_motion;
+  assert.ok(motion, 'App manifest declares no packs.astrid_motion release default');
+  assert.equal(motion.repo, MOTION_REPO,
+    `App manifest motion repo is not the card's pin: ${JSON.stringify(motion)}`);
+  assert.equal(motion.commit, MOTION_COMMIT,
+    `App manifest motion commit is not the card's pin: ${JSON.stringify(motion)}`);
+  assert.equal(motion.digest_rule, 'pack-tree-v1',
+    `App manifest motion digest rule is not pack-tree-v1: ${JSON.stringify(motion)}`);
+  assert.equal(motion.digest, MOTION_DIGEST,
+    `App manifest motion digest is not the card's pin: ${JSON.stringify(motion)}`);
+  console.log(`packs.astrid_motion = ${JSON.stringify(motion)}`);
+
+  const runtimeLock = JSON.parse(readFileSync(path.join(appDir, 'runtime.lock.json'), 'utf8'));
+  assert.match(runtimeLock.source_commit ?? '', /^[0-9a-f]{40}$/,
+    `runtime.lock.json has no full source_commit: ${runtimeLock.source_commit}`);
+
+  // The parity driver requires this witness; name its absence here rather than
+  // after an expensive render.
+  const builder = readFileSync(path.join(appDir, 'scripts/save-loop/build-fixture.mjs'), 'utf8');
+  assert.ok(builder.includes('source_frame_witness'),
+    'App head has no 87-02b source_frame_witness in scripts/save-loop/build-fixture.mjs');
+  assert.ok(builder.includes('non_media_clips'),
+    'App head has no 87-02b non_media_clips in scripts/save-loop/build-fixture.mjs');
+  console.log(`fixture witness present; app=${head} runtime.lock.json source_commit=${runtimeLock.source_commit}`);
+});
+
+test('enforces the isolated-runner disk floor', () => {
+  assert.ok(process.env.RUNNER_TEMP, 'RUNNER_TEMP is not set; the disk floor has no filesystem to check');
+  const availableKiB = freeKiB(RUNNER_TEMP);
+  console.log(`free on ${RUNNER_TEMP}: ${Math.floor(availableKiB / 1024)} MiB`);
+  assert.ok(availableKiB >= 16 * 1024 * 1024,
+    `Hosted runner has ${Math.floor(availableKiB / 1024)} MiB free on ${RUNNER_TEMP}; the isolated stack needs 15 GiB plus install headroom (df -Pk says ${availableKiB} KiB)`);
+});
+
+test('binds the proof implementation by content', () => {
+  astridDevDir = path.join(SCRATCH, 'astrid-dev');
+  const head = checkout(ASTRID_DEV_REPO, ASTRID_DEV_REF, astridDevDir);
+  assert.equal(head, ASTRID_DEV_REF, `astrid-dev checkout is not the pinned proof implementation: ${head}`);
+
+  renderParity = path.join(astridDevDir, RENDER_PARITY_PATH);
+  const digest = createHash('sha256').update(readFileSync(renderParity)).digest('hex');
+  assert.equal(digest, RENDER_PARITY_SHA256,
+    `render_parity.py sha256 is ${digest}, not the pinned ${RENDER_PARITY_SHA256}`);
+  run('python3', [renderParity, '--help'], {stdio: ['ignore', 'ignore', 'ignore']});
+  console.log(`render_parity.py sha256=${digest} lines=${run('wc', ['-l', renderParity]).trim()}`);
+});
+
+test('starts the isolated stack and records its versions', async () => {
+  assert.ok(appDir, 'the App checkout is missing; step 2 did not finish');
+  mkdirSync(SCRATCH, {recursive: true});
+  stackRoot = path.join(SCRATCH, 'stack');
+
+  const descriptor = openSync(STACK_LOG, 'w');
+  stackProcess = spawn(path.join(appDir, 'scripts/save-loop/start-isolated-linux.sh'), [], {
+    cwd: appDir,
+    env: {...process.env, SL1_SCRATCH: SCRATCH},
+    stdio: ['ignore', descriptor, descriptor],
+  });
+  await new Promise((resolve, reject) => {
+    stackProcess.once('spawn', resolve);
+    stackProcess.once('error', reject);
+  });
+  closeSync(descriptor);
+
+  const infoPath = path.join(stackRoot, 'stack-info.txt');
+  let ready = false;
+  const deadline = Date.now() + 900_000;
+  while (Date.now() < deadline) {
+    if (stackProcess.exitCode !== null || stackProcess.signalCode !== null) {
+      console.log(readFileSync(STACK_LOG, 'utf8'));
+      throw new Error(`isolated stack wrapper exited early (code=${stackProcess.exitCode} signal=${stackProcess.signalCode})`);
+    }
+    if (existsSync(infoPath) && statSync(infoPath).size > 0) {
+      const candidate = /^EDITOR_PORT=(.*)$/m.exec(readFileSync(infoPath, 'utf8'))?.[1];
+      if (candidate && spawnSync('curl', ['--silent', '--fail',
+        `http://127.0.0.1:${candidate}/api/runtime/v1/health`], {stdio: 'ignore'}).status === 0) {
+        ready = true;
+        break;
+      }
+    }
+    await sleep(2000);
+  }
+  if (!ready) {
+    console.log(readFileSync(STACK_LOG, 'utf8'));
+    throw new Error(`isolated stack did not become ready within 900 s; see ${STACK_LOG}`);
+  }
+
+  const stackInfo = readFileSync(infoPath, 'utf8');
+  console.log(stackInfo.trimEnd());
+  console.log(run('df', ['-h', SCRATCH]).trimEnd());
+
+  const rows = Object.fromEntries(stackInfo.split('\n').filter((line) => line.includes('='))
+    .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  editorPort = rows.EDITOR_PORT;
+  stackHome = path.join(stackRoot, 'home');
+  stackEnv = {
+    HOME: stackHome,
+    XDG_DATA_HOME: path.join(stackHome, '.local/share'),
+    XDG_STATE_HOME: path.join(stackHome, '.local/state'),
+    XDG_CACHE_HOME: path.join(stackHome, '.cache'),
+    XDG_CONFIG_HOME: path.join(stackHome, '.config'),
+  };
+
+  const version = readFileSync(path.join(stackRoot, 'program/current'), 'utf8').trim();
+  stackPython = path.join(stackRoot, 'program/versions', version, 'py/bin/python');
+  stackVersion = version;
+  assert.ok(existsSync(stackPython), `the isolated stack installed no Python at ${stackPython}`);
+  assert.equal(rows.APP_SHA, APP_UNDER_TEST,
+    `the isolated stack built ${rows.APP_SHA}, not the App under test ${APP_UNDER_TEST}`);
+  assert.match(rows.AGENT_SHA ?? '', /^[0-9a-f]{40}$/, `the isolated stack reported no Agent pin: ${rows.AGENT_SHA}`);
+  assert.match(rows.EDITOR_PORT ?? '', /^[0-9]+$/, `the isolated stack reported no editor port: ${rows.EDITOR_PORT}`);
+
+  writeFileSync(VERSIONS_JSON, `${JSON.stringify({
+    app: rows.APP_SHA, agent: rows.AGENT_SHA, runtime: rows.RUNTIME_SHA,
+    editor_port: rows.EDITOR_PORT, project_id: rows.PROJECT_ID, timeline_id: rows.TIMELINE_ID,
+  }, null, 2)}\n`);
+  console.log(readFileSync(VERSIONS_JSON, 'utf8').trimEnd());
+});
+
+test('verifies the release-default motion pack read-only', () => {
+  assert.ok(stackEnv && editorPort && stackPython, 'the isolated stack is not running; step 5 did not finish');
+  const pack = path.join(stackHome, 'Astrid/packs/astrid_motion');
+  if (!existsSync(pack)) {
+    console.log(spawnSync('ls', ['-la', path.join(stackHome, 'Astrid/packs')], {encoding: 'utf8'}).stdout ?? '');
+    throw new Error(`STOP: the isolated installer installed no astrid_motion release default at ${pack}`);
+  }
+
+  const environment = {...process.env, ...stackEnv, PACK: pack,
+    APP_MANIFEST: path.join(appDir, 'public/install-manifest.json')};
+  const verify = run(stackPython,
+    ['-X', 'utf8', '-I', '-c',
+      "import json,os;from pathlib import Path;from astrid.core.pack.release_manifest import verify_release_default;from astrid.core.pack.identity import pack_digest,read_pin;m=json.loads(Path(os.environ['APP_MANIFEST']).read_text());pin=m['packs']['astrid_motion'];p=Path(os.environ['PACK']);rec=verify_release_default(p,pin);print(json.dumps({'pack_id':'astrid_motion','pack_path':str(p),'declared_pin':pin,'installed_pin':read_pin(p/'PIN'),'tree_digest':pack_digest(p),'admitted_record':rec},sort_keys=True))"],
+    {env: environment});
+  writeFileSync(PACK_VERIFY_JSON, verify);
+  console.log(verify.trimEnd());
+
+  const repair = run(stackPython,
+    ['-X', 'utf8', '-I', '-m', 'astrid.installer.default_packs', 'needs-repair'],
+    {env: {...process.env, ...stackEnv}});
+  writeFileSync(DEFAULTS_REPAIR_JSON, repair);
+  console.log(repair.trimEnd());
+
+  const installed = JSON.parse(readFileSync(PACK_VERIFY_JSON, 'utf8'));
+  const defaults = JSON.parse(readFileSync(DEFAULTS_REPAIR_JSON, 'utf8'));
+  assert.equal(installed.tree_digest, MOTION_DIGEST,
+    `installed motion tree digest is ${installed.tree_digest}, not the App manifest pin ${MOTION_DIGEST}`);
+  assert.equal(installed.installed_pin?.digest, MOTION_DIGEST,
+    `installed motion PIN digest is ${installed.installed_pin?.digest}, not the App manifest pin ${MOTION_DIGEST}`);
+  assert.equal(installed.installed_pin?.commit, MOTION_COMMIT,
+    `installed motion PIN commit is ${installed.installed_pin?.commit}, not the App manifest pin ${MOTION_COMMIT}`);
+  assert.equal(installed.installed_pin?.origin, 'default',
+    `installed motion PIN origin is ${installed.installed_pin?.origin}, not the installer's release default`);
+  assert.equal(defaults.needed, false,
+    `installed release defaults do not match their pins: ${JSON.stringify(defaults)}`);
+  console.log('release-default motion pack verified: tree, PIN, admission and build provenance');
+});
+
+test('resolves the installed renderer environment for the fixture', () => {
+  assert.ok(stackPython && stackVersion, 'the isolated stack is not running; step 5 did not finish');
+  const program = `
+import json, os, subprocess, sys
+from pathlib import Path
+from astrid.core.element.project_packs import _renderer_compiler
+
+version = Path(sys.argv[1]).resolve(strict=True)
+record = json.loads((version / 'version.json').read_text())
+if Path(record['root']).resolve(strict=True) != version:
+    raise RuntimeError('version record root mismatch')
+names = ('ASTRID_REMOTION_PROJECT_DIR', 'ASTRID_NODE_EXECUTABLE')
+paths = {name: Path(record['env'][name]).resolve(strict=True) for name in names}
+if any(not path.is_relative_to(version) for path in paths.values()):
+    raise RuntimeError('renderer path is outside the selected install')
+project, node = (paths[name] for name in names)
+package = json.loads((project / 'package.json').read_text())
+lock = json.loads((project / 'package-lock.json').read_text())
+pin = package['dependencies']['esbuild']
+if (pin != '0.27.7' or lock['packages']['']['dependencies']['esbuild'] != pin
+        or lock['packages']['node_modules/esbuild']['version'] != pin):
+    raise RuntimeError('Remotion esbuild pin or lock mismatch')
+os.environ.update({name: str(paths[name]) for name in names})
+admitted_node, api = _renderer_compiler()
+if admitted_node.resolve(strict=True) != node or not api.resolve(strict=True).is_relative_to(version):
+    raise RuntimeError('renderer compiler escaped the selected install')
+node_version = subprocess.check_output([str(node), '--version'], text=True).strip()
+print(json.dumps({'remotion_project': str(project), 'node': str(node), 'node_version': node_version,
+                  'esbuild_api': str(api), 'esbuild_version': pin}, sort_keys=True))
+`;
+  const resolution = JSON.parse(run(stackPython,
+    ['-X', 'utf8', '-I', '-c', program, path.join(stackRoot, 'program/versions', stackVersion)],
+    {env: {...process.env, ...stackEnv}}));
+  console.log(JSON.stringify(resolution, null, 2));
+
+  // The App's own Plan 87 focused proof hands these two paths to every process
+  // that admits a project element; the card's authored workflow omitted the
+  // hand-off, so the fixture cannot reach the renderer without it.
+  rendererEnv = {
+    ASTRID_REMOTION_PROJECT_DIR: resolution.remotion_project,
+    ASTRID_NODE_EXECUTABLE: resolution.node,
+  };
+  for (const [name, value] of Object.entries(rendererEnv)) {
+    assert.ok(path.isAbsolute(value) && existsSync(value), `${name} is not an absolute installed path: ${value}`);
+  }
+});
+
+test('runs the 23-clip film-shaped parity smoke', () => {
+  assert.ok(stackEnv && editorPort && stackPython && rendererEnv, 'the isolated stack is not running; step 5 or 6 did not finish');
+  run('npx', ['playwright', 'install', 'chromium'], {cwd: REPO, timeout: 1_800_000});
+  const chrome = run('node', ['-e', 'process.stdout.write(require("playwright").chromium.executablePath())'],
+    {cwd: REPO}).trim();
+  assert.ok(path.isAbsolute(chrome), `no Playwright Chromium executable path: ${chrome}`);
+  assert.equal(spawnSync('test', ['-x', chrome], {stdio: 'ignore'}).status, 0,
+    `Playwright Chromium is not executable: ${chrome}`);
+  console.log(`SAVE_LOOP_CHROME=${chrome}`);
+
+  const pack = path.join(stackHome, 'Astrid/packs/astrid_motion');
+  const result = spawnSync('python3', [renderParity, '--app', appDir, '--variant', 'film-shaped', '--clips', '23',
+    '--content-extent', '--times', TIMES], {
+    encoding: 'utf8',
+    cwd: appDir,
+    maxBuffer: 256 * 1024 * 1024,
+    env: {...process.env, ...stackEnv, ...rendererEnv, SAVE_LOOP_ROOT: stackRoot,
+      SAVE_LOOP_BASE_URL: `http://127.0.0.1:${editorPort}`, SAVE_LOOP_COLLECTION_PACK: pack,
+      SAVE_LOOP_CHROME: chrome},
+  });
+  writeFileSync(RESULT_JSON, result.stdout ?? '');
+  console.log(result.stdout ?? '');
+  if (result.stderr) console.log(result.stderr);
+  assert.equal(result.status, 0,
+    `parity smoke exited ${result.status}: ${summarise(result.stdout ?? '')}`);
+});
+
+test('summarises the smoke rows', () => {
+  assert.ok(existsSync(RESULT_JSON), `the parity smoke wrote no report at ${RESULT_JSON}`);
+  const report = JSON.parse(readFileSync(RESULT_JSON, 'utf8'));
+  const rows = [];
+  for (const sample of report.samples ?? []) {
+    rows.push(JSON.stringify({kind: 'sample', variant: report.variant, status: report.status, ...sample}));
+  }
+  rows.push(JSON.stringify({
+    kind: 'run', unit: report.unit, variant: report.variant, status: report.status, stage: report.stage,
+    error: report.error ?? null, tuple: report.tuple ?? null, task_id: report.task_id ?? null,
+    run_id: report.run_id ?? null, revision_id: report.revision_id ?? null,
+    content_extent_seconds: report.content_extent_seconds ?? null,
+    decoded_length_seconds: report.decoded_length_seconds ?? null, decoded_frames: report.decoded_frames ?? null,
+    output_sha256: report.output_sha256 ?? null, rgb_mean_bound: report.rgb_mean_bound ?? null,
+    render_wall_seconds: report.render_wall_seconds ?? null,
+    minimum_free_disk_bytes: report.minimum_free_disk_bytes ?? null,
+    preview_media_readiness: report.preview_media_readiness?.status ?? null,
+  }));
+  mkdirSync(path.dirname(RESULTS_JSONL), {recursive: true});
+  writeFileSync(RESULTS_JSONL, `${rows.join('\n')}\n`);
+  console.log(rows.join('\n'));
+
+  const samples = report.samples ?? [];
+  const bound = report.rgb_mean_bound ?? RGB_BOUND;
+  const within = samples.filter((row) => (row.rgb_mean_absolute_difference ?? Infinity) <= bound).length;
+  const line = `PARITY-SMOKE status=${report.status ?? 'no-report'} stage=${report.stage ?? 'n/a'} samples=${within}/${samples.length} within-bound error=${report.error ?? 'none'}`;
+  console.log(line);
+  record([
+    line,
+    `variant=${report.variant ?? 'n/a'}`,
+    `tuple=${JSON.stringify(report.tuple ?? null)}`,
+    `content_extent_seconds=${report.content_extent_seconds ?? 'n/a'}`,
+    `decoded_length_seconds=${report.decoded_length_seconds ?? 'n/a'}`,
+    `decoded_frames=${report.decoded_frames ?? 'n/a'}`,
+    `output_sha256=${report.output_sha256 ?? 'n/a'}`,
+    `render_wall_seconds=${report.render_wall_seconds ?? 'n/a'}`,
+    `preview_media_readiness=${report.preview_media_readiness?.status ?? 'n/a'}`,
+    `results=${RESULTS_JSONL}`,
+  ].join('\n'));
+
+  assert.equal(report.status, 'pass',
+    `parity smoke reported status=${report.status} stage=${report.stage} error=${report.error ?? 'none'}`);
+  assert.ok(samples.length > 0, 'parity report has no sampled frames');
+  assert.equal(within, samples.length,
+    `${samples.length - within}/${samples.length} sampled frames exceed the RGB mean bound ${bound}: ${JSON.stringify(samples)}`);
+});
+
+test('stops the isolated stack', async () => {
+  if (!stackProcess || stackProcess.exitCode !== null || stackProcess.signalCode !== null) return;
+  stackProcess.kill('SIGTERM');
+  await once(stackProcess, 'exit');
+  console.log('isolated stack stopped');
+});
+
+function summarise(output) {
+  try {
+    const report = JSON.parse(output);
+    return `status=${report.status} stage=${report.stage} error=${report.error ?? 'none'}`;
+  } catch {
+    return output.trim().split('\n').slice(-3).join(' | ');
+  }
+}

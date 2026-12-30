@@ -124,6 +124,8 @@ for (const phone of [false, true]) {
             const score = name === '.j-rhythm';
             const depth = panel.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'scale');
             const time = move.currentTime;
+            move.pause();
+            depth?.pause();
             const positions = [0, 0.5, 1].map(fraction => {
               move.currentTime = delay + Number(duration) * fraction;
               if (depth) depth.currentTime = move.currentTime;
@@ -137,21 +139,43 @@ for (const phone of [false, true]) {
               return score ? box.left : box.top - stage.getBoundingClientRect().top;
             });
             move.currentTime = time;
-            if (depth) depth.currentTime = time;
+            if (depth) {
+              depth.currentTime = time;
+              depth.play();
+            }
+            move.play();
             const [a, b, c] = destination === 'edit' ? positions : positions.reverse();
             if (!(score ? a > b && b > c : a < b && b < c)) throw new Error('Wrong direction for ' + name);
             moves.set(name, { from: a, to: c, duration: Number(duration) });
           };
-          location.hash = destination;
-          const until = performance.now() + 4000;
-          while (performance.now() < until) {
-            await new Promise(requestAnimationFrame);
-            if (stage.getAttribute('data-splice') !== destination) continue;
-            inspect('.j-rhythm');
-            inspect('.j-lakes');
-            if (moves.size === 2) return { score: moves.get('.j-rhythm')!, tray: moves.get('.j-lakes')! };
+          // The two motions start on different commits. Observe each one
+          // before the next paint can retire a panel on a slow renderer.
+          let observer: MutationObserver | undefined;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error('Missing move to ' + destination +
+                ', captured ' + [...moves.keys()].join(', '))), 6000);
+              observer = new MutationObserver(() => {
+                if (stage.getAttribute('data-splice') !== destination) return;
+                try {
+                  inspect('.j-rhythm');
+                  inspect('.j-lakes');
+                  if (moves.size === 2) {
+                    clearTimeout(timeout);
+                    resolve();
+                  }
+                } catch (error) {
+                  clearTimeout(timeout);
+                  reject(error);
+                }
+              });
+              observer.observe(stage, { subtree: true, attributeFilter: ['data-splice', 'data-departed', 'data-skipped'] });
+              location.hash = destination;
+            });
+          } finally {
+            observer?.disconnect();
           }
-          throw new Error('Missing Gallery or Beat-sync move to ' + destination);
+          return { score: moves.get('.j-rhythm')!, tray: moves.get('.j-lakes')! };
         }, destination);
         expect(motion.tray.to - motion.tray.from).toBeGreaterThan(100);
         expect(motion.score.from).toBeGreaterThan(page.viewportSize()!.width);

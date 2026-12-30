@@ -68,17 +68,17 @@ test('the two rooms travel together and a moving arrow remains the hit target', 
       const observer = new MutationObserver(() => {
         if (root.getAttribute('data-journey') !== destination) return;
         observer.disconnect();
-        requestAnimationFrame(() => {
-          const deck = root.querySelector('.j-rooms')!;
-          getComputedStyle(deck).getPropertyValue('translate');
-          const turn = deck.getAnimations().find((animation) =>
-            animation instanceof CSSTransition && animation.transitionProperty === 'translate');
-          if (!turn) { clearTimeout(timer); reject(new Error('Missing translate transition')); return; }
-          turn.pause();
-          turn.currentTime = Number(turn.effect!.getTiming().duration) * 0.5;
-          clearTimeout(timer);
-          resolve();
-        });
+        // The next animation frame can already be past the 560ms turn
+        // on a busy WebKit worker. Resolve the style on the commit itself.
+        const deck = root.querySelector('.j-rooms')!;
+        getComputedStyle(deck).getPropertyValue('translate');
+        const turn = deck.getAnimations().find((animation) =>
+          animation instanceof CSSTransition && animation.transitionProperty === 'translate');
+        clearTimeout(timer);
+        if (!turn) { reject(new Error('Missing translate transition to ' + destination)); return; }
+        turn.pause();
+        turn.currentTime = Number(turn.effect!.getTiming().duration) * 0.5;
+        resolve();
       });
       observer.observe(root, { attributeFilter: ['data-journey'] });
       if (action === 'next') root.querySelector<HTMLAnchorElement>('.j-page-links a:last-of-type')!.click();

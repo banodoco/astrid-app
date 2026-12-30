@@ -6,8 +6,15 @@ import { PaneControlTab } from './PaneControlTab';
 
 vi.mock('@/shared/hooks/mobile', () => ({ useIsMobile: () => false, useIsTablet: () => false }));
 
-const renderTab = (side: 'right' | 'left' | 'bottom', isOpen = false, isLocked = false) =>
-  render(
+/** `hostClassName` renders the tab inside a host element, so a test can read what
+ *  the tab inherits from the region that placed it. */
+const renderTab = (
+  side: 'right' | 'left' | 'bottom',
+  isOpen = false,
+  isLocked = false,
+  hostClassName?: string,
+) => {
+  const tab = (
     <TooltipProvider>
       <PaneControlTab
         position={{ side, paneDimension: 300 }}
@@ -15,8 +22,10 @@ const renderTab = (side: 'right' | 'left' | 'bottom', isOpen = false, isLocked =
         handlers={{ toggleLock: vi.fn(), openPane: vi.fn(), handlePaneEnter: vi.fn(), handlePaneLeave: vi.fn() }}
         actions={{ thirdButton: { onClick: vi.fn(), ariaLabel: 'third', content: <span>0</span> } }}
       />
-    </TooltipProvider>,
+    </TooltipProvider>
   );
+  return render(hostClassName ? <div className={hostClassName}>{tab}</div> : tab);
+};
 
 describe('PaneControlTab grip', () => {
   it.each(['right', 'bottom'] as const)('rests as a slim grip on the %s and expands on hover and focus', (side) => {
@@ -51,5 +60,16 @@ describe('PaneControlTab grip', () => {
   it('keeps the full tab on other sides', () => {
     const { container } = renderTab('left');
     expect((container.querySelector('[data-pane-control]') as HTMLElement).dataset.paneControlGrip).toBeUndefined();
+  });
+
+  it('opts back into pointer events inside a hit-transparent host region', () => {
+    // A host may place the tab in a `pointer-events-none` region — the video
+    // editor parks the hosted bottom gallery tab in its gallery region, which is
+    // hit-transparent so an empty region never swallows timeline input. The tab
+    // must still be hoverable and clickable there.
+    const { container } = renderTab('bottom', false, false, 'pointer-events-none');
+    const tab = container.querySelector('[data-pane-control]') as HTMLElement;
+    expect(tab.className).toContain('pointer-events-auto');
+    expect(tab.closest('.pointer-events-auto')).toBe(tab);
   });
 });

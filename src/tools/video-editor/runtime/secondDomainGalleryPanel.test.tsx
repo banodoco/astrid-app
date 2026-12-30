@@ -505,6 +505,28 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
     expect(frame.style.right).toBe('');
   });
 
+  it('keeps the pane’s own bottom tab reachable inside the hit-transparent gallery region', () => {
+    mountShell();
+
+    // The gallery region is hit-transparent so an empty region never swallows a
+    // click meant for the timeline behind it; `pointer-events` inherits through
+    // the region and its `display: contents` host node, so anything inside that
+    // is meant to be used has to opt back in.
+    const region = document.querySelector<HTMLElement>('[data-panel-region="gallery"]');
+    expect(region).not.toBeNull();
+    expect(region?.className).toContain('pointer-events-none');
+
+    // The gallery pane's entry point — the bottom tab — is the only control the
+    // pane puts in that region, and it is the sole way to open the gallery from
+    // the shell. Without its own `pointer-events-auto` it inherits `none` and
+    // never sees a hover or a click.
+    const tab = region?.querySelector<HTMLElement>('[data-pane-control]') ?? null;
+    expect(tab).not.toBeNull();
+    expect(tab?.dataset.paneControlSide).toBe('bottom');
+    expect(tab?.closest('.pointer-events-auto')).not.toBeNull();
+    expect(tab?.closest('.pointer-events-auto')).toBe(tab);
+  });
+
   it('draws the hosted gallery into the box the shell assigns it, not the viewport bottom', () => {
     const { probe } = mountShell();
     const frame = galleryFrame();

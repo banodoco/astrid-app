@@ -427,7 +427,11 @@ const PaneControlTab: React.FC<PaneControlTabProps> = ({
         bgOpacity,
         transition,
         positionClasses,
-        'opacity-100 touch-none',
+        // The tab is a control, so it opts back into hit testing: a host may park
+        // it inside a hit-transparent region (the video editor's gallery region is
+        // `pointer-events-none` so it never swallows timeline input), and
+        // `pointer-events` inherits through the `display: contents` host node.
+        'opacity-100 touch-none pointer-events-auto',
         // Taller touch target for mobile side panes with single button
         isMobileSidePane && 'min-h-[72px] justify-center',
         gripResting && 'justify-center overflow-hidden !p-0 [&>button]:opacity-0 [&>div]:opacity-0',

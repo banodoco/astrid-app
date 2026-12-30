@@ -195,11 +195,20 @@ test('TF-2.3 edit then seek: the seek figure under a pending one-clip edit, and 
   const hold = await holdTimelineSaves(page);
   await editFirstTrackName(page, label);
   await expect.poll(() => hold.requests.length, { ...CEILING, message: 'the one edit must produce one Runtime commit' }).toBe(1);
-  const commit = hold.requests[0].postDataJSON() as { base_revision_id: string; commands: Array<{ op: string; select: string | null; args?: { values?: { label?: string } } }> };
-  expect(commit.commands[0].op, "the one edit is the App's own track-name command").toBe('track.set');
-  expect(commit.commands[0].args?.values?.label).toBe(label);
-  const trackId = String(commit.commands[0].select ?? '').replace(/^parent\/track:/, '');
-  expect(trackId, 'the commit must name the track it renames').not.toBe('');
+  // The App's own encoding of a lone track-name edit: a `doc.patch` carrying one change at
+  // `config.tracks.id:<track>.label` (src/tools/video-editor/commands/localSaveSession.ts, `isSingleTrackLabelDraft`).
+  const commit = hold.requests[0].postDataJSON() as {
+    base_revision_id: string;
+    commands: Array<{ op: string; args?: { changes?: Array<{ op: string; ref: string; path: string[]; value?: unknown }> } }>;
+  };
+  const renamed = commit.commands.flatMap((command) => command.args?.changes ?? [])
+    .filter((change) => change.path?.[0] === 'config' && change.path?.[1] === 'tracks' && change.path?.[3] === 'label');
+  expect(renamed, 'the held commit must carry the App track-name change').toHaveLength(1);
+  expect(renamed[0].op).toBe('set');
+  expect(renamed[0].ref).toBe('parent');
+  expect(renamed[0].value).toBe(label);
+  const trackId = String(renamed[0].path[2] ?? '').replace(/^id:/, '');
+  expect(trackId, 'the change must name the track it renames').not.toBe('');
   const beforeSeek = await persistedTimeline(harness, media.timelineId);
   expect(beforeSeek.tracks, 'the Runtime must not have seen the edit before the playhead moves').toEqual(mounted.tracks);
 

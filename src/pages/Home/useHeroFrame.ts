@@ -4,11 +4,10 @@ import { useLayoutEffect, type RefObject } from 'react';
 // beside the visible decoder describes the picture we're actually seeing.
 function currentPicture(host: HTMLElement) {
   for (const marker of host.querySelectorAll<HTMLElement>('[data-preview-presented-frame]')) {
-    const clip = marker.parentElement;
-    if (!clip || clip.checkVisibility?.({ opacityProperty: true }) === false) continue;
-    const picture = clip.querySelector<HTMLCanvasElement | HTMLVideoElement>('canvas, video');
+    const picture = marker.parentElement?.querySelector<HTMLCanvasElement | HTMLVideoElement>('canvas, video');
+    if (!picture || picture.checkVisibility?.({ opacityProperty: true }) === false) continue;
     if (picture instanceof HTMLVideoElement && picture.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) continue;
-    if (picture) return { picture, frame: marker.dataset.previewPresentedFrame };
+    return { picture, frame: marker.dataset.previewPresentedFrame };
   }
 }
 
@@ -52,13 +51,15 @@ export function useHeroFrame(container: RefObject<HTMLDivElement>, atHero: boole
       return;
     }
 
-    // Readiness and the playhead can both precede the first decoded
-    // picture. Keep the still until playback or a seek presents a new one.
+    // Pausing can finish one more decode offscreen. Its marker predates
+    // the return and says nothing about the restored backing surface.
+    // Only a presentation after re-entry should retire a captured still.
+    const onReturn = hold ? currentPicture(host)?.frame ?? hold.dataset.frame : '0';
     let paint = 0;
     let release: Animation | undefined;
     const inspect = () => {
       const shown = currentPicture(host);
-      if (!shown || shown.frame === (hold?.dataset.frame ?? '0')) return;
+      if (!shown || shown.frame === onReturn) return;
       observer.disconnect();
       paint = requestAnimationFrame(() => {
         host.setAttribute('data-astrid-advanced', '');
@@ -72,7 +73,7 @@ export function useHeroFrame(container: RefObject<HTMLDivElement>, atHero: boole
     };
     const observer = new MutationObserver(inspect);
     observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-preview-presented-frame'] });
-    inspect();
+    if (!hold) inspect();
     return () => {
       observer.disconnect();
       cancelAnimationFrame(paint);

@@ -89,11 +89,16 @@ test('the mobile monitor holds its own frame through Generate, before and after 
   await expect(still).toHaveCount(1);
   const frame = await still.getAttribute('data-frame');
   expect(Number(frame)).toBeGreaterThan(0);
-  // Simulate a decoder that loses its surface while the tab is away.
-  await host.evaluate(el => {
-    const film = el.querySelector<HTMLCanvasElement | HTMLVideoElement>('[data-preview-presented-frame] + :is(canvas, video)');
-    if (film) film.style.opacity = '0';
-  });
+  // Force the last offscreen decode to race the pause. Even a newer
+  // marker must not release the still over a discarded backing surface.
+  const marker = host.locator('[data-preview-presented-frame]').first();
+  const pausedFrame = await marker.evaluate((el, captured) => {
+    const film = el.parentElement!.querySelector<HTMLElement>('canvas, video')!;
+    const previous = el.getAttribute('data-preview-presented-frame')!;
+    film.style.opacity = '0';
+    el.setAttribute('data-preview-presented-frame', String(Number(captured) + 1));
+    return previous;
+  }, frame);
   await step('Previous');
   await expect(still).toBeVisible();
   await expect(still).toHaveAttribute('data-frame', frame!);
@@ -104,10 +109,10 @@ test('the mobile monitor holds its own frame through Generate, before and after 
     const pixel = node.getContext('2d')!.getImageData(20, 20, 1, 1).data;
     return pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] > 300;
   })).toBe(true);
-  await host.evaluate(el => {
-    const film = el.querySelector<HTMLElement>('[data-preview-presented-frame] + :is(canvas, video)');
-    if (film) film.style.removeProperty('opacity');
-  });
+  await marker.evaluate((el, paused) => {
+    el.setAttribute('data-preview-presented-frame', paused);
+    el.parentElement!.querySelector<HTMLElement>('canvas, video')!.style.removeProperty('opacity');
+  }, pausedFrame);
   await play.click();
   await expect(still).toHaveCount(0);
   await expect.poll(opening).toBe('none');

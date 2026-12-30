@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { createHash } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -96,11 +97,13 @@ describe('extension shared module import map dev server', () => {
       ].join('\n')),
     ]);
     const { createExtensionImportMapPlugin, EXTENSION_IMPORT_MAP_ID } = await import('./extensionImportMap');
+    // The launcher's private copy of the lock, in its own pack-build directory (scripts/dev-local-workspace.mjs).
+    const sharedModulesLockPath = path.join(root, 'pack-build', 'extension-shared-modules.json');
     const server: ViteDevServer = await createViteServer({
       configFile: false, root, logLevel: 'silent', appType: 'custom', server: { middlewareMode: true, hmr: false },
       // Module URLs are compared, never executed, so the optimizer's pre-bundling is not part of this check.
       optimizeDeps: { noDiscovery: true, include: [] },
-      plugins: [createExtensionImportMapPlugin()], resolve: { alias: fixtureAlias() },
+      plugins: [createExtensionImportMapPlugin({ sharedModulesLockPath })], resolve: { alias: fixtureAlias() },
     });
     const { createServer: createHttpServer } = await import('node:http');
     const http = createHttpServer(server.middlewares);
@@ -132,6 +135,9 @@ describe('extension shared module import map dev server', () => {
       expect(hostReact).toBeDefined();
       expect(wrapperReact).toBe(hostReact);
 
+      // Nothing is written until the server serves the page it records: a launcher must never be handed a lock it cannot see.
+      expect(existsSync(sharedModulesLockPath), 'the dev server wrote the lock before serving the page').toBe(false);
+
       // appType 'custom' leaves the page to the host; the same transform Vite runs on index.html in dev.
       const html = await server.transformIndexHtml('/', await readFile(path.join(root, 'index.html'), 'utf8'));
       const importMap = html.indexOf(`<script type="importmap" id="${EXTENSION_IMPORT_MAP_ID}">`);
@@ -156,6 +162,16 @@ describe('extension shared module import map dev server', () => {
         expect(binding.sha256, specifier).toBe(createHash('sha256').update(served).digest('hex'));
         expect(binding.url, specifier).toBe(imports[specifier]);
       }
+
+      // The same record, owner-only, where the launcher's pack build toolchain names it: its digests are of the bytes this
+      // server serves, which is what `astrid packs add` compares them against.
+      const written = JSON.parse(await readFile(sharedModulesLockPath, 'utf8')) as ExtensionSharedModuleLock;
+      expect(written).toEqual(lock);
+      for (const [specifier, binding] of Object.entries(written.shared_modules)) {
+        const served = await (await fetch(`${base}${binding.url}`)).text();
+        expect(binding.sha256, specifier).toBe(createHash('sha256').update(served).digest('hex'));
+      }
+      if (process.platform !== 'win32') expect(statSync(sharedModulesLockPath).mode & 0o777).toBe(0o600);
       const { assertHostSharedModules, SHARED_SPECIFIERS, IMPORT_MAP_ID, SHARED_MODULES_ID } = await import('../../src/tools/video-editor/runtime/runtimeModuleImport');
       const body = (id: string) => new RegExp(`id="${id}">(.*?)</script>`).exec(html)![1];
       const original = (globalThis as { document?: unknown }).document;
@@ -265,6 +281,9 @@ describe('extension shared module import map dev server', () => {
 
 describe('extension shared module import map build', () => {
   it('wires the import map plugin into the actual App config for build and dev', async () => {
+    // The launcher sets this exact name for the private lock (scripts/dev-local-workspace.mjs); the App config reads it.
+    const { SHARED_MODULES_LOCK_ENV } = await import('./extensionImportMap');
+    expect(SHARED_MODULES_LOCK_ENV).toBe('ASTRID_APP_SHARED_MODULES_LOCK');
     const envNames = [
       'ASTRID_CHECKOUT', 'ASTRID_PUBLIC_CHECKOUT', 'ASTRID_ELEMENT_ARTIFACT_ROOT',
       'ASTRID_PROJECT_PACKS_ROOT', 'VITE_WORKSPACE_RUNTIME_URL', 'WORKSPACE_RUNTIME_TOKEN_FILE',

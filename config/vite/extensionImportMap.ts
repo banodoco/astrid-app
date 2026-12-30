@@ -1,12 +1,19 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { OutputBundle, OutputChunk } from 'rollup';
-import type { Plugin, ViteDevServer } from 'vite';
+import type { Logger, Plugin, ViteDevServer } from 'vite';
 
 export const EXTENSION_IMPORT_MAP_ID = 'astrid-extension-importmap';
 export const EXTENSION_SHARED_MODULES_ID = 'astrid-extension-shared-modules';
 export const EXTENSION_SHARED_MODULES_FILE = 'extension-shared-modules.json';
+/** The launcher's private path for the dev lock; its pack build toolchain names this file (`--toolchain`). */
+export const SHARED_MODULES_LOCK_ENV = 'ASTRID_APP_SHARED_MODULES_LOCK';
+
+export interface ExtensionImportMapOptions {
+  /** Absolute owner-only path the dev server also writes the shared-module lock to, beside the page's copy. */
+  readonly sharedModulesLockPath?: string;
+}
 
 export type SharedModuleSpecifier =
   | 'react'
@@ -140,15 +147,28 @@ function injectIntoHead(html: string, scripts: string): string {
 }
 
 /**
+ * Write the same record the page carries to the launcher's private path, owner-only, so a pack build is handed exactly
+ * the wrapper bytes this dev server serves. Written whole and then moved into place: a reader never sees half a lock.
+ */
+function writeSharedModulesLock(file: string, lock: ExtensionSharedModuleLock): void {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(lock, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, file);
+}
+
+/**
  * The same six singleton wrappers serve both modes, so one loader and one import map contract work everywhere.
  * Build emits them as entry chunks of the host Rollup graph and records their digests in the lock. Dev serves each
  * wrapper through Vite's own transform pipeline at a stable URL, so bare imports inside the wrapper resolve to the
  * same optimized dependency URLs as the host app: React/SDK identity holds in both modes.
  */
-export function createExtensionImportMapPlugin(): Plugin {
+export function createExtensionImportMapPlugin(options: ExtensionImportMapOptions = {}): Plugin {
+  const sharedModulesLockPath = options.sharedModulesLockPath;
   const references = new Map<SharedModuleSpecifier, string>();
   let isBuild = false;
   let devServer: ViteDevServer | undefined;
+  let logger: Logger | undefined;
 
   return {
     name: 'astrid-extension-import-map',
@@ -161,6 +181,7 @@ export function createExtensionImportMapPlugin(): Plugin {
       }
       verifyPackageLock(resolved.root);
       isBuild = resolved.command === 'build';
+      logger = resolved.logger;
     },
     configureServer(server) {
       devServer = server;
@@ -191,7 +212,16 @@ export function createExtensionImportMapPlugin(): Plugin {
         if (!result) throw new Error(`Shared module ${specifier} produced no dev module.`);
         sharedModules[specifier] = Object.freeze({ url: devUrl(specifier), sha256: sha256(result.code), version: MODULE_VERSIONS[specifier] });
       }
-      return injectIntoHead(html, sharedModuleScripts(sharedModules).html);
+      const { lock, html: scripts } = sharedModuleScripts(sharedModules);
+      if (sharedModulesLockPath) {
+        try {
+          writeSharedModulesLock(sharedModulesLockPath, lock);
+        } catch (error) {
+          // The private copy serves a pack build: the page keeps its map and the editor keeps running without it.
+          logger?.warn(`The dev shared-module lock could not be written to ${sharedModulesLockPath}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return injectIntoHead(html, scripts);
     },
     resolveId(source) {
       return source.startsWith(PREFIX) ? source : null;

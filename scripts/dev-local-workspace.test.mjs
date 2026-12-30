@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, appendFileSync, rmSync, mkdirSync, chmodSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, appendFileSync, rmSync, mkdirSync, chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, it, test } from 'node:test';
 import { readGeneratedSchemaDigest } from './runtime-schema-guard.mjs';
 import { RUNTIME_ACCEPTED_SCHEMA_DIGESTS } from '../src/integrations/runtime/contract-metadata.ts';
@@ -21,6 +22,9 @@ import {
   resolveRuntimeDataRoot,
   resolveRuntimeCommand,
   loadLocalRuntimeEnvironment,
+  preparePackBuildToolchain,
+  PACK_BUILD_ESBUILD_VERSION,
+  PACK_BUILD_TOOLCHAIN_FILE,
   LOCAL_RUNTIME_ENV_KEYS,
   shellQuote,
 } from './dev-local-workspace-options.mjs';
@@ -267,6 +271,72 @@ describe('dev-local Runtime options', () => {
       args: ['-m', 'astrid_runtime.cli'],
       cwd: 'C:\\Users\\Ada\\Runtime',
     });
+  });
+});
+
+const sha256File = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+/** An App root holding its own pinned esbuild, as `node_modules/esbuild` is installed. */
+async function toolchainFixture({ esbuildVersion = PACK_BUILD_ESBUILD_VERSION, files = ['bin/esbuild', 'lib/main.js'] } = {}) {
+  const appRoot = await mkdtemp(join(tmpdir(), 'astrid-pack-toolchain-'));
+  temporaryDirectories.push(appRoot);
+  const esbuildRoot = join(appRoot, 'node_modules', 'esbuild');
+  await mkdir(join(esbuildRoot, 'bin'), { recursive: true });
+  await mkdir(join(esbuildRoot, 'lib'), { recursive: true });
+  await writeFile(join(esbuildRoot, 'package.json'), JSON.stringify({ name: 'esbuild', version: esbuildVersion }));
+  for (const file of files) await writeFile(join(esbuildRoot, file), `synthetic esbuild ${file}\n`);
+  return appRoot;
+}
+
+describe('pack build toolchain', () => {
+  // The Agent's `_toolchain` accepts exactly these keys and nothing else (astrid/core/pack/cli_manage.py).
+  const FIELDS = [
+    'esbuild_path', 'esbuild_sha256', 'esbuild_version', 'node_path', 'node_sha256', 'node_version',
+    'shared_modules_lock', 'version',
+  ];
+
+  it('names this Node and the App own esbuild, with the digests the Agent verifies, owner-only', async () => {
+    const appRoot = await toolchainFixture();
+    const directory = join(appRoot, 'pack-build');
+    const lockPath = join(directory, 'extension-shared-modules.json');
+    const result = preparePackBuildToolchain({ appRoot, lockPath, directory });
+    assert.equal(result.error, undefined);
+    assert.equal(result.path, join(directory, PACK_BUILD_TOOLCHAIN_FILE));
+    const descriptor = JSON.parse(readFileSync(result.path, 'utf8'));
+    assert.deepEqual(Object.keys(descriptor).sort(), FIELDS);
+    assert.deepEqual(descriptor, {
+      version: 1,
+      node_path: process.execPath,
+      node_version: process.version.replace(/^v/, ''),
+      node_sha256: sha256File(process.execPath),
+      esbuild_path: join(appRoot, 'node_modules', 'esbuild', 'bin', 'esbuild'),
+      esbuild_version: PACK_BUILD_ESBUILD_VERSION,
+      esbuild_sha256: sha256File(join(appRoot, 'node_modules', 'esbuild', 'bin', 'esbuild')),
+      shared_modules_lock: lockPath,
+    });
+    assert.equal(descriptor.esbuild_path.includes('node_modules'), true, 'the App own node_modules, never PATH');
+    if (process.platform !== 'win32') assert.equal(statSync(result.path).mode & 0o777, 0o600);
+  });
+
+  it('reports a missing or unexpected esbuild, writes nothing, and never the copy on PATH', async () => {
+    const missing = await mkdtemp(join(tmpdir(), 'astrid-pack-toolchain-missing-'));
+    temporaryDirectories.push(missing);
+    const missingDirectory = join(missing, 'pack-build');
+    const missingResult = preparePackBuildToolchain({ appRoot: missing, lockPath: join(missing, 'lock.json'), directory: missingDirectory });
+    assert.match(missingResult.error, /App's own esbuild is missing/);
+    assert.equal(existsSync(join(missingDirectory, PACK_BUILD_TOOLCHAIN_FILE)), false);
+
+    for (const [label, options] of [
+      ['a different version', { esbuildVersion: '0.27.6' }],
+      ['no native binary', { files: ['lib/main.js'] }],
+    ]) {
+      const appRoot = await toolchainFixture(options);
+      const directory = join(appRoot, 'pack-build');
+      const result = preparePackBuildToolchain({ appRoot, lockPath: join(appRoot, 'lock.json'), directory });
+      assert.equal(result.path, undefined, label);
+      assert.match(result.error, /App's own esbuild/, label);
+      assert.equal(existsSync(join(directory, PACK_BUILD_TOOLCHAIN_FILE)), false, label);
+    }
   });
 });
 const TEST_DATA_ENV_KEYS = [
@@ -685,7 +755,7 @@ const fs = require('node:fs');
 const kind = args.includes('dev:astrid-acp') ? 'acp' : (args.includes('dev') || args.includes('preview') ? 'vite' : 'other');
 fs.appendFileSync(${JSON.stringify(spawnLog)}, args.join(' ') + '\\n');
 fs.appendFileSync(process.env.FAKE_RUNTIME_LIFECYCLE_LOG, kind + ':start\\n');
-if (kind === 'vite') fs.writeFileSync(process.env.FAKE_RUNTIME_APP_ENV, JSON.stringify({ args, astridCheckout: process.env.ASTRID_CHECKOUT, dataRoot: process.env.ASTRID_RUNTIME_DATA_ROOT, supportRoot: process.env.ASTRID_SUPPORT_ROOT, discovery: process.env.ASTRID_WORKSPACE_DISCOVERY, localUpdateStatus: process.env.ASTRID_LOCAL_UPDATE_STATUS, viteLocalUpdateStatus: process.env.VITE_ASTRID_LOCAL_UPDATE_STATUS, dynamicProxyPort: process.env.VITE_ASTRID_DYNAMIC_PROXY_PORT, bridgePort: process.env.VITE_ASTRID_BRIDGE_PORT, acpBridgePort: process.env.VITE_ASTRID_ACP_BRIDGE_PORT, workspaceRuntimeUrl: process.env.VITE_WORKSPACE_RUNTIME_URL }));
+if (kind === 'vite') fs.writeFileSync(process.env.FAKE_RUNTIME_APP_ENV, JSON.stringify({ args, astridCheckout: process.env.ASTRID_CHECKOUT, dataRoot: process.env.ASTRID_RUNTIME_DATA_ROOT, supportRoot: process.env.ASTRID_SUPPORT_ROOT, discovery: process.env.ASTRID_WORKSPACE_DISCOVERY, localUpdateStatus: process.env.ASTRID_LOCAL_UPDATE_STATUS, viteLocalUpdateStatus: process.env.VITE_ASTRID_LOCAL_UPDATE_STATUS, dynamicProxyPort: process.env.VITE_ASTRID_DYNAMIC_PROXY_PORT, bridgePort: process.env.VITE_ASTRID_BRIDGE_PORT, acpBridgePort: process.env.VITE_ASTRID_ACP_BRIDGE_PORT, workspaceRuntimeUrl: process.env.VITE_WORKSPACE_RUNTIME_URL, sharedModulesLock: process.env.ASTRID_APP_SHARED_MODULES_LOCK ?? null }));
 console.log(['fake-npm', ...args].join(' '));
 if (kind === 'vite' && process.env.FAKE_NPM_VITE_EXIT) process.exit(Number(process.env.FAKE_NPM_VITE_EXIT));
 if (process.env.FAKE_NPM_TREE_PIDS) {
@@ -698,10 +768,16 @@ if (process.env.FAKE_NPM_TREE_PIDS) {
   const middle = 'require("node:fs").appendFileSync(process.env.FAKE_NPM_TREE_PIDS, process.pid + String.fromCharCode(10)); require("node:child_process").spawn(process.execPath, ["-e", ' + JSON.stringify(server) + '], { stdio: "inherit" });';
   require('node:child_process').spawn(process.execPath, ['-e', middle], { stdio: 'inherit' });
 } else if (args.includes('dev') || args.includes('preview')) require('node:http').createServer((request, response) => {
+  if (process.env.FAKE_VITE_REQUEST_LOG) fs.appendFileSync(process.env.FAKE_VITE_REQUEST_LOG, request.method + ' ' + request.url + '\\n');
   if (request.url !== '/runtime-config/v1/workspace.json') { response.writeHead(404); response.end(); return; }
   response.writeHead(200, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify({ realmId: process.env.FAKE_VITE_REALM_ID || process.env.VITE_WORKSPACE_RUNTIME_EXPECTED_REALM_ID }));
-}).listen(Number(process.env.PORT), '127.0.0.1');
+}).listen(Number(process.env.PORT), '127.0.0.1', () => {
+  // Once it answers, a dev server has recorded its shared-module lock, as config/vite/extensionImportMap.ts does.
+  if (!process.env.FAKE_VITE_SHARED_MODULES_LOCK || !process.env.ASTRID_APP_SHARED_MODULES_LOCK) return;
+  fs.mkdirSync(require('node:path').dirname(process.env.ASTRID_APP_SHARED_MODULES_LOCK), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(process.env.ASTRID_APP_SHARED_MODULES_LOCK, JSON.stringify({ version: 1, shared_modules: {} }) + '\\n');
+});
 if (args.includes('dev:astrid-acp') && process.env.FAKE_ACP_EXIT_MS) setTimeout(() => process.exit(3), Number(process.env.FAKE_ACP_EXIT_MS));
 // The chat bridge answers its health route only with its own credential, as the real one does; a taken port ends it.
 if (kind === 'acp' && !process.env.FAKE_ACP_EXIT_MS) {
@@ -813,6 +889,92 @@ test('a healthy start prints exactly the Open block, once Astrid is reachable, a
     const spawned = readFileSync(started.spawnLog, 'utf8').split('\n').filter(Boolean);
     assert(spawned.every(line => line.startsWith('--silent ')), spawned.join('\n'));
     assert(spawned.some(line => line.includes('--logLevel warn')), spawned.join('\n'));
+  } finally { await started.stop(); }
+});
+
+/** What the launcher hands the person for `astrid packs add --toolchain`: its own copy in the data root's pack-build. */
+const packToolchainPath = (dataRoot) => join(dataRoot, 'pack-build', PACK_BUILD_TOOLCHAIN_FILE);
+const packLockPath = (dataRoot) => join(dataRoot, 'pack-build', 'extension-shared-modules.json');
+const AGENT_TOOLCHAIN_FIELDS = [
+  'esbuild_path', 'esbuild_sha256', 'esbuild_version', 'node_path', 'node_sha256', 'node_version',
+  'shared_modules_lock', 'version',
+];
+
+test('a ready dev server hands the person the --toolchain path, naming this Node and the App own esbuild', async () => {
+  const started = await startLauncher({
+    configuredOrigin: 'https://hosted.test',
+    env: { FAKE_VITE_SHARED_MODULES_LOCK: '1' },
+    until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('--toolchain'),
+  });
+  try {
+    const descriptorPath = packToolchainPath(started.fixture.fixture);
+    assert(started.stdout.includes(`--toolchain ${descriptorPath}`), started.stdout);
+    // Nothing was written before the app answered and the dev server had recorded its lock.
+    assert(statSync(packLockPath(started.fixture.fixture)).mtimeMs <= statSync(descriptorPath).mtimeMs);
+    const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
+    assert.deepEqual(Object.keys(descriptor).sort(), AGENT_TOOLCHAIN_FIELDS);
+    assert.equal(descriptor.version, 1);
+    assert.equal(descriptor.node_path, process.execPath);
+    assert.equal(descriptor.node_version, process.version.replace(/^v/, ''));
+    assert.equal(descriptor.node_sha256, sha256File(process.execPath));
+    // The App's own esbuild, never a copy found on PATH.
+    assert.equal(descriptor.esbuild_path, resolve('node_modules', 'esbuild', 'bin', 'esbuild'));
+    assert.equal(descriptor.esbuild_version, '0.27.7');
+    assert.equal(descriptor.esbuild_sha256, sha256File(descriptor.esbuild_path));
+    assert.equal(descriptor.shared_modules_lock, packLockPath(started.fixture.fixture));
+    if (process.platform !== 'win32') assert.equal(statSync(descriptorPath).mode & 0o777, 0o600);
+    // The dev server was told the same private path, so the lock it writes is the one the descriptor names.
+    assert.equal(JSON.parse(readFileSync(started.fixture.env.FAKE_RUNTIME_APP_ENV, 'utf8')).sharedModulesLock, packLockPath(started.fixture.fixture));
+  } finally { await started.stop(); }
+});
+
+test('a preview launch names the lock its own build emitted, in the same pack-build directory', async () => {
+  const directory = await emittedDirectory();
+  await writeFile(join(directory, 'extension-shared-modules.json'), JSON.stringify({ version: 1, shared_modules: {} }));
+  const started = await startLauncher({
+    configuredOrigin: 'https://hosted.test',
+    args: ['--preview', '--preview-dir', directory],
+    until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('--toolchain'),
+  });
+  try {
+    const descriptor = JSON.parse(readFileSync(packToolchainPath(started.fixture.fixture), 'utf8'));
+    assert.equal(descriptor.shared_modules_lock, join(realpathSync(directory), 'extension-shared-modules.json'));
+  } finally { await started.stop(); }
+});
+
+test('a toolchain that cannot be written is one clear line and the editor still opens', async () => {
+  const fixture = await launchFixture({ configuredOrigin: 'https://hosted.test' });
+  try {
+    // A directory where the descriptor belongs: the write cannot succeed, and the editor must not notice.
+    mkdirSync(join(fixture.fixture, 'pack-build', PACK_BUILD_TOOLCHAIN_FILE), { recursive: true });
+    const started = await startLauncher({
+      fixture,
+      env: { FAKE_VITE_SHARED_MODULES_LOCK: '1' },
+      until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('Pack panels need the pinned build tools'),
+    });
+    try {
+      assert.match(started.stdout, /Pack panels need the pinned build tools: the pack build toolchain could not be written to .*toolchain\.json/);
+      assert.equal(started.child.exitCode, null);
+      assert.deepEqual(readdirSync(join(fixture.fixture, 'pack-build')).filter((name) => name.endsWith('.tmp')), []);
+    } finally { await started.stop(); }
+  } finally { await fixture.close(); }
+});
+
+test('a dev server that never records its lock leaves no toolchain and no line about one', async () => {
+  const requestLog = join(await mkdtemp(join(tmpdir(), 'astrid-local-requests-')), 'requests.log');
+  temporaryDirectories.push(dirname(requestLog));
+  const started = await startLauncher({ configuredOrigin: 'https://hosted.test', env: { FAKE_VITE_REQUEST_LOG: requestLog } });
+  try {
+    // The launcher asks the dev server for the page, which is where the lock comes from; then it waits for the lock.
+    const deadline = Date.now() + 10_000;
+    while ((!existsSync(requestLog) || !readFileSync(requestLog, 'utf8').includes('GET /')) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.match(readFileSync(requestLog, 'utf8'), /GET \//);
+    await new Promise(resolve => setTimeout(resolve, 3500));
+    assert(!started.stdout.includes('--toolchain'), started.stdout);
+    assert(!started.stdout.includes('Pack panels'), started.stdout);
+    assert.equal(existsSync(packToolchainPath(started.fixture.fixture)), false);
   } finally { await started.stop(); }
 });
 

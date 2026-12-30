@@ -159,33 +159,6 @@
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-audience-switch { display: none; }
 }
-.astrid-conversation-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: -6px;
-}
-.astrid-minimize {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  margin-block: -10px;
-  padding: 0;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-  border: none;
-  border-radius: 50%;
-  touch-action: manipulation;
-}
-.astrid-minimize:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-.astrid-minimize:focus-visible { outline: 2px solid var(--astrid-accent); outline-offset: -3px; }
-@media (prefers-reduced-motion: no-preference) {
-  .astrid-minimize svg { transition: translate 180ms ease-out; }
-  .astrid-minimize:is(:hover, :focus-visible) svg { translate: 0 2px; }
-}
 .astrid-audience-phrase {
   margin: 0;
   padding: 0;
@@ -897,40 +870,6 @@
   font-weight: 700;
   line-height: 1;
 }
-.astrid-scripted-conversation,
-.astrid-scripted-conversation [data-conversation-presentation] {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  color: #28241f;
-  background: var(--astrid-panel);
-}
-.astrid-scripted-conversation [data-conversation-presentation] > div:first-child { align-items: center; border-color: #e4ddd0; }
-/* Keep the finished exchange at the bottom natively, including while its card resizes.
-   Only the scroll container is reversed; the request and reply retain their DOM and visual order. */
-.astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) {
-  display: flex;
-  flex-direction: column-reverse;
-}
-.astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) > .flex-col {
-  flex: 0 0 auto;
-}
-.astrid-scripted-conversation [data-conversation-presentation] img { object-fit: cover; }
-.astrid-scripted-conversation [data-conversation-presentation] > div:first-child img {
-  width: 25px; height: 25px; image-rendering: pixelated; transform: scale(2.25);
-}
-.astrid-scripted-conversation [data-conversation-presentation] .justify-end > div {
-  background: #ed6b23 !important;
-  color: #25241f !important;
-}
-.astrid-scripted-conversation [data-conversation-presentation] :is(.text-primary-foreground, .text-primary-foreground\/70, .text-primary-foreground\/75, .text-primary-foreground\/80) {
-  color: #25241f !important;
-}
-.astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2):focus-visible {
-  outline: 2px solid #a94714;
-  outline-offset: -2px;
-}
-.astrid-conversation-footer { display: grid; gap: 8px; }
 /* On wide screens the field accepts drafts and explains the example on submit. */
 .astrid-composer { position: relative; margin: 0; }
 .astrid-next { display: none; }
@@ -1258,8 +1197,6 @@
   left: 50%; right: auto; top: 12%; width: 48%; height: 76%;
   transform: translate3d(-50%, 0, 70px) rotateY(-2deg);
 }
-.astrid-public-site[data-audience="app"] .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) { padding: 6px 10px; }
-.astrid-public-site[data-audience="app"] .astrid-scripted-conversation [data-conversation-presentation] > div:last-child { padding: 4px 8px !important; }
 .astrid-scripted-conversation:focus { outline: 3px solid #a94714; outline-offset: 3px; }
 .astrid-inspector-surface [role="tablist"].grid-cols-4 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1466,13 +1403,6 @@
 .astrid-public-site[data-dusk] .astrid-callout-connectors .astrid-callout-ping {
   fill: none;
   stroke: color-mix(in oklab, rgb(184, 79, 24), rgb(240, 124, 58) calc(var(--astrid-dusk) * 100%));
-}
-.astrid-public-site[data-dusk] :is(.astrid-scripted-conversation, .astrid-scripted-conversation [data-conversation-presentation]) {
-  color: color-mix(in oklab, color-mix(in oklab, rgb(40, 36, 31), var(--astrid-ink) calc(var(--astrid-dusk-ink) * 100%)), var(--astrid-ink) calc(var(--astrid-dusk-firm) * 100%));
-  background-color: color-mix(in oklab, rgb(255, 254, 250), rgb(26, 29, 46) calc(var(--astrid-dusk) * 100%));
-}
-.astrid-public-site[data-dusk] .astrid-scripted-conversation [data-conversation-presentation] > div:first-child {
-  border-color: color-mix(in oklab, rgb(228, 221, 208), rgb(56, 62, 88) calc(var(--astrid-dusk) * 100%));
 }
 .astrid-public-site[data-dusk] .astrid-example-result {
   border-color: color-mix(in oklab, rgb(228, 221, 208), rgb(56, 62, 88) calc(var(--astrid-dusk) * 100%));
@@ -1730,7 +1660,6 @@
   .astrid-public-site[data-audience="app"] { --astrid-centre-x: 2.8%; }
   .astrid-public-site[data-audience="agent"] { --astrid-centre-x: 2.9%; }
   /* A touch denser so the whole exchange fits the smaller conversation card (tablet and phone). */
-  .astrid-public-site[data-audience] .astrid-scripted-conversation { zoom: .88; }
   /* Labels sit in the corners, clear of the panels: effects over the inspector's top edge, the other two
      hanging below the timeline. */
   .astrid-callout[data-callout="effects"] { top: 2%; }
@@ -1830,10 +1759,8 @@
   }
   /* The conversation's type does not shrink with the stage, so it is drawn a little smaller here and
      the whole exchange stays in view. */
-  .astrid-public-site[data-audience] .astrid-scripted-conversation { zoom: .8; }
 }
 @media (min-width: 641px) and (max-width: 780px) and (min-height: 600px) {
-  .astrid-public-site[data-audience] .astrid-scripted-conversation { zoom: .68; }
 }
 /* On its side a tablet is short of height, not width: the headline takes one line and the two
    controls sit side by side, so the bar stays slim and the demo keeps the height. */
@@ -2062,10 +1989,6 @@
     left: 0; top: auto; bottom: 0; width: 100%; height: var(--astrid-phone-timeline);
   }
   /* Direct font and spacing sizes keep the conversation crisp without a zoomed text layer. */
-  .astrid-public-site[data-audience] .astrid-scripted-conversation { zoom: 1; font-size: 12px; }
-  .astrid-scripted-conversation [data-conversation-presentation] .text-sm { font-size: clamp(14px, 3.85vw, 15px); line-height: 1.28; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:first-child img { width: 20px; height: 20px; }
-  .astrid-conversation-footer { gap: 6px; }
   .astrid-example-result { gap: 7px; padding: 6px; }
   .astrid-example-result img { width: 44px; height: 32px; flex-basis: 44px; }
   .astrid-example-result strong { font-size: 12px; }
@@ -2116,13 +2039,6 @@
       .astrid-next:is(:focus-visible, :hover) svg { translate: 0 -2px; }
     }
   }
-  .astrid-conversation-footer > .astrid-example-result p { display: none; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:first-child { padding-block: 8px; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) { padding: 8px 12px; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) > .flex-col { gap: 8px; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) .rounded-2xl { max-width: 94%; padding: 7px 10px; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) .rounded-2xl > .mt-1\.5 { display: none; }
-  .astrid-scripted-conversation [data-conversation-presentation] > div:last-child { padding: 8px 10px; }
   /* The track's name cannot fit its narrow header here ("Li…"); the camera icon alone marks the row. */
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group > .truncate { display: none; }
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group { justify-content: center; }
@@ -2395,9 +2311,6 @@
     transition: none;
   }
   .astrid-public-site[data-phone-fold] .astrid-agent-launcher:not(:focus-visible) { opacity: 0; }
-  .astrid-public-site[data-phone-fold] .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
-    padding: 10px !important;
-  }
 }
 
 /* Mobile Agent reads as a conversation: fit the exchange rather than reserving an empty transcript. */
@@ -2422,25 +2335,7 @@
     border-radius: 14px;
     box-shadow: 0 4px 12px rgb(0 0 0 / 12%), 0 14px 28px rgb(0 0 0 / 16%);
   }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation {
-    display: flex; flex-direction: column; height: auto; min-height: 0;
-  }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] { height: auto; min-height: 0; }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) {
-    flex: 0 1 auto; min-height: 0; padding: 10px 12px;
-  }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) > .flex-col { gap: 10px; }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) .rounded-2xl { max-width: 85%; }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation .justify-end > .rounded-2xl { border-bottom-right-radius: 4px; }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation .justify-start > .rounded-2xl { border-bottom-left-radius: 4px; }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
-    flex-shrink: 0;
-    background: color-mix(in srgb, var(--astrid-ink) 5%, var(--astrid-panel));
-    border-color: color-mix(in srgb, var(--astrid-ink) 16%, var(--astrid-panel));
-    padding: 8px 10px;
-  }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-conversation-footer { gap: 7px; }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-example-result { border: 0; background: transparent; padding: 0 2px; }
+  .astrid-public-site .astrid-example-result { border: 0; background: transparent; padding: 0 2px; }
   .astrid-public-site .astrid-inspector-surface .astrid-public-inspector-delete { display: none; }
   .astrid-public-site[data-audience="agent"] :is(.astrid-player-surface, .astrid-inspector-surface, .astrid-timeline-surface) { opacity: .38; }
   /* Notes float above the exchange. Its position, transcript and composer
@@ -2464,28 +2359,11 @@
         width: calc(99% + 20px);
         max-height: calc((100% + 10px) / var(--astrid-phone-chat-scale));
       }
-      & .astrid-scripted-conversation [data-conversation-presentation] {
-        & > div:first-child { padding-block: 5px; }
-        & > div:nth-child(2) {
-          padding: 6px 10px;
-          & > .flex-col { gap: 7px; }
-          & .rounded-2xl { padding: 7px 9px; max-width: 90%; }
-        }
-      }
     }
   }
   @media (max-height: 600px) {
     .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) {
       & .astrid-chat-surface { inset-inline: -24px; width: calc(99% + 48px); }
-      & .astrid-scripted-conversation [data-conversation-presentation] {
-        & .text-sm { font-size: 15.5px; line-height: 1.24; }
-        & > div:nth-child(2) {
-          padding: 3px 6px 5px;
-          & > .flex-col { gap: 4px; }
-          & .rounded-2xl { padding: 4px 7px; max-width: 94%; }
-        }
-        & > div:last-child { padding: 5px 8px; }
-      }
       & .astrid-next { font-size: clamp(17px, 12.5px / var(--card-scale), 19px); }
     }
   }

@@ -36,9 +36,11 @@ function Stage({ active = true, beforeReveal = false, audience = 'app', reducedM
       <div className="astrid-timeline-surface astrid-surface" />
       {chatAvailable && <div className="astrid-chat-surface astrid-surface">
         {chatContent && <>
-        <div className="justify-end"><div className="rounded-2xl" /></div>
-        <div className="justify-start"><div className="rounded-2xl" /></div>
-        <div className="astrid-example-result" />
+        <div data-opening="true">
+          <div className="j-prompt" />
+          <div className="j-bubble" />
+          <div className="astrid-example-result" />
+        </div>
         </>}
       </div>}
       <div className="astrid-inspector-surface" data-test-inspector hidden={inspectorHidden}>
@@ -174,7 +176,7 @@ describe('bounded stage passes', () => {
       now = 460;
       paint();
       expect(path.getAttribute('d')).not.toBe(heldPath);
-      expect(view.container.querySelector('.justify-end')).toBeNull();
+      expect(view.container.querySelector('.j-prompt')).toBeNull();
       now = arrivalAt;
       paint();
       // On phones the connector that lands on Astrid's reply belongs to the tools chip.
@@ -186,7 +188,7 @@ describe('bounded stage passes', () => {
         expect(path.getAttribute('data-connector-target')).toBe('community');
       }
       view.rerender(<Stage audience="agent" />);
-      const message = view.container.querySelector<HTMLElement>('.justify-start > .rounded-2xl')!;
+      const message = view.container.querySelector<HTMLElement>('.j-bubble')!;
       let targetWidth = 40;
       Object.defineProperty(message, 'getBoundingClientRect', { value: () => new DOMRect(130, 120, targetWidth, 30), configurable: true });
       act(() => mutationCallbacks.at(-1)!([], {} as MutationObserver));

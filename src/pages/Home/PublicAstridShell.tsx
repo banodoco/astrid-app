@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
-import { ArrowUpRight, ChevronDown } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { PixelDownIcon } from './PublicAstridPixelIcons';
 import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMotionClock, type PublicAstridMotionTiming } from './publicAstridMotion';
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
@@ -826,7 +826,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         {routeStatusMessage}
       </div>
       <JourneyContext.Provider value={journey}>
-      <ConversationWindow>
+      <ConversationWindow minimizeHero={agentView ? () => updateState({ audience: 'app' }) : undefined}>
       <div className="j-rooms">
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
@@ -967,18 +967,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   onTimelineReady={onEditorTimelineReady}
                   onOpenVerifiedResult={openVerifiedResult}
                   preloadConversation={editorRevealed}
-                  conversationHeaderAction={agentView && (
-                    <div className="astrid-conversation-actions">
-                      <button
-                        type="button"
-                        className="astrid-minimize"
-                        aria-label="Minimize conversation"
-                        onClick={() => updateState({ audience: 'app' })}
-                      >
-                        <ChevronDown size={18} aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
                   conversationActive={visualActive && atHero && agentView && editorRevealed}
                 />
                 <EditorChunkReady attempt={editorAttempt} active={visualActive} onReady={onEditorChunkReady} />

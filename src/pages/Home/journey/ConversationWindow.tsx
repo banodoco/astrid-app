@@ -3,30 +3,55 @@ import { createPortal } from 'react-dom';
 import { moveConversation } from './journeyLaunch';
 import { useJourney } from './JourneyContext';
 
-const Frame = createContext<HTMLDivElement | null>(null);
+export interface Opening {
+  request: string;
+  reply: string;
+  result: ReactNode;
+  active: boolean;
+}
 
-// The two transcripts have different providers, playback and scroll state.
-// Portal both into one stable DOM node. Changing a portal's target on each
-// trip would remount its contents and lose the reader's place.
-export function ConversationWindow({ children }: { children: ReactNode }) {
+interface Conversation {
+  frame: HTMLDivElement | null;
+  opening?: Opening;
+  setOpening: (value?: Opening) => void;
+  minimizeHero?: () => void;
+}
+
+const WindowContext = createContext<Conversation | null>(null);
+export const useConversationWindow = () => useContext(WindowContext);
+
+// The lazy editor supplies the first turn and the project action. The
+// messenger owns the only log, header and composer for the entire tour.
+export function ConversationWindow({
+  children,
+  minimizeHero,
+}: {
+  children: ReactNode;
+  minimizeHero?: () => void;
+}) {
+  const [opening, setOpening] = useState<Opening>();
   const [frame] = useState(() => {
     if (typeof document === 'undefined') return null;
     const element = document.createElement('div');
     element.className = 'j-chat-frame';
     return element;
   });
-  return <Frame.Provider value={frame}>{children}</Frame.Provider>;
+  return (
+    <WindowContext.Provider value={{ frame, opening, setOpening, minimizeHero }}>
+      {children}
+    </WindowContext.Provider>
+  );
 }
 
 export function ConversationContents({ home = false, children }: { home?: boolean; children: ReactNode }) {
-  const frame = useContext(Frame);
+  const frame = useConversationWindow()?.frame;
   const marker = useRef<HTMLSpanElement>(null);
   const { section, reduced } = useJourney();
   useLayoutEffect(() => {
     if (!frame || (home && section !== 1)) return;
     const parent = marker.current?.parentElement;
     if (!parent || frame.parentElement === parent) return;
-    const page = parent?.closest<HTMLElement>('.astrid-public-site');
+    const page = parent.closest<HTMLElement>('.astrid-public-site');
     if (!page) return;
     const agent = page.dataset.audience === 'agent';
     // During an App toggle the editor already animates the whole surface
@@ -37,5 +62,11 @@ export function ConversationContents({ home = false, children }: { home?: boolea
   });
 
   if (!frame) return home ? <>{children}</> : <div className="j-chat-frame">{children}</div>;
-  return <><span ref={marker} hidden />{createPortal(children, frame)}</>;
+  // Keep the editor loader and retry UI in its own slot, outside the log.
+  return (
+    <>
+      <span ref={marker} hidden />
+      {home ? children : createPortal(children, frame)}
+    </>
+  );
 }

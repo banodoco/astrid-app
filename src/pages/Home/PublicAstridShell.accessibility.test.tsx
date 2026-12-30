@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
@@ -11,17 +11,16 @@ let prefersReducedMotion = false;
 
 vi.mock('./PublicAstridMountedEditor.tsx', async () => {
   const React = await import('react');
+  const { ConversationContents } = await import('./journey/ConversationWindow');
   return {
     PublicAstridMountedEditor: ({
       onConversationReady,
       onOpenVerifiedResult,
       attempt,
-      conversationHeaderAction,
     }: {
       onConversationReady: (attempt: number) => void;
       onOpenVerifiedResult: () => void;
       attempt: number;
-      conversationHeaderAction: ReactNode;
       example: unknown;
     }) => {
       const [playing, setPlaying] = React.useState(false);
@@ -32,7 +31,9 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
           <div data-astrid-preview-frame-ready="true" />
           <div className="astrid-timeline-surface"><div className="timeline-scroll" /></div>
           <div data-astrid-inspector-ready="true" />
-          {conversationHeaderAction}
+          <aside className="astrid-chat-surface">
+            <ConversationContents home>{null}</ConversationContents>
+          </aside>
           <div className="astrid-preview-transport-outlet">
             <div className="astrid-preview-transport">
               <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
@@ -305,7 +306,8 @@ describe('PublicAstridShell route announcements', () => {
     expect(launcher).toHaveAccessibleName('Open Agent');
     fireEvent.click(launcher);
     expect(page).toHaveAttribute('data-audience', 'agent');
-    expect(thread).toHaveAttribute('inert');
+    expect(container.querySelector('.astrid-chat-surface .j-thread')).toBe(thread);
+    expect(thread).not.toHaveAttribute('inert');
     expect(screen.queryByRole('button', { name: 'All messages' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Minimize conversation' })).toBeEnabled();
   });

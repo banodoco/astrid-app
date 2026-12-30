@@ -1169,9 +1169,6 @@
         top: 0;
         height: 100%;
       }
-      .astrid-public-site[data-audience] .astrid-scripted-conversation {
-        zoom: .68;
-      }
     }
   }
 }
@@ -1229,7 +1226,7 @@
       overscroll-behavior-y: auto;
       overflow-y: hidden;
     }
-    .astrid-chat-surface [data-conversation-presentation] > .overscroll-contain,
+    .astrid-chat-surface .j-thread,
     .astrid-inspector-surface [role='tabpanel'] {
       overscroll-behavior-y: auto;
     }

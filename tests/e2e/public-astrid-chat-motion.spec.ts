@@ -28,6 +28,17 @@ test('the Agent conversation keeps one frame and one text layout on the return t
       const button = frame.querySelector('.j-chat-avatar')!;
       const thread = frame.querySelector('.j-thread')!;
       const script = frame.querySelector('.astrid-scripted-conversation')!;
+      const prompt = thread.querySelector('[data-opening] .j-prompt')!;
+      const reply = thread.querySelector('[data-opening] .j-bubble')!;
+      const project = thread.querySelector('.astrid-example-result')!;
+      const elements = [prompt, reply, project, project.querySelector('img')!, face, frame.querySelector('.j-chat-heading')!,
+        frame.querySelector('.astrid-composer-field')!, frame.querySelector('input')!];
+      const typography = () => [prompt, reply].map(node => {
+        const style = getComputedStyle(node);
+        return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing].join('/');
+      }).join('|');
+      const originalType = typography();
+      const originalWidth = innerWidth;
       const widths = new Set<number>();
       let left = false;
       function sample() {
@@ -35,7 +46,9 @@ test('the Agent conversation keeps one frame and one text layout on the return t
         if (away) left = true;
         if (root.querySelectorAll('.j-chat-frame').length !== 1 ||
             root.querySelector('.j-chat-frame') !== frame ||
-            !frame.contains(script) || !frame.contains(thread))
+            !frame.contains(script) || !frame.contains(thread) || !button.contains(face) ||
+            !thread.contains(project) || !project.textContent?.includes('Light study') ||
+            elements.some(el => !frame.contains(el)) || frame.querySelectorAll('[role=log]').length !== 1)
           root.setAttribute('data-test-replaced-chat', 'true');
         const owner = away ? '.j-inbox' : '.astrid-chat-surface';
         if (!frame.closest(owner) || !frame.getClientRects().length ||
@@ -80,16 +93,19 @@ test('the Agent conversation keeps one frame and one text layout on the return t
           root.setAttribute('data-test-lost-icon', 'true');
         if (getComputedStyle(button.querySelector('img')!).content.includes('mink-front'))
           root.setAttribute('data-test-front-facing', 'true');
-        const oldHeader = frame.querySelector(
-          '[data-departing] :is(.j-chat-heading, [data-conversation-presentation] > div:first-child)',
-        );
-        if (oldHeader) {
-          if (Number(getComputedStyle(oldHeader).opacity) > 0)
-            root.setAttribute('data-test-double-heading', 'true');
-          // The dusk theme also paints a surface inside the transcript.
-          // It must not cover the moving portrait during a collapse.
-          if (getComputedStyle(oldHeader.parentElement!).backgroundColor !== 'rgba(0, 0, 0, 0)')
-            root.setAttribute('data-test-lost-icon', 'true');
+        if (innerWidth === originalWidth && typography() !== originalType)
+          root.setAttribute('data-test-retyped', typography());
+        // A persistent outer frame can still conceal a swap of its
+        // contents. The same turn must be laid out and fully painted.
+        if (frame.querySelectorAll('.j-chat-heading').length !== 1 ||
+            frame.querySelectorAll('.astrid-example-result').length !== 1)
+          root.setAttribute('data-test-double-heading', 'true');
+        if (frame.hasAttribute('data-travelling') && !frame.hasAttribute('data-launcher')) {
+          for (const el of [script, thread, prompt, reply, project]) {
+            const style = getComputedStyle(el);
+            if (style.visibility !== 'visible' || Number(style.opacity) < .99 || !el.getClientRects().length)
+              root.setAttribute('data-test-hidden-turn', el.className);
+          }
         }
         if (left && !away) {
           widths.add(script.clientWidth);
@@ -127,6 +143,7 @@ test('the Agent conversation keeps one frame and one text layout on the return t
       await page.getByRole('link', { name: /Previous chapter/ }).tap();
     } else {
       await expect(site).toHaveAttribute('data-test-visible-draft', 'true');
+      await expect(messenger.getByRole('article', { name: 'Light study project' })).toBeInViewport();
       await expect(messenger.locator('.j-exchange[data-current="true"]')).toContainText('Give me five views of the lake');
       await page.mouse.wheel(0, -height);
     }
@@ -144,6 +161,8 @@ test('the Agent conversation keeps one frame and one text layout on the return t
     expect(await site.getAttribute('data-test-replaced-chat')).toBeNull();
     expect(await site.getAttribute('data-test-front-facing')).toBeNull();
     expect(await site.getAttribute('data-test-double-heading')).toBeNull();
+    expect(await site.getAttribute('data-test-retyped')).toBeNull();
+    expect(await site.getAttribute('data-test-hidden-turn')).toBeNull();
   }
 });
 

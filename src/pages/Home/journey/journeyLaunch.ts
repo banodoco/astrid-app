@@ -7,13 +7,8 @@ type Departure = {
   iconScale: number;
   route?: Route;
   progress?: number;
-  contents?: HTMLElement;
-  width: number;
-  height: number;
-  zoom: number;
-  typography: string[];
+  portrait?: Box;
 };
-const chatMetrics = ['--chat-head', '--chat-side', '--chat-in', '--chat-size', '--chat-gap'];
 const trips = new WeakMap<HTMLElement, Travel>();
 const departures = new WeakMap<HTMLElement, Departure>();
 
@@ -38,21 +33,14 @@ function captureConversation(page: HTMLElement) {
   // playhead. The partially clipped rectangle is neither of those layouts.
   const box = trip?.route ? trip.to : visibleWindow(frame);
   if (!box.width || !box.height || box.top + box.height <= 0 || box.top >= innerHeight) return;
-  const contents = frame.closest('.astrid-chat-surface')
-    ? frame.querySelector<HTMLElement>('.astrid-scripted-conversation')
-    : frame.closest('.j-messenger[data-open="true"]') && frame.querySelector<HTMLElement>('.j-chat-dock');
-  const style = getComputedStyle(frame);
   const closed = !!frame.closest('.j-messenger[data-open="false"]');
-  const avatar = closed && frame.querySelector('.j-chat-avatar img');
-  const zoom = contents ? parseFloat(getComputedStyle(contents).zoom) || 1 : 1;
+  const avatar = frame.querySelector('.j-chat-avatar img');
   departures.set(frame, {
-    box, contents: contents ?? undefined,
+    box, portrait: avatar?.getBoundingClientRect(),
     closed,
     iconScale: avatar ? parseFloat(getComputedStyle(avatar).scale) || 1 : 1,
     route: trip?.route,
     progress: trip?.route ? trip.motion.effect?.getComputedTiming().progress ?? undefined : undefined,
-    width: frame.offsetWidth, height: frame.offsetHeight, zoom,
-    typography: contents?.classList.contains('j-chat-dock') ? chatMetrics.map(key => style.getPropertyValue(key)) : [],
   });
 }
 
@@ -76,32 +64,32 @@ function launcherPath(route: Route, panel: Box, icon: Box, pose: (box: Box) => K
   ];
 }
 
-// Both layouts already have a portrait. Align the incoming one with the
-// outgoing one before the first paint, including the editor's CSS zoom.
+// The same portrait travels inside its header. Its centre and size are
+// measured before the move because the editor can be scaled on a phone.
 function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, target: Box, route: Route, timing: KeyframeAnimationOptions) {
   const script = frame.querySelector<HTMLElement>('.astrid-scripted-conversation');
   if (!script) return [];
-  const face = script.querySelector<HTMLElement>('[data-conversation-presentation] > div:first-child img');
-  const image = home ? face : frame.querySelector<HTMLElement>('.j-chat-avatar img');
+  const image = script.querySelector<HTMLElement>('.j-chat-avatar img');
   const animations: Animation[] = [];
-  const rect = face?.getBoundingClientRect();
-  if (rect?.width && rect.height && image) {
+  if (image) {
+    const rect = home ? image.getBoundingClientRect() : source.portrait;
+    const panel = home ? target : source.box;
     const icon = home ? source.box : target;
-    const zoom = home ? parseFloat(getComputedStyle(script).zoom) || 1 : 1;
-    const dx = icon.width / 2 - (rect.left + rect.width / 2 - target.left);
-    const dy = icon.height / 2 - (rect.top + rect.height / 2 - target.top);
-    const portrait = home
-      ? { translate: '0px 0px', scale: 1 }
-      : { translate: `${-dx}px ${-dy}px`, scale: rect.width / icon.width };
-    const dot = home
-      ? {
-          translate: `${dx * frame.offsetWidth / target.width / zoom}px ${dy * frame.offsetHeight / target.height / zoom}px`,
-          scale: source.iconScale * icon.width / rect.width,
-        }
-      : { translate: '0px 0px', scale: parseFloat(getComputedStyle(image).scale) || 1 };
-    animations.push(image.animate(route === 'expand'
-      ? [{ ...portrait, easing: growth }, dot]
-      : [portrait, { ...dot, offset: .32 }, dot], timing));
+    if (rect?.width && rect.height) {
+      const sx = home ? frame.offsetWidth / panel.width : 1;
+      const sy = home ? frame.offsetHeight / panel.height : 1;
+      const dx = (icon.width / 2 - (rect.left + rect.width / 2 - panel.left)) * sx;
+      const dy = (icon.height / 2 - (rect.top + rect.height / 2 - panel.top)) * sy;
+      const portrait = home
+        ? { translate: '0px 0px', scale: 1 }
+        : { translate: `${-dx}px ${-dy}px`, scale: rect.width / icon.width };
+      const dot = home
+        ? { translate: `${dx}px ${dy}px`, scale: source.iconScale * icon.width / rect.width }
+        : { translate: '0px 0px', scale: parseFloat(getComputedStyle(image).scale) || 1 };
+      animations.push(image.animate(route === 'expand'
+        ? [{ ...portrait, easing: growth }, dot]
+        : [portrait, { ...dot, offset: .32 }, dot], timing));
+    }
   }
   const rows = script.querySelectorAll<HTMLElement>('[data-conversation-presentation] > div:not(:first-child)');
   if (route === 'expand') {
@@ -150,7 +138,7 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
   parent.appendChild(frame);
   if (!animate || !source || !frame.animate) return;
 
-  const { box: from, contents } = source;
+  const { box: from } = source;
   const closed = home ? source.closed : !!frame.closest('.j-messenger[data-open="false"]');
   const route = closed ? source.route ?? (home ? 'expand' : 'fold') : undefined;
   frame.dataset.travelling = home ? 'home' : 'corner';
@@ -165,8 +153,10 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
   const x = width / box.width;
   const y = height / box.height;
   const pose = (rect: Box) => {
-    const sx = Math.max(1, rect.width / box.width);
-    const sy = Math.max(1, rect.height / box.height);
+    // Resize the whole open window together, including the composer.
+    // Only the trip to a closed launcher crops the log to its portrait.
+    const sx = Math.max(route ? 1 : 0, rect.width / box.width);
+    const sy = Math.max(route ? 1 : 0, rect.height / box.height);
     const right = Math.max(0, width - rect.width * x / sx);
     const bottom = Math.max(0, height - rect.height * y / sy);
     const radius = rect.width < 80 ? rect.width / 2 : 16;
@@ -175,17 +165,6 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
       clipPath: `inset(0px ${right}px ${bottom}px 0px round ${radius * x}px)`,
     };
   };
-  // Keep the outgoing text at its original line breaks inside the crop.
-  // On a minimized arrival it stays until only the portrait fits.
-  if (contents && source.width && source.height) {
-    contents.dataset.departing = '';
-    contents.inert = true;
-    contents.style.setProperty('--from-width', source.width / source.zoom + 'px');
-    contents.style.setProperty('--from-height', source.height / source.zoom + 'px');
-    contents.style.setProperty('--from-scale',
-      `${Math.min(width, from.width * x) / source.width} ${Math.min(height, from.height * y) / source.height}`);
-    if (home) chatMetrics.forEach((key, i) => contents.style.setProperty(key, source.typography[i]));
-  }
   let companions: Animation[] = [];
   let motion: Animation;
   if (route) {
@@ -216,12 +195,6 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
     frame.removeAttribute('data-launcher');
     motion.cancel();
     companions.forEach(animation => animation.cancel());
-    if (contents) {
-      contents.inert = false;
-      contents.removeAttribute('data-departing');
-      for (const prop of ['--from-width', '--from-height', '--from-scale']) contents.style.removeProperty(prop);
-      if (home) chatMetrics.forEach(key => contents.style.removeProperty(key));
-    }
   };
   trips.set(frame, { from, to, motion, finish, route });
   motion.onfinish = motion.oncancel = finish;

@@ -218,7 +218,7 @@ test('the phone request opens the example it names even on a return visit', asyn
   // both the result and the new action.
   const layout = await send.evaluate((link) => {
     const stage = link.closest('.astrid-editor-stage')!;
-    const reply = stage.querySelector<HTMLElement>('.astrid-scripted-conversation .justify-start .text-sm')!;
+    const reply = stage.querySelector<HTMLElement>('.astrid-scripted-conversation [data-opening] .j-bubble')!;
     const type =
       (parseFloat(getComputedStyle(reply).fontSize) * reply.getBoundingClientRect().height) /
       reply.offsetHeight;

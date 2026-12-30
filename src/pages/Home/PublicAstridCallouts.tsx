@@ -82,7 +82,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     phoneTitle: 'Shared tools',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
-    phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
+    phoneTarget: '.astrid-chat-surface .j-chat-header',
     phoneAt: [0.075, 0],
   },
   {
@@ -96,7 +96,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     phoneTitle: 'Agent workflows',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
-    phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
+    phoneTarget: '.astrid-chat-surface [data-opening] .j-prompt',
     phoneAt: [0.8, 0],
   },
   {
@@ -111,7 +111,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
     // the conversation and turns in to Astrid's reply.
     phoneSide: 'left',
-    phoneTarget: '.astrid-chat-surface .justify-start > .rounded-2xl',
+    phoneTarget: '.astrid-chat-surface [data-opening] .j-bubble',
     phoneAt: [0, 0.6],
     phoneAnchor: 0.5,
   },

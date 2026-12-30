@@ -6,15 +6,24 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { STACKED_QUERY } from '../publicAstridLayout';
-import { ArrowUp, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
-import { ConversationContents } from './ConversationWindow';
+import { ConversationComposer } from './ConversationComposer';
+import { ConversationContents, useConversationWindow } from './ConversationWindow';
 import type { Director } from './useJourneyDirector';
 import {
-  delayFor, layerTiming, openingDraft, openingLayerLead, runtimeTiming, runCountdown, startAfterLead, type Countdown,
+  delayFor,
+  layerTiming,
+  openingDraft,
+  openingLayerLead,
+  runtimeTiming,
+  runCountdown,
+  startAfterLead,
+  type Countdown,
 } from './journeyMotion';
 import { useChapterEntry } from './useExampleHandoff';
 import { addMessage, delivery, type Message } from './journeyMessages';
@@ -135,7 +144,11 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     !(pocket && chapter === EXTEND && d.step === 0 && d.sends);
   const opening = entry && compose && !early && chapter !== 1;
   const lead = opening ? openingDraft.lead : 0;
-  const duration = opening ? openingDraft[chapter] : chapter === EXTEND ? layerTiming.send : draftDuration(request);
+  const duration = opening
+    ? openingDraft[chapter]
+    : chapter === EXTEND
+      ? layerTiming.send
+      : draftDuration(request);
   // A return replays the act of writing, not the delivery. Keep its
   // original history row and read status even if we reverse mid-word.
   const [writingEntry, setWritingEntry] = useState(false);
@@ -165,9 +178,10 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
       // Only a foreground request changes the order. Reuse its keyed row,
       // so playing the same turn again can never add to the badge count.
       const previous = thread.find((item) => item.request === request);
-      const history = previous && previous !== thread.at(-1)
-        ? [...thread.filter((item) => item !== previous && !item.waiting), previous]
-        : thread;
+      const history =
+        previous && previous !== thread.at(-1)
+          ? [...thread.filter((item) => item !== previous && !item.waiting), previous]
+          : thread;
       if (!composing) {
         // Rotation can hand the same pending line to the pocket layout.
         const last = history.at(-1);
@@ -189,7 +203,9 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     return runCountdown(send, request, lead + duration, () => {
       setWritingEntry(false);
       setMessages((history) =>
-        history.map((item) => (item.request === request && item.waiting ? { ...item, waiting: false } : item)),
+        history.map((item) =>
+          item.request === request && item.waiting ? { ...item, waiting: false } : item,
+        ),
       );
     });
   }, [d.active, d.paused, draft, request, lead, duration]);
@@ -264,6 +280,7 @@ interface ExchangeProps {
   live: boolean;
   typing: boolean;
   preparing: boolean;
+  result?: ReactNode;
 }
 
 function TypingDots() {
@@ -276,7 +293,7 @@ function TypingDots() {
   );
 }
 
-function Exchange({ turn, current, running, live, typing, preparing }: ExchangeProps) {
+function Exchange({ turn, current, running, live, typing, preparing, result }: ExchangeProps) {
   const working = current && !turn.waiting && !!turn.pending;
   const wasTyping = useRef(false);
   const prompt = useRef<HTMLParagraphElement>(null);
@@ -297,6 +314,7 @@ function Exchange({ turn, current, running, live, typing, preparing }: ExchangeP
   return (
     <div
       className="j-exchange"
+      data-opening={turn.chapter === 1 || undefined}
       data-current={current}
       data-request-phase={typing ? 'typing' : working ? 'working' : preparing ? 'preparing' : undefined}
       data-paused={!running || undefined}
@@ -319,6 +337,7 @@ function Exchange({ turn, current, running, live, typing, preparing }: ExchangeP
         <Reply text={turn.pending || turn.reply} live={live && current && running && !turn.pending} />
         {turn.pending && current && running && !turn.waiting && <TypingDots />}
       </div>
+      {result}
     </div>
   );
 }
@@ -327,7 +346,9 @@ function Exchange({ turn, current, running, live, typing, preparing }: ExchangeP
 // All rows retain their native positions, so scrolling reveals the full log.
 // Measure offsets inside the flow, independent of the window's entrance.
 function frameExchange(viewport: HTMLElement, flow: HTMLElement, pocket: boolean) {
-  const current = flow.lastElementChild as HTMLElement | null;
+  const last = flow.lastElementChild as HTMLElement | null;
+  const current =
+    last?.dataset.requestPhase === 'typing' ? (last.previousElementSibling as HTMLElement | null) : last;
   if (!current) return;
   if (pocket) {
     viewport.scrollTop = viewport.scrollHeight;
@@ -338,12 +359,17 @@ function frameExchange(viewport: HTMLElement, flow: HTMLElement, pocket: boolean
   const minimum = end - height + 10;
   let start = current.offsetTop;
   for (let turn = current.previousElementSibling; turn; turn = turn.previousElementSibling) {
-    const reply = turn.lastElementChild as HTMLElement;
-    if (reply.offsetTop < minimum) break;
-    start = reply.offsetTop;
-    const prompt = turn.firstElementChild as HTMLElement;
-    if (prompt.offsetTop < minimum) break;
-    start = prompt.offsetTop;
+    // A project is part of its exchange. Keep it in view for as long
+    // as it fits, then let it scroll up with the reply that produced it.
+    for (
+      let row = turn.lastElementChild as HTMLElement | null;
+      row;
+      row = row.previousElementSibling as HTMLElement | null
+    ) {
+      if (row.offsetTop < minimum) break;
+      start = row.offsetTop;
+    }
+    if (turn instanceof HTMLElement && turn.offsetTop < minimum) break;
   }
   const pad = Math.max(0, Math.floor((height - end + start) / 2));
   // When the whole thread fits, the browser clamps scrollTop to zero.
@@ -525,17 +551,16 @@ function useArrival(count: number, open: boolean, d: Director) {
 export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) {
   const { expanded, choose, pocket } = useConversationChoice(d.sends);
   const header = useRef<HTMLButtonElement>(null);
-  const {
-    messages,
-    request: current,
-    lead,
-    duration,
-    draft,
-    preparing,
-  } = useMessages({ d, waiting }, pocket, expanded);
+  const { messages, request, lead, duration, draft, preparing } = useMessages(
+    { d, waiting },
+    pocket,
+    expanded,
+  );
+  const conversation = useConversationWindow();
+  const opening = conversation?.opening;
   const visible = d.section !== 1;
+  const home = !visible && !!conversation?.minimizeHero;
   const open = visible && expanded;
-  const request = current;
 
   // Count each incoming turn once, including its acknowledgement. The
   // result updates that same message and a loop cannot increase the count.
@@ -571,8 +596,8 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
     !open && !d.reduced && !waiting
       ? messages.find((item) => item.chapter === d.section && item.request === request && !item.waiting)
       : undefined;
-  const status = open ? 'Minimize conversation' : 'Open conversation';
-  const notice = unreadLabel(unread);
+  const status = home || open ? 'Minimize conversation' : 'Open conversation';
+  const notice = home ? undefined : unreadLabel(unread);
   return (
     <div
       className="j-messenger-track"
@@ -598,93 +623,110 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
         >
           <div className="j-inbox" data-paused={d.paused || !d.active || undefined}>
             <ConversationContents>
-              <div
-                className="j-chat-dock"
-                onPointerOver={(event) => {
-                  // WebKit can synthesize a mouse hover after tapping the
-                  // header and retain it across rotations. Only a real
-                  // hover should hold the log beyond touchend.
-                  if (event.pointerType !== 'touch' && !window.matchMedia?.('(any-hover: none)').matches) hold();
-                }}
-                onPointerLeave={(event) => { if (event.pointerType !== 'touch') release(); }}
-                onTouchStart={hold}
-                onTouchEnd={release}
-                onTouchCancel={release}
+              <section
+                className="astrid-scripted-conversation"
+                tabIndex={-1}
+                aria-label="Astrid conversation"
               >
-                <button
-                  type="button"
-                  ref={header}
-                  className="j-chat-heading"
-                  id="j-conversation-control"
-                  aria-label={status}
-                  aria-description={notice}
-                  title={notice ? status + ' · ' + notice : status}
-                  aria-expanded={open}
-                  aria-controls="j-response"
-                  onClick={() => {
-                    if (open) return minimize();
-                    choose(true);
-                  }}
-                >
-                  <ChatAvatar typing={!!watching?.pending} />
-                  <strong>Astrid</strong>
-                  <ChevronDown size={18} aria-hidden="true" />
-                </button>
                 <div
-                  id="j-response"
-                  className="j-thread"
-                  tabIndex={open ? 0 : -1}
-                  ref={reader}
-                  {...(!open ? { inert: '' } : {})}
-                  role="log"
-                  aria-live="off"
-                  aria-label="Messages about this edit"
-                  onScroll={onScroll}
+                  data-conversation-presentation="journey"
+                  className="j-chat-dock"
+                  onPointerOver={(event) => {
+                    // WebKit can synthesize a mouse hover after tapping the
+                    // header and retain it across rotations. Only a real
+                    // hover should hold the log beyond touchend.
+                    if (event.pointerType !== 'touch' && !window.matchMedia?.('(any-hover: none)').matches)
+                      hold();
+                  }}
+                  onPointerLeave={(event) => {
+                    if (event.pointerType !== 'touch') release();
+                  }}
+                  onTouchStart={hold}
+                  onTouchEnd={release}
+                  onTouchCancel={release}
                 >
-                  <div className="j-thread-roll">
-                    <div className="j-thread-flow" ref={flow}>
-                      {messages.map((item) => (
-                        <Exchange
-                          key={item.request}
-                          turn={item}
-                          current={item.request === request}
-                          running={d.active && !d.paused && item.chapter === d.section}
-                          live={open && !reading && d.playing && !d.reduced}
-                          typing={draft && item.request === request}
-                          preparing={preparing && item.request === request && !!item.waiting}
-                        />
-                      ))}
+                  <div className="j-chat-header">
+                    <button
+                      type="button"
+                      ref={header}
+                      className={home ? 'j-chat-heading astrid-minimize' : 'j-chat-heading'}
+                      id="j-conversation-control"
+                      aria-label={status}
+                      aria-description={notice}
+                      title={notice ? status + ' · ' + notice : status}
+                      aria-expanded={home || open}
+                      aria-controls="j-response"
+                      onClick={() => {
+                        if (home) return conversation?.minimizeHero?.();
+                        if (open) return minimize();
+                        choose(true);
+                      }}
+                    >
+                      <ChatAvatar typing={!!watching?.pending} />
+                      <strong>Astrid</strong>
+                      <ChevronDown size={18} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div
+                    id="j-response"
+                    className="j-thread"
+                    tabIndex={home || open ? 0 : -1}
+                    ref={reader}
+                    {...(!home && !open ? { inert: '' } : {})}
+                    role="log"
+                    aria-live="off"
+                    aria-label="Messages about this edit"
+                    onScroll={onScroll}
+                  >
+                    <div className="j-thread-roll">
+                      <div className="j-thread-flow" ref={flow}>
+                        {messages.map((item) => (
+                          <Exchange
+                            key={item.request}
+                            turn={
+                              item.chapter === 1 && opening
+                                ? { ...item, request: opening.request, reply: opening.reply }
+                                : item
+                            }
+                            result={item.chapter === 1 ? opening?.result : undefined}
+                            current={item.request === request}
+                            running={d.active && !d.paused && item.chapter === d.section}
+                            live={open && !reading && d.playing && !d.reduced}
+                            typing={draft && item.request === request}
+                            preparing={preparing && item.request === request && !!item.waiting}
+                          />
+                        ))}
+                      </div>
                     </div>
                   </div>
+                  <div
+                    className="j-composer"
+                    aria-hidden={!home || undefined}
+                    data-typing={draft || undefined}
+                    data-paused={d.paused || undefined}
+                    style={
+                      draft
+                        ? ({
+                            '--draft-lead': lead + 'ms',
+                            '--draft-duration': duration + 'ms',
+                          } as CSSProperties)
+                        : undefined
+                    }
+                  >
+                    <ConversationComposer active={home && !!opening?.active} home={home}>
+                      {draft && (
+                        <Draft
+                          key={request}
+                          text={request}
+                          lead={lead}
+                          duration={duration}
+                          running={d.active && !d.paused}
+                        />
+                      )}
+                    </ConversationComposer>
+                  </div>
                 </div>
-                <div
-                  className="j-composer"
-                  aria-hidden="true"
-                  data-typing={draft || undefined}
-                  data-paused={d.paused || undefined}
-                  style={
-                    draft
-                      ? ({
-                          '--draft-lead': lead + 'ms',
-                          '--draft-duration': duration + 'ms',
-                        } as CSSProperties)
-                      : undefined
-                  }
-                >
-                  {draft && (
-                    <Draft
-                      key={request}
-                      text={request}
-                      lead={lead}
-                      duration={duration}
-                      running={d.active && !d.paused}
-                    />
-                  )}
-                  <span className="j-draft-send">
-                    <ArrowUp size={17} strokeWidth={2.5} />
-                  </span>
-                </div>
-              </div>
+              </section>
             </ConversationContents>
             {!open && badgeCount > 0 && (
               <label htmlFor="j-conversation-control" className="j-unread" aria-hidden="true" ref={badge}>

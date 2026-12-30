@@ -4,11 +4,33 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LIGHT_STUDY_SCRIPT } from './content/light-study-v1/authored-script.ts';
 import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-example.ts';
 import { PublicAstridExampleProvider } from './publicAstridExample.tsx';
-import { PublicAstridScriptedConversation } from './PublicAstridScriptedConversation.tsx';
+import type { ComponentProps } from 'react';
+import { ConversationContents, ConversationWindow } from './journey/ConversationWindow';
+import { JourneyMessenger } from './journey/JourneyMessenger';
+import { PublicAstridScriptedConversation as EditorOpening } from './PublicAstridScriptedConversation.tsx';
 import { EXTEND, JourneyContext } from './journey/JourneyContext.ts';
 import { conversations } from './journey/journeyScript.ts';
 import { createVerifiedPublicAstridExampleForTest, TEST_OUTPUT_CLIP_ID } from './__tests__/fixtures/verifiedPublicAstridExample.ts';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests } from '@/shared/state/selectionStore.ts';
+
+// Exercise the real composer and log that receive the lazy editor's
+// opening, including the verified-result action supplied by its provider.
+function PublicAstridScriptedConversation(props: ComponentProps<typeof EditorOpening>) {
+  return (
+    <main className="astrid-public-site" data-audience="agent">
+      <ConversationWindow minimizeHero={vi.fn()}>
+        <aside className="astrid-chat-surface">
+          <ConversationContents home><EditorOpening {...props} /></ConversationContents>
+        </aside>
+        <JourneyMessenger waiting={false} d={{
+          section: 1, step: 0, active: true, paused: false, reduced: true, playing: false, settled: true,
+          take: 0, sends: 0, reading: false, goHome: vi.fn(), focusChapter: vi.fn(), goToChapter: vi.fn(),
+          select: vi.fn(), moveChapter: vi.fn(), prepareRequest: vi.fn(), compareEdit: vi.fn(), pause: vi.fn(), replay: vi.fn(),
+        }} />
+      </ConversationWindow>
+    </main>
+  );
+}
 
 describe('PublicAstridScriptedConversation', () => {
   it('reports mounted readiness before the host reveals and activates the conversation', () => {

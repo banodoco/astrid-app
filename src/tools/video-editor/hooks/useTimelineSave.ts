@@ -74,6 +74,21 @@ function sameDraftRecord(a: TimelineDraftRecord | null | undefined, b: TimelineD
   return canonicalJsonStringify(a) === canonicalJsonStringify(b);
 }
 
+/**
+ * Whether `record` is still the draft `offered`, after its provider corrected the head marker inside it to the base the
+ * draft itself records (`reconcileTimelineDraftHeadMarker`). A shot popup does that while it loads, which can land after
+ * the draft was offered. Any other difference is a different draft.
+ */
+function isOfferedDraftWithHeadMarkerCorrected(record: TimelineDraftRecord, offered: TimelineDraftRecord): boolean {
+  const config = record.draft.config as TimelineConfig | undefined;
+  const offeredConfig = offered.draft.config as TimelineConfig | undefined;
+  const marker = (config?.app?.canonicalComposition as { headRevisionId?: unknown } | undefined)?.headRevisionId;
+  return config !== undefined && offeredConfig !== undefined
+    && typeof marker === 'string' && marker === record.baseHeadRevisionId
+    && sameDraftRecord({ ...record, draft: { ...record.draft, config: configWithoutCanonicalHeadStamp(config) } },
+      { ...offered, draft: { ...offered.draft, config: configWithoutCanonicalHeadStamp(offeredConfig) } });
+}
+
 /** The reason to show for a local save that was rejected or removed from the queue, or null. */
 function localSaveNotice(state: LocalSaveState | null): string | null {
   if (!state) return null;
@@ -904,7 +919,10 @@ export function useTimelineSave(
       const offered = offeredRecoverySnapshotRef.current;
       if (offered && !sameDraftRecord(record, offered)) {
         const owner = localOwner.session?.getState().ownerId;
-        if (!owner || record.outboxOwnerId !== owner) {
+        // A popup corrects the head marker inside a recovered draft while it loads, and that
+        // correction can land after the draft was offered: a record that differs only by that
+        // marker, now naming the base the draft itself records, is still this view's draft.
+        if (!isOfferedDraftWithHeadMarkerCorrected(record, offered) && (!owner || record.outboxOwnerId !== owner)) {
           setRecoveryActionRefused(true);
           return;
         }

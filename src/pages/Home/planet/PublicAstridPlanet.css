@@ -117,39 +117,14 @@
   image-rendering: pixelated;
 }
 .planet-denoise[data-painted] img { display: none; }
-.astrid-vision-planet:not([data-live]) iframe { opacity: 0; }
+.astrid-vision-planet:not([data-live]) iframe,
+.planet-stage:has(.planet-denoise) > :is(iframe, .planet-mobile) { opacity: 0; }
 .astrid-vision-planet:not([data-live]) .planet-mobile { visibility: hidden; }
 .planet-denoise canvas {
-  position: absolute;
-  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
-  opacity: 0;
   image-rendering: pixelated;
-}
-.planet-denoise canvas:first-child { opacity: 1; }
-.planet-denoise[data-preview] canvas { image-rendering: auto; }
-/* Keep the outgoing grid dense until the next grid covers it. All four
-   animations share one clock, including when accelerated on a cache hit. */
-.planet-denoise[data-armed] canvas:not(:only-of-type) {
-  will-change: opacity;
-  animation: var(--grid) 3.6s linear both;
-}
-.planet-denoise canvas:nth-child(1) { --grid: planet-cloud; }
-.planet-denoise canvas:nth-child(2) { --grid: planet-silhouette; }
-.planet-denoise canvas:nth-child(3) { --grid: planet-land; }
-.planet-denoise canvas:nth-child(4) { --grid: planet-detail; }
-@keyframes planet-cloud {
-  0% { opacity: 1; } 20% { opacity: .9; } 33%, 100% { opacity: 0; }
-}
-@keyframes planet-silhouette {
-  0%, 67%, 100% { opacity: 0; } 33% { opacity: 1; } 54% { opacity: .9; }
-}
-@keyframes planet-land {
-  0%, 33%, 100% { opacity: 0; } 67% { opacity: 1; } 87% { opacity: .9; }
-}
-@keyframes planet-detail {
-  0%, 67% { opacity: 0; } 100% { opacity: 1; }
 }
 .astrid-vision-planet[data-live] :is(iframe, .planet-mobile) { pointer-events: auto; }
 .planet-mobile {

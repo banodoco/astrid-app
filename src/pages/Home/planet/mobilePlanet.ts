@@ -1,6 +1,6 @@
 import { skyState } from '../publicAstridSkyRender';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
-import { planetAngle } from './planetTime';
+import { planetAngle, planetCamera, planetFocalLength } from './planetTime';
 
 // The full scene constructs ~19,000 objects on the main thread. This is the
 // same geometry at phone resolution, with ambient shadow and lantern lighting
@@ -30,7 +30,7 @@ void main() {
   // orbit from airways.js and flight.js, on opposite sides of the world.
   if (group == 1.) {
     p.xz = turn(p.xz, motion.y + .048*t);
-    p.y += .18*sin(.19*t) + .08*sin(.37*t) - .32;
+    p.y += .18*sin(.19*t) + .08*sin(.37*t) - ${planetCamera.houseDrop};
   } else if (group == 2. || group == 3.) {
     p.xz = turn(p.xz, motion.y - .275*t);
     p.y += group == 2. ? 1.44*sin(.3493 - .275*t) - .493 : .39*sin(.465*t + .66) - .239;
@@ -42,7 +42,7 @@ void main() {
 
   // Match the desktop camera at distance 24, elevation .285 and a 9:8 film.
   vec2 side = turn(p.xz, -camera.x);
-  vec2 view = turn(vec2(p.y - .259, side.y), -camera.y);
+  vec2 view = turn(vec2(p.y - ${planetCamera.center}, side.y), -camera.y);
   float depth = 24. - view.y;
   gl_Position = vec4(vec2(side.x * 8./9., view.x) * camera.z, (depth - 22.) * 1.25, depth);
 }`;
@@ -140,9 +140,9 @@ export function initMobilePlanet(
   let scene: ReturnType<typeof prepare> | undefined;
   let mesh: ArrayBuffer | undefined;
   let { hours, times } = initial;
-  let zoom = 2.4, angleOffset = 0;
+  let zoom = planetCamera.zoom, angleOffset = 0;
   let frame = 0, last = 0, elapsed = 0;
-  let paused = true, drawn = false;
+  let paused = true, drawn = false, revealed = false;
   let drag: { id: number; x: number; y: number; time: number; active: boolean } | null = null;
   let pending = 0, speed = 0;
   // Place the house high in the opening sky at any local hour. Once the
@@ -170,7 +170,7 @@ export function initMobilePlanet(
     if (!scene || !gl || paused || gl.isContextLost()) return;
     const dt = last ? Math.min((now - last) / 1000, .16) : 0;
     // Leave headroom for page scrolling and the sky on high-refresh phones.
-    if (animate && last && !pending && !speed && dt < .08) { schedule(); return; }
+    if (animate && revealed && last && !pending && !speed && dt < .08) { schedule(); return; }
     // Keep at most one frame in flight. Otherwise a software GPU or a busy
     // WebKit compositor can strand page input while old frames stack up.
     if (fence) {
@@ -178,7 +178,7 @@ export function initMobilePlanet(
       gl.deleteSync(fence);
     }
     last = now;
-    if (animate) elapsed += dt;
+    if (animate && revealed) elapsed += dt;
     if (!drag && speed) {
       const decay = Math.exp(-dt * 6);
       pending += speed * (1 - decay) / 6;
@@ -203,7 +203,7 @@ export function initMobilePlanet(
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniform3f(scene.camera, yaw, .285, .918 * zoom * 24 / (7.47 * 2.8));
+    gl.uniform3f(scene.camera, yaw, planetCamera.elevation, planetFocalLength(zoom));
     gl.uniform2f(scene.motion, elapsed, orbit);
     gl.uniform4f(scene.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
     gl.drawElements(gl.TRIANGLES, scene.indices, gl.UNSIGNED_SHORT, 0);
@@ -220,7 +220,7 @@ export function initMobilePlanet(
       drawn = true;
       callbacks.onReady();
     }
-    if (animate) schedule();
+    if (animate && revealed) schedule();
   }
 
   canvas.onpointerdown = event => {
@@ -297,7 +297,13 @@ export function initMobilePlanet(
   }).catch(() => { if (!request.signal.aborted) onUnavailable(); });
 
   return {
-    finishDenoise() { /* Mobile paints at full resolution from the first draw. */ },
+    finishDenoise() {
+      // The first draw matches the baked pose. Start the flight and water
+      // clocks only once the visitor can see them.
+      revealed = true;
+      last = 0;
+      if (animate) schedule();
+    },
     setTimeOfDay(next) {
       if (next.hours === hours && times.sunrise === next.times.sunrise && times.sunset === next.times.sunset) return;
       ({ hours, times } = next);

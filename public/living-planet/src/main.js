@@ -34,6 +34,9 @@ const defaultZoom=embed?Math.max(.4,Math.min(3.6,Number(opts.get('zoom'))||2.40)
 // The parent reserves a 3.15 × 2.8 disc surface around the natural view.
 const filmHeight=embed?2.8:1
 let hostVisible=true,userDriven=false
+// Preserve the opening pose and leave the main thread to the host until
+// its matching preview gives way. Input and resize can still request frames.
+let awaitingReveal=embed&&parent!==window&&!reduced
 if(embed){
  canvas.removeAttribute('aria-describedby')
  canvas.setAttribute('aria-label','Astrid living planet. Drag horizontally or use left and right arrows to turn through the day.')
@@ -173,7 +176,9 @@ addEventListener('message',e=>{
   return
  }
  if(embed&&d?.type==='living-planet:denoise-finish'){
+  awaitingReveal=false
   finishDenoise()
+  invalidate()
   return
  }
  if(embed&&d?.type==='living-planet:tune'){
@@ -374,7 +379,7 @@ function loop(now,dt,resumed){
  guide?.paint(camera,now,!!selected||!!gestures.count||intro<1.33,done)
  if(!embed)updateHover()
  stats?.end(done)
- return first||!done
+ return !awaitingReveal&&(first||!done)
 }
 try{
  const screenReady=prepareScreen()

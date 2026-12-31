@@ -8,7 +8,10 @@ import {prepareMaterials,prepareLights,updateLights} from './local-light.js'
 const embed=new URLSearchParams(location.search).has('embed')
 const taps=12,shadowSize=1536
 const canvas=document.querySelector('#world')
-export const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance'})
+// The host holds the first draw under its preview. WebKit can otherwise
+// clear the canvas between that frame and the next expensive world draw.
+export const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance',
+ preserveDrawingBuffer:embed&&parent!==window})
 renderer.shadowMap.enabled=true
 renderer.shadowMap.type=T.PCFSoftShadowMap
 renderer.shadowMap.autoUpdate=false
@@ -32,10 +35,10 @@ const halo=lightScatter()
 const uDenoise={value:embed&&parent!==window&&!matchMedia('(prefers-reduced-motion: reduce)').matches?1:0}
 const columns=[104,130,165,215,285,380,520,720,0]
 const gridCols={value:columns[0]},uDenoiseStep={value:30}
-let denoiseStart=null
+let denoiseFrame=null,denoiseElapsed=0
 export function finishDenoise(){
- if(!uDenoise.value||denoiseStart!==null)return
- denoiseStart=performance.now()
+ if(!uDenoise.value||denoiseFrame!==null)return
+ denoiseFrame=performance.now()
 }
 const depth={zbuf:{value:target.depthTexture},res:{value:new T.Vector2()},focal:{value:1}}
 const vertexShader='void main(){gl_Position=vec4(position.xy,0.,1.);}'
@@ -274,18 +277,21 @@ export function prepareWorld(){
 const screen=new T.Vector4()
 export function render(a,elev,zoom,light,t,aim,now,resumed,done,first){
  renderer.info.reset()
- if(denoiseStart!==null){
-  const step=Math.min(20,Math.max(0,Math.floor((now-denoiseStart)/130)))
-  uDenoiseStep.value=30+step
-  uDenoise.value=1-step/20
-  gridCols.value=columns[Math.floor(step*(columns.length-1)/20)]
-  if(!uDenoise.value)denoiseStart=null
- }
  const {day,dawn,sunset}=light
  if(dirty||resumed)measureBounds()
  if(!cw||!ch||frame&&(visible.z<=visible.x||visible.w<=visible.y)){
   dirty=true
   return false
+ }
+ if(denoiseFrame!==null){
+  // Never count background time or skip a grid after a long GPU frame.
+  if(!resumed)denoiseElapsed+=Math.min(60,Math.max(0,now-denoiseFrame))
+  denoiseFrame=now
+  const step=Math.min(20,Math.floor(denoiseElapsed/30))
+  uDenoiseStep.value=30+step
+  uDenoise.value=1-step/20
+  gridCols.value=columns[Math.floor(step*(columns.length-1)/20)]
+  if(!uDenoise.value)denoiseFrame=null
  }
  const scale=Math.min(devicePixelRatio||1,2,(embed?4800:3200)/Math.max(cw,ch))
  if(w!==cw||h!==ch||scale!==perf.dpr){

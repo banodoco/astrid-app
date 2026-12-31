@@ -1,5 +1,5 @@
 import type { PublicAstridSkySceneSnapshot } from '../publicAstridSkySession';
-import { planetAngle, planetSun } from './planetTime';
+import { planetAngle, planetCamera, planetSun } from './planetTime';
 
 export type PlanetTime = Pick<PublicAstridSkySceneSnapshot, 'hours' | 'times'>;
 export interface PlanetCallbacks {
@@ -36,9 +36,9 @@ function wrapHours(hours: number): number {
 
 function frameSrc({ hours, times }: PlanetTime): string {
   const hour = wrapHours(hours);
-  const params = new URLSearchParams({ angle: String(planetAngle(hour)), zoom: '2.40', hour: String(hour) });
+  const params = new URLSearchParams({ angle: String(planetAngle(hour)), zoom: planetCamera.zoom.toFixed(2), hour: String(hour) });
   for (const [key, value] of Object.entries(planetSun(times))) params.set(key, String(value));
-  return `living-planet/index.html?embed&${params}&v=27`;
+  return `living-planet/index.html?embed&${params}&v=28`;
 }
 
 export function initPlanetEngine(
@@ -70,8 +70,12 @@ export function initPlanetEngine(
     // postMessage alone can land after the compositor has cleared the iframe.
     current?.addEventListener('webglcontextlost', lost, true);
     current?.defaultView?.addEventListener('pagehide', lost);
+    // Clock changes can predate the embed's message listener. Reconcile
+    // them against the URL seed before asking for the first visible frame.
+    const latest = { hours: lastHours, times: lastSun };
     lastHours = initial.hours;
     lastSun = initial.times;
+    api.setTimeOfDay(latest);
     sendPause();
   }
   frame.addEventListener('load', loaded);

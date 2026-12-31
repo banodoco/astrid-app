@@ -1,62 +1,84 @@
-// Run after bake-mobile-planet.mjs. Render the same mobile camera every half
-// hour, keeping just the coarse colour blocks needed while WebGL starts.
+// Run after bake-mobile-planet.mjs. Bake six orthographic depth/colour maps of
+// the same mesh that the phone uses. Keep only the outer surface so the page
+// can reproject it at the exact local hour without downloading any geometry.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const folder = new URL('../../src/pages/Home/planet/', import.meta.url);
 const mesh = readFileSync(new URL('mobile-planet.bin', folder));
-const vertices = mesh.readUInt32LE(0);
-const palette = [
-  0, 0x312630, 0x423231, 0x584337, 0x725440, 0x996949, 0xbe8454, 0xe9aa64,
-  0xfbe0b9, 0x3f4326, 0x60602d, 0x757533, 0x929541, 0x558185, 0x9ec5bf, 0xd15d2c,
-];
-const colors = palette.map(rgb => [rgb >> 16, (rgb >> 8) & 255, rgb & 255]);
+const count = mesh.readUInt32LE(0);
+const scale = 4;
+const vertices = Array.from({ length: count }, (_, i) => {
+  const j = 4 + 12 * i;
+  const group = mesh[j + 6];
+  const light = .51 + mesh[j + 7] / 260;
+  const position = [0, 2, 4].map(t => mesh.readInt16LE(j + t) / 2048 * scale);
+  const color = [.78, .41, .09].map((warm, c) => Math.min(255, light * mesh[j + 8 + c] + warm * mesh[j + 11]));
+  return { position, color, airborne: group > 0 && group < 4, house: group === 1 };
+});
 
-function preview(hour) {
-  // At this scale many vertices project to one cell. Average the front
-  // layer in each cell, retaining the silhouette and the position of lights.
-  const cells = Array.from({ length: 24 * 26 }, () => []);
-  const yaw = -122 + (hour - 16) * 15;
-  const focal = 16 * .918 * 2.4 * 24 / (7.47 * 2.8);
-  for (let i = 0; i < vertices; i++) {
-    const j = 4 + 12 * i;
-    const x = mesh.readInt16LE(j) / 2048;
-    const y = mesh.readInt16LE(j + 2) / 2048 - .259;
-    const z = mesh.readInt16LE(j + 4) / 2048;
-    const group = mesh[j + 6];
-    const a = (group >= 1 && group <= 3 ? -122 : yaw) * Math.PI / 180;
-    const side = x * Math.cos(a) - z * Math.sin(a);
-    const along = x * Math.sin(a) + z * Math.cos(a);
-    const height = group === 1 ? y - .32 : y;
-    const up = height * Math.cos(.285) - along * Math.sin(.285);
-    const depth = 24 - height * Math.sin(.285) - along * Math.cos(.285);
-    const u = Math.floor(12 + focal * side / depth);
-    const v = Math.floor(13 - focal * up / depth);
-    if (u < 0 || u >= 24 || v < 0 || v >= 26) continue;
-    cells[v * 24 + u].push({ j, depth });
-  }
-  const bytes = Buffer.alloc(cells.length / 2);
-  cells.forEach((cell, index) => {
-    if (!cell.length) return;
-    const front = Math.min(...cell.map(p => p.depth));
-    const sum = [0, 0, 0];
-    let count = 0;
-    for (const { j, depth } of cell) {
-      if (depth > front + .72) continue;
-      const light = .51 + mesh[j + 7] / 260;
-      for (let c = 0; c < 3; c++) sum[c] += light * mesh[j + 8 + c] + mesh[j + 11] * [.78, .41, .09][c];
-      count++;
+// Each face is sampled at four texels per world unit. Keep flying objects
+// separate because the compact camera starts with the house on its right.
+const surfaces = new Map();
+for (let axis = 0; axis < 3; axis++) {
+  const u = (axis + 1) % 3, v = (axis + 2) % 3;
+  const front = new Map(), back = new Map();
+  for (let j = 4 + count * 12; j < mesh.length; j += 6) {
+    const [a, b, c] = [0, 2, 4].map(offset => vertices[mesh.readUInt16LE(j + offset)]);
+    const [p, q, r] = [a.position, b.position, c.position];
+    const ux = q[u] - p[u], uy = q[v] - p[v], vx = r[u] - p[u], vy = r[v] - p[v];
+    const area = ux * vy - uy * vx;
+    if (!area) continue;
+    for (let y = Math.ceil(Math.min(p[v], q[v], r[v])); y <= Math.max(p[v], q[v], r[v]); y++) {
+      for (let x = Math.ceil(Math.min(p[u], q[u], r[u])); x <= Math.max(p[u], q[u], r[u]); x++) {
+        const s = ((x - p[u]) * vy - (y - p[v]) * vx) / area;
+        const t = ((y - p[v]) * ux - (x - p[u]) * uy) / area;
+        if (s < 0 || t < 0 || s + t > 1) continue;
+        const depth = p[axis] * (1 - s - t) + q[axis] * s + r[axis] * t;
+        const key = x + y * 128 + (a.airborne ? 16384 : 0);
+        const point = [0, 0, 0];
+        point[u] = x;
+        point[v] = y;
+        point[axis] = Math.round(depth);
+        const color = a.color.map((ch, k) => Math.round(ch * (1 - s - t) + b.color[k] * s + c.color[k] * t));
+        const sample = { point, color, depth, air: a.airborne, house: a.house };
+        if (!front.has(key) || front.get(key).depth < depth) front.set(key, sample);
+        if (!back.has(key) || back.get(key).depth > depth) back.set(key, sample);
+      }
     }
-    const distance = colors.map(color => color.reduce((d, x, c) => d + (x - sum[c] / count) ** 2, 0));
-    const closest = distance.indexOf(Math.min(...distance.slice(1)), 1);
-    bytes[index >> 1] |= closest << (4 * (index % 2));
-  });
-  return bytes.toString('base64');
+  }
+  for (const { point, color, air, house } of [...front.values(), ...back.values()]) {
+    const [x, y, z] = point;
+    const key = (x + 64 + (air ? 128 : 0)) * 65536 + (y + 64 + (house ? 128 : 0)) * 256 + z + 64;
+    surfaces.set(key, color);
+  }
 }
 
-const poses = Array.from({ length: 48 }, (_, index) => preview(index / 2));
+// A shared adaptive palette gives the lanterns and foliage distinct colours
+// with just one byte per sample. Sorted positions compress well on the wire.
+const keys = [...surfaces.keys()].sort((a, b) => a - b);
+const palette = [], indices = new Map();
+function split(set, levels) {
+  const channels = [0, 1, 2].map(c => set.map(key => surfaces.get(key)[c]));
+  if (!levels) {
+    for (const key of set) indices.set(key, palette.length);
+    palette.push(channels.reduce((rgb, values) => rgb * 256 + Math.round(values.reduce((a, b) => a + b) / set.length), 0));
+    return;
+  }
+  const spans = channels.map(values => Math.max(...values) - Math.min(...values));
+  const axis = spans.indexOf(Math.max(...spans));
+  set.sort((a, b) => surfaces.get(a)[axis] - surfaces.get(b)[axis]);
+  const mid = set.length >> 1;
+  split(set.slice(0, mid), levels - 1);
+  split(set.slice(mid), levels - 1);
+}
+split([...keys], 8);
+const packed = Buffer.alloc(keys.length * 4);
+keys.forEach((key, index) => packed.writeUInt32BE(key * 256 + indices.get(key), index * 4));
 writeFileSync(new URL('mobilePlanetPreview.ts', folder), [
   '// Generated by scripts/astrid-landing/bake-mobile-planet-preview.mjs.',
+  'export const density = ' + scale + ';',
   'export const colors = ' + JSON.stringify(palette) + ';',
-  '// 24 × 26 crop of the 36 × 32 film. Each byte holds two palette indices.',
-  'export const poses = [', ...poses.map(p => "  '" + p + "',"), '];', '',
-].join('\n'));
+  '// Four bytes per sample: x + flight flag, y + house flag, z, palette index.',
+  'export const surface =', packed.toString('base64').match(/.{1,256}/g).map(row => "  '" + row + "'").join(' +\n'),
+].join('\n') + ';\n');
+console.log(keys.length, 'surface samples');

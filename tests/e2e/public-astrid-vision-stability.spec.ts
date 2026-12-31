@@ -20,8 +20,63 @@ async function holdLivingPlanet(page: Page) {
 test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
 test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
+// Observe actual animation frames. A DOM mutation alone can report every
+// canvas resize even when they all happened before the next visible paint.
+async function watchPlanetReveal(page: Page) {
+  return page.evaluateHandle(() => {
+    const widths: number[][] = [];
+    let prior: HTMLCanvasElement | null = null;
+    const frame = () => {
+      const canvas = document.querySelector<HTMLCanvasElement>('.planet-denoise[data-preview] canvas');
+      if (canvas && !document.documentElement.dataset.astridPageTransition &&
+          !canvas.closest('.astrid-vision[hidden]')) {
+        if (canvas !== prior) widths.push([]);
+        const sizes = widths[widths.length - 1];
+        if (sizes[sizes.length - 1] !== canvas.width) sizes.push(canvas.width);
+        prior = canvas;
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    return widths;
+  });
+}
+
+function expectDenoise(widths: number[]) {
+  expect(widths.length).toBeGreaterThanOrEqual(5);
+  expect(widths[0]).toBeLessThan(65);
+  expect(widths).toEqual([...widths].sort((a, b) => a - b));
+  expect(widths[widths.length - 1]).toBe(104);
+}
+
 test.describe('desktop Vision', () => {
   test.use({ hasTouch: false, isMobile: false });
+
+  test('a fast renderer cannot spend the denoise inside the Home transition', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+    // Reply immediately to the embed's resume message, without a GPU build.
+    // Software Chromium exercises the real compact engine on the same path.
+    await page.route('**/living-planet/index.html*', route => route.fulfill({
+      contentType: 'text/html',
+      body: `<script>
+        addEventListener('message', ({ data }) => {
+          if (data.type !== 'living-planet:set-paused' || data.paused) return;
+          document.documentElement.dataset.drawn = '';
+          parent.postMessage({ type: 'living-planet:ready' }, location.origin);
+        });
+      </script>`,
+    }));
+    await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+    const trace = await watchPlanetReveal(page);
+    await page.locator('.astrid-beta').first().click();
+    await expect(page.locator('.astrid-vision-planet[data-live]')).toBeVisible({ timeout: 12_000 });
+    await expect(page.locator('.planet-denoise')).toHaveCount(0);
+    const reveals = await trace.jsonValue();
+    expect(reveals).toHaveLength(1);
+    expectDenoise(reveals[0]);
+  });
 
   test('the loading grid and manifesto hold the settled planet frame on a cold desktop visit', async ({ page }) => {
     let release!: () => void;
@@ -140,6 +195,43 @@ async function expectGlobePixels(page: Page) {
     return pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] > 0;
   })).toBe(true);
 }
+
+test('a pending mobile visit resolves on re-entry and a ready globe stays ready', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/mobile-planet(?:-[\w-]+)?\.bin(?:\?.*)?$/, async route => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  const badge = page.locator('.astrid-beta').first();
+  const back = page.locator('.astrid-vision-brand').first();
+  const surface = page.locator('.planet-denoise[data-preview] canvas');
+  try {
+    await badge.tap();
+    await expect(surface).toBeVisible();
+    await back.tap();
+    await expect(badge).toBeVisible();
+  } finally { release(); }
+
+  const trace = await watchPlanetReveal(page);
+  await badge.tap();
+  await expectGlobePixels(page);
+  const visits = await trace.jsonValue();
+  expect(visits).toHaveLength(1);
+  expectDenoise(visits[0]);
+  await page.locator(mobileGlobe).press('Home');
+  await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+  await back.tap();
+  await expect(badge).toBeVisible();
+  await badge.tap();
+  await expectGlobePixels(page);
+  await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+  expect(await trace.jsonValue()).toEqual(visits);
+});
 
 test('the mobile globe stays in place from the Home transition through the first local-time draw', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

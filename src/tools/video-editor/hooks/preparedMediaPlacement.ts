@@ -258,6 +258,13 @@ export interface PlaceVerifiedMediaArgs {
   clipId?: string;
   /** The id of the track this placement makes when no existing one is free, named for the same reason as `clipId`. */
   newTrackId?: string;
+  /**
+   * The registry key the media is bound under when the timeline holds no entry for it yet, named for the same
+   * reason as `clipId`: the registry entry is a birth too, and an Undo takes it back out. An entry this placement
+   * (or an earlier one on this timeline) already made for the same media, under a key starting with the media's own
+   * key and `-placed-`, is reused instead.
+   */
+  newAssetKey?: string;
   /** The clip's `app` sidecar, already checked as the caller's own plain JSON namespace. */
   app?: Readonly<Record<string, unknown>>;
   applyEdit: TimelineApplyEdit;
@@ -283,6 +290,7 @@ export function placeVerifiedMedia({
   removeClipId,
   clipId,
   newTrackId,
+  newAssetKey,
   app,
   applyEdit,
   onPlaced,
@@ -356,6 +364,15 @@ export function placeVerifiedMedia({
     for (let n = 2; current.registry.assets[key] && !exactBinding(current.registry.assets[key]); n++) key = `${prepared.assetKey}-${suffix}-${n}`;
     // A native parent birth can use a separate row alias. Do not
     // rewrite the non-image Runtime selection after its verified read.
+    prepared = { ...prepared, assetKey: key, mediaSelection: nonImage ? media : { ...media, asset: key } };
+    media = prepared.mediaSelection!;
+    existing = current.registry.assets[key];
+  }
+  if (!existing && newAssetKey !== undefined) {
+    const own = `${prepared.assetKey}-placed-`;
+    const reusable = Object.keys(current.registry.assets).find(key => key.startsWith(own) && exactBinding(current.registry.assets[key]));
+    const key = reusable ?? `${own}${newAssetKey}`;
+    // A row alias, as above: the Runtime selection of non-image media is left exactly as it was verified.
     prepared = { ...prepared, assetKey: key, mediaSelection: nonImage ? media : { ...media, asset: key } };
     media = prepared.mediaSelection!;
     existing = current.registry.assets[key];

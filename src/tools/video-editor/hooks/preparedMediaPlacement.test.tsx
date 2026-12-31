@@ -320,7 +320,10 @@ describe('panel placeMedia — stored media onto the open timeline', () => {
       expect.objectContaining({ id: placedClip(result).clipId, track: 'V1', at: 12.5,
         clipType: 'media', hold: 4, from: 0, to: 4, speed: 1, app: TAKE_APP }),
     ]);
-    expect(editor.commit.dataRef.current!.registry.assets[VIDEO.mediaId]).toMatchObject({
+    // Bound under a key of this placement's own, which names the media: the media's own key may already have been born once.
+    const asset = clipsOf(editor.commit)[0].asset!;
+    expect(asset).toMatch(new RegExp(`^${VIDEO.mediaId}-placed-`));
+    expect(editor.commit.dataRef.current!.registry.assets[asset]).toMatchObject({
       media_id: VIDEO_OBJECT, type: 'video/webm', duration: 4,
       generationId: VIDEO.generationId, variantId: VIDEO.variantId, resolution: '640x360',
     });
@@ -335,6 +338,7 @@ describe('panel placeMedia — stored media onto the open timeline', () => {
     mountPanelAdapter(editor.commit, { playhead: 1 });
 
     const first = placedClip(await place(lastVideo(), { media: VIDEO, app: TAKE_APP }));
+    const firstAsset = clipsOf(editor.commit)[0].asset;
     act(() => { editor.history.undo(); });
     expect(clipsOf(editor.commit)).toEqual([]);
 
@@ -344,6 +348,19 @@ describe('panel placeMedia — stored media onto the open timeline', () => {
     // Never the next free `clip-N`, which is what the first placement of an emptied timeline would be given.
     expect(second.clipId).not.toMatch(/^clip-\d+$/);
     expect(clipsOf(editor.commit).map(clip => clip.id)).toEqual([second.clipId]);
+    // Nor the registry key the first placement bound the media under: an Undo takes the key out and the Agent will not see it born again.
+    expect(clipsOf(editor.commit)[0].asset).not.toBe(firstAsset);
+  });
+
+  it('binds the same media once while a placement of it is on the timeline', async () => {
+    const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider);
+    mountPanelAdapter(editor.commit, { playhead: 0 });
+
+    await place(lastVideo(), { media: VIDEO, app: TAKE_APP });
+    await place(lastVideo(), { media: VIDEO, app: TAKE_APP });
+    expect(clipsOf(editor.commit)).toHaveLength(2);
+    expect(new Set(clipsOf(editor.commit).map(clip => clip.asset)).size).toBe(1);
+    expect(Object.keys(editor.commit.dataRef.current!.registry.assets).filter(key => key.startsWith(VIDEO.mediaId))).toHaveLength(1);
   });
 
   it('gives a track the placement makes an id no earlier track was born with, so a second placement after an Undo is not refused either', async () => {
@@ -394,7 +411,7 @@ describe('panel placeMedia — stored media onto the open timeline', () => {
     const [request] = editor.save!.send.mock.calls[0];
     // The track and the take are one transmitted edit, carrying the panel's own sidecar.
     expect(request.commands.map(command => command.op)).toEqual(['track.create', 'clip.add-media']);
-    expect(request.commands[1].args).toMatchObject({ row: { track: trackId, asset: WAV.mediaId,
+    expect(request.commands[1].args).toMatchObject({ row: { track: trackId, asset: expect.stringMatching(new RegExp(`^${WAV.mediaId}-placed-`)),
       clipType: 'media', hold: 3.5, from: 0, to: 3.5, speed: 1, app: TAKE_APP } });
 
     // Reopen from what the project accepted, never from the editor's own optimistic state.

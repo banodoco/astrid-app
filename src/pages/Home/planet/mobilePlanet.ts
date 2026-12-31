@@ -1,6 +1,10 @@
 import { skyState } from '../publicAstridSkyRender';
-import { breakLength, listeningPose } from '../../../../public/living-planet/src/listeningTime.js';
-import { afterFirstDraw } from '../../../../public/living-planet/src/firstFrame.js';
+// The scene clock and the first-draw fence are shared with the vendored
+// embed, which imports these two modules from here. Neither runtime reads
+// them out of `public/`: Vite serves that directory at the root path, so an
+// app import of it is served (and intercepted) as a public asset.
+import { breakLength, listeningPose } from './listeningTime.js';
+import { afterFirstDraw } from './firstFrame.js';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
 import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './planetTime';
 

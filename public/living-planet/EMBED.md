@@ -51,6 +51,13 @@ Local deviations from upstream, all under `?embed`:
   update rotates the scene by 15 degrees per hour without echoing it back.
   Rebuild from the app root with
   `node_modules/.bin/esbuild public/living-planet/src/main.js --format=esm --minify --external:three --bundle --outfile=public/living-planet/planet.bundle.js`.
+- The scene clock (`src/pages/Home/planet/listeningTime.js`) and the
+  first-draw fence (`src/pages/Home/planet/firstFrame.js`) live in the app
+  source because the app's compact planet imports the same two modules and
+  Vite serves the public directory at the root path, so app code cannot be
+  imported from it. `src/listening.js` and `src/main.js` import them from
+  there; the rebuild command above still resolves and inlines them, and
+  `planet.bundle.js` is byte-for-byte the pre-bundled copy.
 - The embed holds its first sharp frame. The host waits for GPU completion
   while the projected surface shimmers, then resolves into that exact frame
   once. `living-planet:denoise-finish` releases the simulation. Pausing an

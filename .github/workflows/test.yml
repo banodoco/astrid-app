@@ -247,7 +247,9 @@ jobs:
             ${{ runner.temp }}/vitest-app.json
             ${{ runner.temp }}/vitest-sdk-boundary.json
           if-no-files-found: warn
-          retention-days: 14
+          # A release branch can stay open for weeks: the report must outlive the PR it was produced for, so a
+          # comparison against the current base is still possible late in the release.
+          retention-days: 90
 
   # The release tooling is macOS-only by design (lockf broker, BSD ps eww, darwin-pinned attestation), so the vitest job
   # declares these cases as skipped (config/testing/skipRegistry.mjs: macos-release-process-containment, macos-lockf-broker)

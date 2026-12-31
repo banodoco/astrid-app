@@ -282,6 +282,13 @@ describe('deferred live-scene operation implementation', () => {
   it('refuses a camera edit while the live editor is deselected and takes it again once restored', async () => {
     const { port, handler, binding, registration, current, gate, controller } = fixture();
     gate.resolve();
+    // The saved scene's source carries the camera, so a publish can name its exact span.
+    const base = handler.getMockImplementation()!;
+    const savedScene: LiveSceneAuthoringHandler = async (request, execution) => {
+      const result = await base(request, execution);
+      return result.kind === 'read' ? { ...result, source: { offset: 0, text: '{"fov": 40}', totalLength: 11 } } : result;
+    };
+    handler.mockImplementation(savedScene);
     const cameraEdit = (requestId: string): LiveSceneRequest => ({
       ...publish(requestId), replacements: [{ before: '"fov": 40', after: '"fov": 55' }],
     } as LiveSceneRequest);
@@ -296,7 +303,7 @@ describe('deferred live-scene operation implementation', () => {
     expect(handler.mock.calls).toHaveLength(calls);
 
     // Restoring registers exactly once, and the saved scene's captured revision is still the one it edits.
-    const restored = vi.fn<LiveSceneAuthoringHandler>(handler.getMockImplementation()!);
+    const restored = vi.fn<LiveSceneAuthoringHandler>(savedScene);
     registration.register(restored);
     expect(() => registration.register(restored)).toThrow('already registered');
     expect(current.baseVersion).toBe(7);

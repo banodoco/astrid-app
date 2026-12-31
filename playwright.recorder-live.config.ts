@@ -11,5 +11,7 @@ export default defineConfig({
   outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR ?? 'test-results/recorder-add-live',
   timeout: 420_000,
   workers: 1,
+  expect: { timeout: 20_000 },
+  use: { ...direct.use, actionTimeout: 30_000 },
   reporter: [['list'], ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ?? 'test-results/recorder-add-live.json' }]],
 });

@@ -115,6 +115,8 @@ async function journey(name: string, page: Page | null, body: (j: Journey) => Pr
   } catch (error) {
     j.check('the journey ran to its end', false, `${error instanceof Error ? error.stack ?? error.message : String(error)}${problems.length > 0 ? ` | page: ${problems.join(' | ')}` : ''}`);
     if (page) {
+      const seen = await page.locator(DOCK).innerText({ timeout: 3000 }).catch(() => '(no right panel)');
+      j.check('what the right panel showed when it stopped', false, seen.replace(/\s+/g, ' ').slice(0, 600));
       mkdirSync(OUT, { recursive: true });
       const file = path.join(OUT, `failed--${name.replace(/\W+/g, '-')}.png`);
       await page.screenshot({ path: file }).then(() => written.push(path.relative(REPO_ROOT, file))).catch(() => undefined);

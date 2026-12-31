@@ -58,9 +58,9 @@ test.describe('desktop Vision', () => {
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
       await page.goto(entry === 'badge' ? '/home?experience=app' : '/home#vision', { waitUntil: 'domcontentloaded' });
-      test.skip(!await page.evaluate(() => !!document.startViewTransition), 'No view transition snapshots');
       // The DOM z-index is correct even when a separately captured planet covers the links.
       const capture = await page.evaluateHandle(() => {
+        if (!document.startViewTransition) return null;
         const layers: Record<string, number> = {};
         const start = document.startViewTransition.bind(document);
         document.startViewTransition = ((update: () => void) => {
@@ -81,8 +81,13 @@ test.describe('desktop Vision', () => {
       await expect(page.locator('.astrid-vision-bar')).toBeVisible();
       await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
       const layers = await capture.jsonValue();
-      expect(layers['.astrid-vision-bar']).toBeGreaterThan(layers['.planet-stage']);
-      expect(layers['.astrid-vision-brand img']).toBeGreaterThan(layers['.astrid-vision-bar']);
+      if (layers) {
+        expect(layers['.astrid-vision-bar']).toBeGreaterThan(layers['.planet-stage']);
+        expect(layers['.astrid-vision-brand img']).toBeGreaterThan(layers['.astrid-vision-bar']);
+      } else {
+        await expect(page.locator('.astrid-vision-bar')).toHaveCSS('opacity', '1');
+        await expect(page.locator('.astrid-vision-brand')).toBeVisible();
+      }
     });
   }
 

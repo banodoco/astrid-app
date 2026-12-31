@@ -57,13 +57,21 @@ jobs:
           ref: ${{ inputs.agent_ref || github.ref_name }}
           path: astrid-agent
           persist-credentials: false
-      # The pack under test, from its only home. On a push the pin is this file's default; a dispatch must name the commit.
-      - uses: actions/checkout@v4
-        with:
-          repository: banodoco/poms_packs
-          ref: ${{ inputs.poms_ref || 'd538444c73b3e54646d9cbbbfa22d632523efbb6' }}
-          path: poms_packs
-          persist-credentials: false
+      # The pack under test, from its only home: a whole clone, not actions/checkout's detached shallow one.
+      # `packs add` fetches the refs the source advertises and resolves the revision itself, so a checkout that
+      # carries no branches or tags is refused as unreachable ("it is empty, or it is a shallow clone") — which is
+      # what the first run of this workflow hit. On a push the pin is this file's default; a dispatch must name a commit.
+      - name: Check out the pack repository at the exact commit
+        env:
+          POMS_PIN: ${{ inputs.poms_ref || 'd538444c73b3e54646d9cbbbfa22d632523efbb6' }}
+        run: |
+          set -euo pipefail
+          git clone --quiet https://github.com/banodoco/poms_packs.git poms_packs
+          git -C poms_packs checkout --quiet --detach "$POMS_PIN"
+          test "$(git -C poms_packs rev-parse HEAD)" = "$(git -C poms_packs rev-parse "${POMS_PIN}^{commit}")"
+          # The source `packs add` is given must carry refs, or it refuses before it resolves the revision.
+          test -n "$(git -C poms_packs for-each-ref --count=1 --format='%(refname)' refs/)"
+          git -C poms_packs for-each-ref --format='%(refname) %(objectname:short)' refs/ | head -5
       - name: The exact commits under test
         id: shas
         run: |

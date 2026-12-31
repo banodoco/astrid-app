@@ -449,6 +449,16 @@ export function useTimelineSave(
           send: (request, key) => provider.commitTimeline!(request, key),
           loadLatest: () => provider.loadTimelineCommandBasis!(timelineId),
           progress: () => { if (isCurrent()) saveProgressRef.current(); },
+          // Through the handoff, so the next edit is authored on the head this retry lands on. The edit itself is
+          // acknowledged by the effect on the session's saved state, as for a retry the person asks for.
+          retry: async () => {
+            if (!isCurrent()) return;
+            await (localOwner.handoff ?? localOwner.session)?.flush();
+            if (!isCurrent()) return;
+            localOwner.operationError = false;
+            localOwner.failedOutbox = false;
+            setLocalSaveState((current) => current ? { ...current } : current);
+          },
           changed: (state) => {
             if (isCurrent() && ['retry', 'blocked', 'conflict', 'error'].includes(state.status)) recordDraftReloadFailure();
             emitTimelineSaveDiagnostic('session-changed', () => ({ owner: localOwner, timelineId,
@@ -1072,6 +1082,10 @@ export function useTimelineSave(
     saveError: persistence.saveError,
   });
   saveProgressRef.current = persistence.noteSaveProgress;
+  const acknowledgeRetainedSave = persistence.acknowledgeRetainedSave;
+  useEffect(() => {
+    if (localSaveState?.status === 'saved') void acknowledgeRetainedSave();
+  }, [acknowledgeRetainedSave, localSaveState]);
   const retrySaveAfterConflict = persistence.retrySaveAfterConflict;
   const retryWatchdog = persistence.retryWatchdog;
   const retryPendingSave = persistence.retryPendingSave;

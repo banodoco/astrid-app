@@ -308,6 +308,11 @@ export interface UseTimelinePersistenceResult {
   retryPendingSave: () => void;
   clearSaveFailure: () => void;
   noteSaveProgress: () => void;
+  /**
+   * The local save session finished, by its own retry or a person's, a save this editor had stopped waiting for:
+   * acknowledge that edit through the normal save path. Does nothing when no such save is waiting.
+   */
+  acknowledgeRetainedSave: () => Promise<void>;
   /** Synchronous guard for recovery actions that must not race canonical reload. */
   canonicalReloadInProgressRef: MutableRefObject<boolean>;
   /**
@@ -411,6 +416,9 @@ export function useTimelinePersistence({
   // The save that failed because the whole provider was unavailable (Astrid stopped). It is not retried on a timer, so
   // it waits here until Astrid is back (`retryPendingSave`) or a newer edit runs into it and queues behind it.
   const stalledAttemptRef = useRef<SaveAttempt | null>(null);
+  // The save the local session kept without an acknowledgement (unconfirmed, or refused and still resolvable). The
+  // session, not this hook, sends it again, so its edit is acknowledged from here once the session has saved it.
+  const retainedAttemptRef = useRef<SaveAttempt | null>(null);
   const makeBarrierError = useCallback((target: TimelineSaveTarget, cause: unknown,
     noWrite = false, rejectedAttempt?: SaveAttempt) => {
     const owner = activeTargetRef.current;
@@ -916,6 +924,7 @@ export function useTimelinePersistence({
             }
 
             clearErrorRetry();
+            if (retainedAttemptRef.current && retainedAttemptRef.current.seq <= attempt.seq) retainedAttemptRef.current = null;
             setIsConflictExhausted(false);
             setSchemaIncompatible(null);
             isSchemaIncompatibleRef.current = false;
@@ -953,6 +962,11 @@ export function useTimelinePersistence({
       // An obsolete request may settle after replacement/unmount. It cannot
       // reject a new session's waiters, update its state, or start a retry.
       if (!isMountedRef.current || activeTargetRef.current !== attempt.session) return;
+      // A failed capture never reached the session, which then has nothing of this edit to finish.
+      if (!attempt.session.captureFailure
+        && ['retry', 'conflict', 'error', 'blocked'].includes(attempt.session.localDocumentSave?.status?.() ?? '')) {
+        retainedAttemptRef.current = attempt;
+      }
       // Canonical composition writes use a typed stale-head error, while the
       // editor persistence state is deliberately transport-agnostic. Translate
       // it once into the terminal CAS-diverged error path; never retry/rebase.
@@ -1156,6 +1170,15 @@ export function useTimelinePersistence({
   // `scheduleErrorRetry` fires `doSave` from a timer, and `doSave` schedules the
   // retry — the indirection keeps that cycle out of the dependency arrays.
   doSaveRef.current = (save, options) => { void doSave(save, options); };
+
+  const acknowledgeRetainedSave = useCallback(async () => {
+    const attempt = retainedAttemptRef.current;
+    // A save in flight flushes the same session and acknowledges a later edit; a reload or recovery decision replaces both.
+    if (!attempt || attempt.session !== activeTargetRef.current || attempt.session.localDocumentSave?.status?.() !== 'saved'
+      || isSavingRef.current || reloadInProgressRef.current || recoveryPendingRef?.current || recoveryActiveRef?.current) return;
+    retainedAttemptRef.current = null;
+    await doSave(attempt, { attemptKind: 'transport-retry' });
+  }, [doSave, recoveryActiveRef, recoveryPendingRef]);
 
   // Construct recovery data without writing storage or capturing a command.
   const buildRecoverySnapshot = useCallback((nextData: TimelineData, seq: number) => {
@@ -2000,6 +2023,8 @@ export function useTimelinePersistence({
         // The durable outbox holds the refused save: resend it on the latest head. If it is refused
         // again the card stays, and "Use latest version" can still discharge it.
         await session.localDocumentSave.discharge('keep');
+        // Before the reload below, which starts a new sequence and would leave the saved edit's draft behind.
+        await acknowledgeRetainedSave();
       } else if (session.localDocumentSave && persistenceEnabled) {
         // Native rejection can already have rolled the display back to the
         // latest canonical document. The scheduled edit owns the durable
@@ -2018,7 +2043,7 @@ export function useTimelinePersistence({
     }
     setIsConflictExhausted(false);
     await reloadFromServer({ preserveDraft: true });
-  }, [createRecoverySave, dataRef, editSeqRef, getDataRef, persistenceEnabled, provider, reloadFromServer,
+  }, [acknowledgeRetainedSave, createRecoverySave, dataRef, editSeqRef, getDataRef, persistenceEnabled, provider, reloadFromServer,
     session, timelineId, waitForRecoveryDraftWrites]);
 
   useEffect(() => {
@@ -2123,6 +2148,7 @@ export function useTimelinePersistence({
     retryPendingSave,
     clearSaveFailure,
     noteSaveProgress,
+    acknowledgeRetainedSave,
     canonicalReloadInProgressRef: reloadInProgressRef,
     /** Bundle from the last server reload; consumed downstream ([V2-B4]). */
     loadedBundleRef,

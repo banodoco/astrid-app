@@ -76,6 +76,11 @@ interface Options {
   changed(state: LocalSaveState): void;
   /** Called each time an intent is accepted: the save is making progress. */
   progress?(): void;
+  /**
+   * Runs one due automatic retry. An editor flushes through its own handoff here, so a save accepted by a retry moves
+   * the baseline of the next edit exactly as one it waited for does. Without it the session only sends.
+   */
+  retry?(): Promise<unknown>;
 }
 
 const same = (a: OutboxJson, b: OutboxJson): boolean => {
@@ -329,7 +334,7 @@ export async function createLocalSaveSession(options: Options) {
     retries++;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
-      if (!closed && box && state.status === 'retry') void pump().catch(() => {});
+      if (!closed && box && state.status === 'retry') void (options.retry?.() ?? pump()).catch(() => {});
     }, retryDelay);
     retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
   }

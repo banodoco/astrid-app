@@ -245,6 +245,13 @@ test('TF-2 export: until the first frame and frames per second, measured or name
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest itself lands in the runner's temp dir, which this workflow does
+    // not upload; the per-test JUnit report IS uploaded, so the figures go into it
+    // too (node's junit reporter writes a diagnostic as an XML comment).
+    const figures = records
+      .map((record) => `${record.run}:${record.status}${record.untilFirstFrameMs ? ` ${record.untilFirstFrameMs} ms` : ''}${record.fps ? ` ${record.fps} fps` : ''}`)
+      .join('; ');
+    t.diagnostic(`export ${ranAs}: ${figures}; median ${summary.medianFps} fps; encoder ${JSON.stringify(encoderProbe?.configs ?? null)}; browser ${encoderProbe?.userAgent ?? 'unknown'}`);
 
     const indeterminate = records.filter((record) => record.status === 'indeterminate');
     assert.equal(indeterminate.length, 0, `${indeterminate.length} export run(s) neither rendered nor were refused: ${JSON.stringify(indeterminate)}`);

@@ -58,6 +58,9 @@ import {
 // pack commit without an engine still builds and the page says so instead.
 import type { RecorderEngine } from '@astrid/packs/recorder/ui/recorder/engine';
 import { ENGINE_AT, ENGINE_PRESENT, createRecorderEngine } from 'virtual:recorder-engine';
+// The same for the automatic copy: the pack's services, its copy of a take and the
+// file a take is downloaded as. A pack commit that predates them builds, and says so.
+import { COPY_PRESENT, copyOutcome, copyTake, createServices, fileName, playable } from 'virtual:recorder-copy';
 import { counterReader, type BarcodeRead, type CounterReading } from './counter';
 import { hashBlob, sha256 } from './hash';
 import { workletCheck } from './worklet';
@@ -228,7 +231,10 @@ interface ChunkRow {
   readonly arrivedMs: number;
   readonly timecodeMs: number | null;
   readonly size: number;
+  /** How long `store.append` took for this piece: the wait for it to be saved. */
   appendedMs: number;
+  /** The page's clock when the store had it, so arrival to saved includes any queueing before the write. */
+  savedMs: number | null;
 }
 
 async function recordTake(options: {
@@ -283,6 +289,7 @@ async function recordTake(options: {
       timecodeMs: typeof event.timecode === 'number' ? event.timecode : null,
       size: event.data.size,
       appendedMs: 0,
+      savedMs: null,
     };
     chunks.push(row);
     flush = flush.then(async () => {
@@ -294,7 +301,8 @@ async function recordTake(options: {
       try {
         const at = performance.now();
         await store.append(id, index, event.data);
-        row.appendedMs = performance.now() - at;
+        row.savedMs = performance.now();
+        row.appendedMs = row.savedMs - at;
         written.update(buffer);
         writtenBytes += buffer.length;
         writtenPieces += 1;
@@ -690,6 +698,59 @@ const engineApi = {
   },
 };
 
+/**
+ * The automatic copy of a finished take, through the pack's own code: its
+ * services (whose `files` is the pack's browser file sink — the object URL, the
+ * hidden `<a download>` click and the revoke the Download button uses), and its
+ * `copyTake`, which starts one download per take whatever the panel does after.
+ */
+let copyServices: ReturnType<typeof createServices> | null = null;
+
+const copyApi = {
+  present: COPY_PRESENT,
+  /** Build the pack's services over this page's store and engine, with the editor stubbed to nothing. */
+  prepare(): Record<string, unknown> {
+    if (!COPY_PRESENT) return { present: false };
+    if (engine === null) throw new Error('the engine is not attached');
+    const stubContext = { creative: { pendingWork: { begin: () => () => undefined } } };
+    copyServices = createServices(stubContext as never, { takes: store, engine });
+    return { present: true };
+  },
+  /** What the copy of this take must hold: what `playable` reads, and the name the Download button would give it. */
+  async expectation(id: string, title: string): Promise<{ name: string; type: string; bytes: number; sha256: string; repaired: boolean }> {
+    const take = await store.get(id);
+    if (take === null) throw new Error(`no take ${id}`);
+    const blob = await playable(store, take);
+    return {
+      name: fileName(take, title, blob.type || take.mime),
+      type: blob.type,
+      bytes: blob.size,
+      sha256: await hashBlob(blob),
+      repaired: take.repaired !== null,
+    };
+  },
+  /**
+   * `copyTake` for a take that has just finished, and again — with the take read
+   * afresh and the same store — the way a panel that is drawn a second time would.
+   */
+  async asked(id: string, title: string, times: number): Promise<{ outcomes: (string | null)[] }> {
+    if (copyServices === null) throw new Error('the pack services were not built: call copy.prepare first');
+    const outcomes: (string | null)[] = [];
+    for (let at = 0; at < times; at += 1) {
+      const take = await store.get(id);
+      if (take === null) throw new Error(`no take ${id}`);
+      copyTake({ takes: store, files: copyServices.files }, take, title);
+      outcomes.push(copyOutcome({ takes: store, files: copyServices.files }, id));
+      await wait(250);
+    }
+    return { outcomes };
+  },
+  outcome(id: string): string | null {
+    if (copyServices === null) throw new Error('the pack services were not built: call copy.prepare first');
+    return copyOutcome({ takes: store, files: copyServices.files }, id);
+  },
+};
+
 async function uploadTakeFiles(id: string, name: string): Promise<{ raw: number; repaired: number | null; joined: string; repairedHash: string | null }> {
   const raw = await store.read(id);
   const repaired = await store.readRepaired(id);
@@ -744,6 +805,7 @@ const proof = {
   engineAt: ENGINE_AT,
   ready: true,
   engine: engineApi,
+  copy: copyApi,
   media: (): MediaManifest => manifest,
   upload: (name: string, text: string): Promise<number> => upload(name, new Blob([text], { type: 'application/json' })),
   probeFormats,

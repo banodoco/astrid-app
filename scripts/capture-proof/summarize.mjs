@@ -49,7 +49,7 @@ for (const run of runs) {
 
 const failed = rows.filter((row) => !row.ok);
 const crashed = runs.filter((run) => run.crashed !== undefined);
-const missing = ['format', 'parts', 'long', 'engine'].filter((job) => !runs.some((run) => run.job === job));
+const missing = ['format', 'parts', 'long', 'engine', 'crash', 'strict', 'copy'].filter((job) => !runs.some((run) => run.job === job));
 
 const width = (name, most) => Math.min(most, Math.max(name.length, ...rows.map((row) => String(row[name] ?? '').length)));
 const columns = { job: width('job', 10), check: width('check', 60), limit: width('limit', 16) };

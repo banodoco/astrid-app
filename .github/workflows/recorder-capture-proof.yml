@@ -4,7 +4,7 @@
 # them: a real MediaRecorder, a real camera and microphone whose contents are
 # known, real IndexedDB, a real reload, a real quota failure, and a real engine.
 #
-# Four jobs run in parallel; each stays well inside its twenty minutes:
+# Seven jobs run in parallel; each stays well inside its twenty minutes:
 #   format — what MediaRecorder accepts and reports, at 1080p30, on Playwright's
 #            Chromium and on the runner's own Chrome.
 #   parts  — a 20-second take in one-second pieces: the bytes through the local
@@ -14,6 +14,16 @@
 #   engine — ui/recorder/engine.ts driven through its own surface: camera take,
 #            voice take, stop from the Stop bar, a reload in the middle, a second
 #            page, permission refused.
+#   crash  — a take through the engine, the whole browser SIGKILLed while it
+#            records, a new browser on the same profile: what is recovered, how
+#            much was lost, and whether the file decodes from start to end; once
+#            for a camera take and once for a voice take.
+#   strict — a 60-second camera take through the local takes, with the longest
+#            wait for one piece to be saved and a count of the pieces kept; and
+#            every read-write IndexedDB transaction the pack opened was strict.
+#   copy   — the pack's automatic copy of a finished take, against real
+#            downloads: one file per take however often it is asked for, with
+#            the bytes of the stored file.
 #
 # Nothing here deploys, publishes, or talks to any service. Read-only
 # permissions, one loopback server per job, and ffmpeg on the runner's disk.
@@ -50,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [format, parts, long, engine]
+        job: [format, parts, long, engine, crash, strict, copy]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

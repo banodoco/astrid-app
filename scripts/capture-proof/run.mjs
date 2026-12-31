@@ -10,18 +10,21 @@
  * and decides whether the numbers the pack is designed to produce are the numbers
  * that came out. It exits non-zero when a stated limit is missed.
  *
- *   PROOF_JOB=parts|format|long|engine node scripts/capture-proof/run.mjs
+ *   PROOF_JOB=parts|format|long|engine|crash|strict|copy node scripts/capture-proof/run.mjs
  *
  * Nothing here deploys, publishes, or reaches any service: one Chromium, one
  * local HTTP server on loopback, and ffmpeg on the files it wrote.
  */
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { analyse, firstPacketDifference, packetDigest, packets } from './analyze.mjs';
+import { browserRoots, browserTree, decodeAll, killBrowser, stillAlive } from './crashtools.mjs';
 import { writeAll } from './media.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -42,6 +45,12 @@ const LIMITS = {
   markFrames: 2,
   lengthFrames: 1,
   bytes: 'identical',
+  /** The most a crash may cost, in seconds of take: what was recorded minus what came back. */
+  crashLossS: 3,
+  /** The longest a single piece may take to be saved, in milliseconds; this or more fails the run. */
+  saveWaitMs: 5_000,
+  /** How far a decode of the whole file may end from the length the file states, in seconds. */
+  decodeEndS: 0.25,
 };
 
 const checks = [];
@@ -990,6 +999,444 @@ async function jobEngine(page, report, context) {
   }
 }
 
+
+// ------------------------------------------------------------------ the strict, crash and copy jobs
+
+/** The scope the engine records under in these jobs; the harness's own takes use another. */
+const ENGINE_SCOPE = { personId: 'person-proof', workspaceId: 'workspace-proof', projectId: 'project-proof' };
+
+/** What the pack calls a take that was recovered after its tab or browser went away. */
+const INTERRUPTED_REASON = 'Recording stopped before it finished.';
+
+/**
+ * Runs in every page before the page's own code: counts the read-write
+ * IndexedDB transactions the pack opens and the durability each asked for, so
+ * "every write is strict" is read off the browser and not off the source.
+ */
+function watchTransactions() {
+  const seen = { readwrite: 0, strict: 0, other: [] };
+  window.__idbTransactions = seen;
+  const original = IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction = function transaction(stores, mode, options) {
+    if (mode === 'readwrite') {
+      seen.readwrite += 1;
+      if (options?.durability === 'strict') seen.strict += 1;
+      else seen.other.push(options?.durability ?? 'default');
+    }
+    return original.call(this, stores, mode, options);
+  };
+}
+
+const transactionsSeen = (page) => page.evaluate(() => window.__idbTransactions ?? null);
+
+const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+const round = (value, places = 3) => (value === null || value === undefined ? null : Number(value.toFixed(places)));
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length === 0 ? null : sorted[Math.floor(sorted.length / 2)];
+}
+
+/**
+ * A 60-second camera take through the pack's own local takes, and what saving
+ * each piece cost: the wait around every `store.append` (a strict write is not
+ * reported done until it is on the disk), and whether any piece was dropped.
+ */
+async function jobStrict(page, report) {
+  const seconds = 60;
+  const run = await callWithin(page, (seconds + 60) * 1000, 'recordTake', { label: 'strict60', seconds, device: 'long' });
+  const waits = run.chunks.map((chunk) => chunk.appendedMs);
+  const latencies = run.chunks.map((chunk) => (chunk.savedMs === null ? null : chunk.savedMs - chunk.arrivedMs));
+  const queued = latencies.filter((value) => value !== null);
+  const longest = Math.max(...waits);
+  const longestAt = waits.indexOf(longest);
+  const take = await call(page, 'take', run.id);
+  const readBack = await call(page, 'readBack', run.id);
+  const transactions = await transactionsSeen(page);
+  const strict = {
+    seconds,
+    pieces: run.pieces.count,
+    chunks: run.chunks.length,
+    bytes: run.pieces.bytes,
+    longestWaitMs: round(longest, 2),
+    longestWaitPiece: longestAt,
+    medianWaitMs: round(median(waits), 2),
+    meanWaitMs: round(waits.reduce((sum, value) => sum + value, 0) / waits.length, 2),
+    longestArrivalToSavedMs: round(Math.max(...queued), 2),
+    piecesWrittenByTheStore: run.writtenPieces,
+    writtenThrough: run.writtenThrough,
+    storeCountsPieces: take?.pieces?.count ?? null,
+    storeCountsBytes: take?.pieces?.bytes ?? null,
+    readBackBytes: readBack.bytes,
+    writeError: run.writeError,
+    transactions,
+  };
+  report.strict = strict;
+  process.stdout.write(
+    `  strict ${seconds}s take: ${strict.pieces} pieces, ${strict.bytes} bytes; wait to save one piece: longest ${strict.longestWaitMs} ms ` +
+      `(piece ${longestAt}), median ${strict.medianWaitMs} ms, mean ${strict.meanWaitMs} ms; longest arrival to saved ${strict.longestArrivalToSavedMs} ms\n` +
+      `  strict pieces: the recorder handed over ${run.pieces.count}, the store took ${run.writtenPieces} (through piece ${run.writtenThrough}), ` +
+      `its checkpoint counts ${strict.storeCountsPieces}; read-write transactions ${JSON.stringify(transactions)}\n`,
+  );
+  check(
+    `the take was a full ${seconds}-second take`,
+    run.pieces.count >= seconds - 5 && run.pieces.count <= seconds + 2 && run.stoppedBy === 'timer',
+    `${run.pieces.count} one-second pieces, stopped by ${run.stoppedBy}`,
+  );
+  check(
+    'no piece took 5 seconds or more to be saved',
+    Number.isFinite(longest) && longest < LIMITS.saveWaitMs,
+    `longest ${strict.longestWaitMs} ms (piece ${longestAt}) over ${waits.length} pieces, median ${strict.medianWaitMs} ms`,
+    `< ${LIMITS.saveWaitMs} ms`,
+  );
+  check(
+    'no piece waited 5 seconds or more from arriving to being saved',
+    queued.length === run.chunks.length && Math.max(...queued) < LIMITS.saveWaitMs,
+    `longest ${strict.longestArrivalToSavedMs} ms`,
+    `< ${LIMITS.saveWaitMs} ms`,
+  );
+  check('the store refused no piece', run.writeError === null, JSON.stringify(run.writeError));
+  check(
+    'no piece was dropped: every piece handed over was taken by the store',
+    run.writtenPieces === run.pieces.count && run.writtenThrough === run.pieces.count - 1 && run.chunks.every((chunk) => chunk.savedMs !== null),
+    `handed over ${run.pieces.count}, taken ${run.writtenPieces}, written through piece ${run.writtenThrough}`,
+  );
+  check(
+    'the store counts every piece it was handed',
+    take !== null && take.pieces.count === run.pieces.count && take.pieces.bytes === run.pieces.bytes,
+    `store counts ${strict.storeCountsPieces} pieces / ${strict.storeCountsBytes} bytes, handed over ${run.pieces.count} / ${run.pieces.bytes}`,
+  );
+  check(
+    'the bytes read back are the bytes handed over',
+    run.writtenJoined === run.joined && readBack.joined === run.joined,
+    `handed over ${run.joined.slice(0, 16)}, taken ${run.writtenJoined.slice(0, 16)}, read back ${String(readBack.joined).slice(0, 16)}`,
+    LIMITS.bytes,
+  );
+  check(
+    'every read-write transaction the pack opened was strict',
+    transactions !== null && transactions.readwrite >= run.pieces.count && transactions.strict === transactions.readwrite,
+    JSON.stringify(transactions),
+  );
+}
+
+/** The browser, on a profile that stays on disk, with every page watched for the transactions it opens. */
+async function openProfile(profileDir, device, label) {
+  const context = await chromium.launchPersistentContext(profileDir, { args: deviceArgs(device) });
+  await context.addInitScript(watchTransactions);
+  const page = context.pages()[0] ?? (await context.newPage());
+  page.on('pageerror', (error) => process.stderr.write(`  [${label}] page error: ${error.message}\n`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') process.stderr.write(`  [${label}] console error: ${message.text()}\n`);
+  });
+  await open(page);
+  const userAgent = await page.evaluate(() => navigator.userAgent);
+  return { context, page, version: /Chrome\/([\d.]+)/.exec(userAgent)?.[1] ?? userAgent };
+}
+
+/** How long a killed browser is given to be entirely gone. */
+const DEATH_BUDGET_MS = 10_000;
+
+/**
+ * One real crash: record a take through the engine in a browser on a profile on
+ * disk, SIGKILL the whole browser while it records, start a browser on the same
+ * profile, and read what the engine recovered.
+ */
+async function crashOnce(capture, device, read, report) {
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), `capture-proof-crash-${capture}-`));
+  const name = `crash-${capture}`;
+  const result = { capture, profileDir };
+  report[capture] = result;
+  const sessions = [];
+  try {
+    // ---- the first browser: a take in progress
+    const first = await openProfile(profileDir, device, `${capture} 1`);
+    sessions.push(first);
+    result.version = first.version;
+    const attached = await call(first.page, 'engine.attach');
+    check(`the pack commit under test has the engine (${capture} crash)`, attached.present === true, JSON.stringify(attached.at));
+    if (attached.present !== true) return;
+    await call(first.page, 'engine.scope', ENGINE_SCOPE);
+
+    const callStartedAt = Date.now();
+    await call(first.page, 'engine.start', capture);
+    const startedAt = Date.now();
+    const recording = await call(first.page, 'engine.snapshot');
+    const id = recording?.take?.id ?? null;
+    check(`the engine is recording a ${capture} take (${capture} crash)`, id !== null && recording.phase === 'recording', JSON.stringify({ phase: recording?.phase, take: id, problem: recording?.problem }));
+    if (id === null) return;
+    result.takeId = id;
+
+    // Poll the page near the end, as a second opinion on what had been saved.
+    await wait(Math.max(0, startedAt + 14_000 - Date.now()));
+    const polled = await call(first.page, 'engine.snapshot');
+    const polledAtS = (Date.now() - startedAt) / 1000;
+    result.polledBeforeKill = {
+      atS: round(polledAtS),
+      phase: polled?.phase,
+      piecesSaved: polled?.take?.piecesSaved ?? null,
+      bytesSaved: polled?.take?.bytesSaved ?? null,
+    };
+    await wait(Math.max(0, startedAt + 15_000 - Date.now()));
+
+    // ---- the kill: every process of the browser, at once, nothing flushed
+    const killed = killBrowser(profileDir);
+    const killedAt = killed.at;
+    result.recordedBeforeKillS = round((killedAt - startedAt) / 1000);
+    result.recordedBeforeKillFromStartCallS = round((killedAt - callStartedAt) / 1000);
+    result.killed = { roots: killed.roots, processes: killed.pids.length, pids: killed.pids, signalled: killed.signalled };
+    process.stdout.write(
+      `  ${capture}: recorded for ${result.recordedBeforeKillS}s (the runner's clock from the engine's start resolving to the first kill; ` +
+        `${result.recordedBeforeKillFromStartCallS}s from the start call; the page said ${result.polledBeforeKill.piecesSaved} pieces saved at ${result.polledBeforeKill.atS}s); ` +
+        `SIGKILL to ${killed.pids.length} processes ${JSON.stringify(killed.pids)}\n`,
+    );
+    const deadline = Date.now() + DEATH_BUDGET_MS;
+    let left = [];
+    do {
+      left = [...new Set([...stillAlive(killed.pids), ...browserRoots(profileDir)])];
+      if (left.length === 0) break;
+      await wait(100);
+    } while (Date.now() < deadline);
+    result.alive = left;
+    check(
+      `the browser really died: no process of it is left (${capture} crash)`,
+      killed.signalled.every((one) => one.status === 0) && left.length === 0,
+      `${killed.pids.length} processes killed, still alive: ${JSON.stringify(left)}, kill statuses ${JSON.stringify(killed.signalled.map((one) => one.status))}`,
+    );
+    // Playwright learns of it by itself; closing what is already gone must not hold the run.
+    await Promise.race([first.context.close().catch(() => undefined), wait(10_000)]);
+    sessions.length = 0;
+
+    // ---- the second browser: the same profile, and recovery
+    const second = await openProfile(profileDir, device, `${capture} 2`);
+    sessions.push(second);
+    const reattached = await call(second.page, 'engine.attach');
+    check(`the pack commit under test has the engine after the restart (${capture} crash)`, reattached.present === true, JSON.stringify(reattached.at));
+    await call(second.page, 'engine.scope', ENGINE_SCOPE);
+    const snapshot = await call(second.page, 'engine.snapshot');
+    const entry = (snapshot?.recovered ?? []).find((one) => one.id === id) ?? null;
+    const kept = await call(second.page, 'take', id);
+    result.recovered = {
+      engineSaid: entry === null ? null : { id: entry.id, note: entry.note, state: entry.take?.state ?? null },
+      state: kept?.state ?? null,
+      reason: kept?.partial_reason ?? null,
+      durationS: kept?.duration_seconds ?? null,
+      pieces: kept?.pieces ?? null,
+    };
+    const durationS = typeof kept?.duration_seconds === 'number' ? kept.duration_seconds : null;
+    result.lossS = durationS === null ? null : round(result.recordedBeforeKillS - durationS);
+    result.lossFromStartCallS = durationS === null ? null : round(result.recordedBeforeKillFromStartCallS - durationS);
+    process.stdout.write(
+      `  ${capture}: recovered as ${JSON.stringify(result.recovered.state)} (${JSON.stringify(result.recovered.reason)}), ` +
+        `${JSON.stringify(kept?.pieces)} pieces, duration ${durationS}s, recorded ${result.recordedBeforeKillS}s, measured loss ${result.lossS}s ` +
+        `(${result.lossFromStartCallS}s counting from the start call)\n`,
+    );
+    check(`the interrupted ${capture} take is kept, not thrown away (${capture} crash)`, kept !== null && entry !== null && entry.take !== null, JSON.stringify({ kept: kept?.id ?? null, engineSaid: entry }));
+    check(
+      `the interrupted ${capture} take is recovered as partial with the pack's reason (${capture} crash)`,
+      kept?.state === 'partial' && kept?.partial_reason === INTERRUPTED_REASON,
+      JSON.stringify({ state: kept?.state, reason: kept?.partial_reason }),
+    );
+    check(
+      `the recovered ${capture} take is at most ${LIMITS.crashLossS} seconds shorter than what was recorded (${capture} crash)`,
+      durationS !== null && result.lossS <= LIMITS.crashLossS,
+      `recorded ${result.recordedBeforeKillS}s before the kill, recovered ${durationS}s: lost ${result.lossS}s`,
+      `≤ ${LIMITS.crashLossS} s`,
+    );
+    check(
+      `the recovered ${capture} duration is no longer than the time that was recorded (${capture} crash)`,
+      durationS !== null && result.lossS >= -1,
+      `recorded ${result.recordedBeforeKillS}s, recovered ${durationS}s (a measurement that disagrees with itself is not a proof)`,
+      '≥ −1 s',
+    );
+    if (kept === null || durationS === null) return;
+
+    // ---- the file: every frame and sample, start to end
+    const uploaded = await call(second.page, 'uploadTakeFiles', id, name);
+    result.uploaded = uploaded;
+    const played = uploaded.repaired === null ? `${name}.webm` : `${name}.repaired.webm`;
+    const file = path.join(filesDir, played);
+    const decoded = decodeAll(file);
+    const analysis = analyseFile(played, capture === 'camera' ? read : null);
+    const fileSeconds = analysis.probe.format.duration;
+    result.file = { played, repairedCopy: uploaded.repaired !== null, ...summary(analysis), decode: decoded };
+    if (capture === 'camera') {
+      const pts = analysis.video.pts;
+      result.file.lastFrameAtS = round(pts[pts.length - 1] ?? null);
+      result.file.picture = { first: analysis.video.first, last: analysis.video.last, decoded: analysis.video.count, dropped: analysis.video.dropped };
+    }
+    process.stdout.write(
+      `  ${capture}: ${played} is ${analysis.bytes} bytes; ffprobe duration ${fileSeconds}s, a full decode ran ${decoded.seconds}s` +
+        `${decoded.frames === null ? '' : ` over ${decoded.frames} frames`} (exit ${decoded.exitCode}, errors ${JSON.stringify(decoded.errors)})` +
+        `${capture === 'camera' ? `, last picture at ${result.file.lastFrameAtS}s, frame ${result.file.picture.first}..${result.file.picture.last}, ${result.file.picture.dropped} dropped` : ''}\n`,
+    );
+    check(
+      `the recovered ${capture} file decodes from start to end with no error (${capture} crash)`,
+      decoded.exitCode === 0 && decoded.errors === '' && decoded.ended && decoded.seconds !== null,
+      `ffmpeg exit ${decoded.exitCode}, ${JSON.stringify(decoded.errors.slice(0, 300))}, decoded ${decoded.seconds}s`,
+    );
+    check(
+      `the full decode ends where the file says it ends (${capture} crash)`,
+      decoded.seconds !== null && fileSeconds !== null && Math.abs(decoded.seconds - fileSeconds) <= LIMITS.decodeEndS,
+      `decoded ${decoded.seconds}s, ffprobe reads ${fileSeconds}s`,
+      `${LIMITS.decodeEndS} s`,
+    );
+    check(
+      `the file's length is the length the take states (${capture} crash)`,
+      fileSeconds !== null && Math.abs(fileSeconds - durationS) <= LIMITS.lengthFrames * FRAME_S,
+      `take says ${durationS}s, ffprobe reads ${fileSeconds}s`,
+      `${LIMITS.lengthFrames} frame`,
+    );
+    if (capture === 'camera') {
+      check(
+        'the recovered camera file has picture and sound to its last second (camera crash)',
+        analysis.video.count > 0 && result.file.lastFrameAtS >= durationS - LIMITS.decodeEndS && analysis.audio.count > 0,
+        `${analysis.video.count} frames, the last at ${result.file.lastFrameAtS}s of ${durationS}s, ${analysis.audio.count} clicks heard`,
+      );
+    } else {
+      check(
+        'the recovered voice file is a WAV that carries the clicking sound (voice crash)',
+        String(analysis.probe.format.name).includes('wav') && analysis.probe.audio !== null && analysis.audio.count > 0,
+        `${analysis.probe.format.name}, ${analysis.audio.count} clicks heard`,
+      );
+    }
+    const transactions = await transactionsSeen(second.page);
+    result.transactionsAfterRestart = transactions;
+    check(
+      `every read-write transaction of the recovery was strict (${capture} crash)`,
+      transactions !== null && transactions.readwrite > 0 && transactions.strict === transactions.readwrite,
+      JSON.stringify(transactions),
+    );
+  } finally {
+    for (const session of sessions) await Promise.race([session.context.close().catch(() => undefined), wait(10_000)]);
+    // Whatever is still running on this profile goes with it: nothing outlives the job.
+    try {
+      killBrowser(profileDir);
+    } catch {
+      // Nothing was left to kill.
+    }
+  }
+}
+
+/** A camera take and a voice take, each crashed for real and recovered on a new browser. */
+async function jobCrash(report, manifest) {
+  report.crash = {};
+  let version = null;
+  for (const capture of ['camera', 'voice']) {
+    await crashOnce(capture, manifest.long, manifest.long.read, report.crash);
+    version = report.crash[capture]?.version ?? version;
+  }
+  const rows = ['camera', 'voice'].map((capture) => report.crash[capture]);
+  process.stdout.write(
+    '\n  crash numbers:\n' +
+      rows
+        .map(
+          (row) =>
+            `    ${row?.capture}: recorded ${row?.recordedBeforeKillS}s before the kill, recovered ${JSON.stringify(row?.recovered?.state)} ` +
+            `${row?.recovered?.durationS}s, loss ${row?.lossS}s, decode ${row?.file?.decode?.exitCode === 0 && row?.file?.decode?.errors === '' ? `clean to ${row.file.decode.seconds}s` : 'FAILED'}\n`,
+        )
+        .join(''),
+  );
+  return version;
+}
+
+/**
+ * The automatic copy, in a real browser's real downloads. The pack's own services
+ * and `copyTake` run on the page; Playwright hears every download the browser
+ * starts. A take that has finished through the engine is asked for twice, as a
+ * panel drawn again would, and one file must arrive, holding what `playable`
+ * reads — the bytes the Download button holds.
+ */
+async function jobCopy(page, report) {
+  const attached = await call(page, 'engine.attach');
+  report.copy = { attached };
+  check('the pack commit under test has the engine', attached.present === true, JSON.stringify(attached.at));
+  if (attached.present !== true) return;
+  await call(page, 'engine.scope', ENGINE_SCOPE);
+  const prepared = await call(page, 'copy.prepare');
+  report.copy.prepared = prepared;
+  check('the pack commit under test has the automatic copy and its services', prepared.present === true, JSON.stringify(prepared));
+  if (prepared.present !== true) return;
+
+  const downloads = [];
+  page.on('download', (download) => downloads.push(download));
+  const plan = [
+    { capture: 'camera', seconds: 6 },
+    { capture: 'camera', seconds: 5 },
+    { capture: 'voice', seconds: 4 },
+  ];
+  report.copy.takes = [];
+  for (const [index, spec] of plan.entries()) {
+    const label = `${spec.capture}-${index + 1}`;
+    await call(page, 'engine.start', spec.capture);
+    await wait(spec.seconds * 1000);
+    // The click on Stop is a real user gesture, which is what lets a browser
+    // take the file the copy starts straight afterwards.
+    await page.mouse.click(4, 4);
+    const finished = await call(page, 'engine.stop');
+    check(`the ${label} take finished through the engine`, finished?.outcome === 'complete' && finished.take !== null, JSON.stringify({ outcome: finished?.outcome, reason: finished?.reason }));
+    if (finished?.take === null || finished?.take === undefined) continue;
+    const id = finished.take.id;
+    const stored = await call(page, 'uploadTakeFiles', id, `copy-${label}`);
+    const expected = await call(page, 'copy.expectation', id, 'proof');
+
+    const before = downloads.length;
+    const arrival = page.waitForEvent('download', { timeout: 20_000 });
+    arrival.catch(() => undefined);
+    const asked = await call(page, 'copy.asked', id, 'proof', 2);
+    let first = null;
+    try {
+      first = await arrival;
+    } catch (error) {
+      process.stderr.write(`  no download arrived for ${label}: ${error}\n`);
+    }
+    // Time for a second file to arrive, if one was going to.
+    await wait(3_000);
+    const arrived = downloads.slice(before);
+    const outcome = await call(page, 'copy.outcome', id);
+    const row = { label, id, expected, asked: asked.outcomes, outcome, downloads: arrived.length };
+    report.copy.takes.push(row);
+    if (first !== null) {
+      const saved = await first.path();
+      const failure = await first.failure();
+      row.downloaded = {
+        suggestedFilename: first.suggestedFilename(),
+        bytes: saved === null ? null : fs.statSync(saved).size,
+        sha256: saved === null ? null : sha256File(saved),
+        failure,
+      };
+    }
+    const storedHash = stored.repairedHash ?? stored.joined;
+    row.storedFile = { source: stored.repairedHash === null ? 'the saved pieces' : 'the repaired copy', sha256: storedHash, bytes: stored.repaired ?? stored.raw };
+    process.stdout.write(
+      `  copy ${label}: copyTake asked twice (${JSON.stringify(asked.outcomes)}), ${arrived.length} download(s) arrived, outcome ${JSON.stringify(outcome)}; ` +
+        `downloaded ${JSON.stringify(row.downloaded?.suggestedFilename)} ${row.downloaded?.bytes} bytes sha256 ${row.downloaded?.sha256}; ` +
+        `playable() holds ${expected.bytes} bytes sha256 ${expected.sha256}; the stored ${row.storedFile.source} is sha256 ${storedHash}\n`,
+    );
+    check(`exactly one download arrived for the ${label} take, though copyTake was asked twice`, arrived.length === 1, `${arrived.length} downloads after two requests`);
+    check(`the ${label} download is named as the Download button names it`, row.downloaded?.suggestedFilename === expected.name, `${row.downloaded?.suggestedFilename} against ${expected.name}`);
+    check(
+      `the ${label} download holds the bytes playable() holds`,
+      row.downloaded?.failure === null && row.downloaded?.sha256 === expected.sha256 && row.downloaded?.bytes === expected.bytes,
+      `downloaded sha256 ${row.downloaded?.sha256} (${row.downloaded?.bytes} bytes), playable() ${expected.sha256} (${expected.bytes} bytes)`,
+      LIMITS.bytes,
+    );
+    check(
+      `the ${label} download is the file stored for the take`,
+      row.downloaded?.sha256 === storedHash,
+      `downloaded sha256 ${row.downloaded?.sha256}, the stored ${row.storedFile.source} ${storedHash}`,
+      LIMITS.bytes,
+    );
+    check(`the pack reports the ${label} copy as sent`, outcome === 'sent', JSON.stringify(outcome));
+  }
+  report.copy.downloads = downloads.length;
+  check(
+    'one download per finished take, and no more',
+    downloads.length === plan.length && report.copy.takes.length === plan.length && report.copy.takes.every((row) => row.downloads === 1),
+    `${downloads.length} downloads for ${plan.length} takes: ${JSON.stringify(report.copy.takes.map((row) => [row.label, row.downloads]))}`,
+  );
+}
+
 // ------------------------------------------------------------------ run
 
 /** The frame duration a file's own frame rate implies, in seconds. */
@@ -1003,9 +1450,12 @@ async function runJob(browserName) {
   const manifest = JSON.parse(fs.readFileSync(path.join(mediaDir, 'media.json'), 'utf8'));
   const report = { job, browser: browserName, manifest, limits: LIMITS };
   partial = report;
+  // The crash job starts and kills browsers of its own, on profiles of its own.
+  if (job === 'crash') return { report, version: await jobCrash(report, manifest) };
   const browser = await launch(browserName, job === 'format' ? manifest.probe : manifest.long);
   const version = browser.version();
   const context = await browser.newContext();
+  if (job === 'strict') await context.addInitScript(watchTransactions);
   const page = await context.newPage();
   page.on('pageerror', (error) => process.stderr.write(`  page error: ${error.message}\n`));
   page.on('console', (message) => {
@@ -1021,6 +1471,8 @@ async function runJob(browserName) {
     }
     if (job === 'long') await jobTake(page, report, { label: 'raw300', seconds: 300, read: manifest.long.read });
     if (job === 'engine') await jobEngine(page, report, context);
+    if (job === 'strict') await jobStrict(page, report);
+    if (job === 'copy') await jobCopy(page, report);
   } finally {
     await context.close();
     await browser.close();

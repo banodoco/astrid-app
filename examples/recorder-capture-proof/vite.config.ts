@@ -26,6 +26,42 @@ const realCheckout = fs.realpathSync(checkout);
 const engineCheckout = fs.realpathSync(process.env.ASTRID_ENGINE_CHECKOUT?.trim() || checkout);
 const ENGINE = path.join(engineCheckout, 'astrid/packs/recorder/ui/recorder/engine.ts');
 
+const RECORDER = path.join(realCheckout, 'astrid/packs/recorder/ui/recorder');
+const COPY_MODULES = {
+  services: path.join(RECORDER, 'services.ts'),
+  downloads: path.join(RECORDER, 'views/record/downloadsCopy.ts'),
+  playable: path.join(RECORDER, 'playable.ts'),
+  run: path.join(RECORDER, 'views/record/run.ts'),
+};
+
+/**
+ * `virtual:recorder-copy`: the pack's own services (and with them its browser
+ * file sink), the automatic copy of a take, and the one file a take is played
+ * and downloaded as — or a stub that says so when the pack commit predates them.
+ */
+function copyModule(): Plugin {
+  const name = 'virtual:recorder-copy';
+  const resolved = `\0${name}`;
+  const present = Object.values(COPY_MODULES).every((file) => fs.existsSync(file));
+  return {
+    name: 'recorder-copy-module',
+    resolveId: (source) => (source === name ? resolved : undefined),
+    load: (source) =>
+      source === resolved
+        ? present
+          ? `export { createServices } from ${JSON.stringify(COPY_MODULES.services)};\n` +
+            `export { copyOutcome, copyTake, downloadTake } from ${JSON.stringify(COPY_MODULES.downloads)};\n` +
+            `export { playable } from ${JSON.stringify(COPY_MODULES.playable)};\n` +
+            `export { fileName } from ${JSON.stringify(COPY_MODULES.run)};\n` +
+            `export const COPY_PRESENT = true;\n`
+          : `export const COPY_PRESENT = false;\n` +
+            ['createServices', 'copyOutcome', 'copyTake', 'downloadTake', 'playable', 'fileName']
+              .map((symbol) => `export const ${symbol} = undefined;\n`)
+              .join('')
+        : undefined,
+  };
+}
+
 /** `virtual:recorder-engine`: the pack's engine, or a stub that says it is absent. */
 function engineModule(): Plugin {
   const name = 'virtual:recorder-engine';
@@ -49,9 +85,12 @@ function engineModule(): Plugin {
 export default defineConfig({
   root: __dirname,
   publicDir: path.resolve(repoRoot, 'public'),
-  plugins: [engineModule()],
+  plugins: [engineModule(), copyModule()],
   resolve: {
     alias: {
+      // The pack's services build a schema checker from the editor SDK; the page
+      // takes only that one function, not the SDK's whole surface.
+      '@astrid/editor-sdk': path.resolve(repoRoot, 'src/sdk/documentSchema.ts'),
       '@': path.resolve(repoRoot, 'src'),
       '@astrid': path.join(realCheckout, 'astrid'),
       '@astrid-tests': path.join(realCheckout, 'tests'),

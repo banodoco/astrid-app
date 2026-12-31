@@ -311,6 +311,7 @@ function forwardOperation(incoming, response, entry, registry, path, connectTime
       if (!registry.isActive(entry)) { reply.destroy(); unavailable(); return; }
       const status = reply.statusCode ?? 502;
       if (status === 401 || status === 403 || status >= 500) { failOwned(); return; }
+      refuseUpload(incoming, upstream, reply, idleTimeoutMs);
       response.writeHead(status, boundResponseHeaders(reply.headers));
       reply.on('data', (chunk) => {
         if (!registry.isActive(entry)) { reply.destroy(); unavailable(); return; }
@@ -327,9 +328,38 @@ function forwardOperation(incoming, response, entry, registry, path, connectTime
       if (socket.connecting) socket.once('connect', connected); else connected();
     });
     upstream.once('close', () => clearTimeout(connectTimer));
-    upstream.once('error', failOwned);
+    // Once the reply is complete a later write/read error is only transport noise from the refused upload.
+    upstream.on('error', () => { if (!upstreamResponse?.complete) failOwned(); });
     incoming.pipe(upstream);
   } catch { failOwned(); }
+}
+
+/**
+ * A reply of status >= 400 can arrive while the request body is still being sent (the Runtime refuses an oversized body
+ * with 413 without reading it). Keep the reply instead of the transport noise that follows it: stop uploading, but keep
+ * reading and discarding what the sender still sends, because closing the sender's connection with unread bytes resets it
+ * and the sender then never sees the reply. Returns true when the upload was taken over; the caller must not forward the
+ * reply's `Connection`/`Keep-Alive` headers (a `close` would defeat the drain). The upload is discarded for at most
+ * `idleTimeoutMs` of silence.
+ */
+export function refuseUpload(incoming, outgoing, reply, idleTimeoutMs = IDLE_TIMEOUT_MS) {
+  if ((reply.statusCode ?? 0) < 400 || incoming.complete) return false;
+  incoming.unpipe(outgoing);
+  let timer;
+  const stop = () => { clearTimeout(timer); incoming.off('data', arm); };
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => incoming.destroy(), idleTimeoutMs);
+    timer.unref();
+  };
+  incoming.on('data', arm);
+  incoming.once('end', stop);
+  incoming.once('close', stop);
+  arm();
+  incoming.resume();
+  // The outgoing request never finished its body, so its socket cannot be reused.
+  reply.once('end', () => outgoing.destroy());
+  return true;
 }
 
 function writeFailure(response, failure) {
@@ -442,6 +472,7 @@ export function createRuntimeProxyServer({
 
   const startedAt = Date.now();
   let upstream;
+  let upstreamReply;
   let upstreamResponseDone = false;
   let downstreamStalled = false;
   let idleTimer;
@@ -470,6 +501,11 @@ export function createRuntimeProxyServer({
     // The Runtime marks every reply no-store; digest-addressed object bytes are immutable.
     const cacheControl = objectCacheControl(incoming.method, incoming.url, status);
     if (cacheControl) responseHeaders['cache-control'] = cacheControl;
+    upstreamReply = upstreamResponse;
+    if (refuseUpload(incoming, upstream, upstreamResponse, idleTimeoutMs)) {
+      delete responseHeaders.connection;
+      delete responseHeaders['keep-alive'];
+    }
     response.writeHead(status, responseHeaders);
     if (chat) { upstreamResponse.pipe(response); return; }
     armIdleTimer();
@@ -515,11 +551,13 @@ export function createRuntimeProxyServer({
   });
   upstream.on('error', (error) => {
     console.error(`runtime proxy upstream error ${new Date().toISOString()} ${incoming.method} ${(incoming.url ?? '/').split('?')[0]} code=${error.code ?? 'none'} message=${error.message} reusedSocket=${upstream.reusedSocket} elapsedMs=${Date.now() - startedAt} inFlight=${upstreamInFlight}`);
+    // A reply that is already complete is the answer; a write/read error after it (the Runtime closed on an upload it refused) must not replace it.
+    if (upstreamReply?.complete) return;
     writeFailure(response, fail(`runtime request failed: ${error.message}`, /timed out|timeout/.test(error.message) ? 504 : 503));
   });
   incoming.on('aborted', () => upstream.destroy());
   if (!chat) {
-    incoming.on('data', () => { if (!downstreamStalled) armIdleTimer(); });
+    incoming.on('data', () => { if (!downstreamStalled && !upstreamResponseDone) armIdleTimer(); });
     response.once('close', () => { clearIdleTimer(); if (!upstreamResponseDone) upstream.destroy(); });
   }
   incoming.pipe(upstream);

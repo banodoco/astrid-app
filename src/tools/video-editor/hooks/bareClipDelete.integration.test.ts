@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
  * The App's own delete, sent by its own save session to a real Runtime with the real Agent provider.
- * Needs ASTRID_AGENT_CHECKOUT, ASTRID_RUNTIME_CHECKOUT and ASTRID_PYTHON (an interpreter that can run both).
+ * Needs the checkout lane's environment (.github/workflows/lanes.yml): an Agent checkout, a Runtime checkout, and an
+ * interpreter with the two products' ordinary dependencies.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -14,16 +15,17 @@ import { AstridRuntimeClient, TIMELINE_BODY_BYTES, oversizedTimelineBody } from 
 import { RuntimeDataProvider } from '@/integrations/runtime/dataProvider.ts';
 import type { CommitRequest, EditCommand } from '@/integrations/runtime/timeline-commit-types.ts';
 import { createCommitOutbox, toOutboxJson } from '../commands/commitOutbox.ts';
-import { createLocalSaveSession } from '../commands/localSaveSession.ts';
+import { CHANGED_CLIP_COPY, createLocalSaveSession } from '../commands/localSaveSession.ts';
 import type { TimelineCommandBasis } from '../data/DataProvider.ts';
 import { withDefaultTimelineOutput } from '../lib/defaults.ts';
 import { buildTimelineData } from '../lib/timeline-data.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { createTimelineLocalSaveHandoff, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
 
-const required = (name: string) => {
-  const value = process.env[name];
-  if (!value) throw new Error(`The real-Runtime delete test requires ${name}`);
+/** The first of these variables that is set. */
+const required = (...names: string[]) => {
+  const value = names.map(name => process.env[name]?.trim()).find(Boolean);
+  if (!value) throw new Error(`The real-Runtime delete test requires ${names.join(' or ')}`);
   return path.resolve(value);
 };
 /** A 943 KB world, like the scene whose delete was refused as too large. */
@@ -39,11 +41,12 @@ const bodies: string[] = [];
 const realFetch = globalThis.fetch;
 
 beforeAll(async () => {
-  const agent = required('ASTRID_AGENT_CHECKOUT');
+  const agent = required('M4_TEST_AGENT_ROOT', 'ASTRID_CHECKOUT');
+  const runtime = required('ASTRID_RUNTIME_CHECKOUT', 'M4_TEST_RUNTIME_ROOT');
+  const python = required('M4_TEST_PYTHON', 'ASTRID_PYTHON');
   root = await mkdtemp(path.join(tmpdir(), 'bare-delete-'));
-  child = spawn(required('ASTRID_PYTHON'), [path.resolve('src/tools/video-editor/hooks/__fixtures__/real_runtime_timeline.py'), root, '5'], {
-    cwd: agent, stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, PYTHONPATH: agent, PYTHONDONTWRITEBYTECODE: '1', ASTRID_RUNTIME_CHECKOUT: required('ASTRID_RUNTIME_CHECKOUT') },
+  child = spawn(python, [path.resolve('src/tools/video-editor/hooks/__fixtures__/real_runtime_timeline.py'), root, '8', agent, runtime], {
+    cwd: agent, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
   });
   let diagnostics = '';
   child.stderr!.on('data', data => { diagnostics += String(data); });
@@ -81,8 +84,8 @@ const setAt = (id: string, before: number, value: number): EditCommand => ({ sch
 const clipsOf = (basis: { canonicalDocument: TimelineCommandBasis['canonicalDocument'] }) =>
   (basis.canonicalDocument.parent_revision.payload.config as { clips: Array<Record<string, unknown>> }).clips;
 
-/** One open editor: the production handoff and save session over the production provider. */
-async function openEditor() {
+/** One open editor: the production handoff and save session over the production provider. A reload passes the same `database`. */
+async function openEditor(database = createFakeIndexedDB()) {
   const initial = await load();
   const view = async (basis: TimelineCommandBasis): Promise<TimelineSaveSource> => {
     const { config, registry } = structuredClone(basis.canonicalDocument.parent_revision.payload) as unknown as { config: TimelineConfig; registry: AssetRegistry };
@@ -90,12 +93,18 @@ async function openEditor() {
     return { config: built.config, registry: built.registry, head: { projectId: served.project, timelineId: timeline,
       headRevisionId: basis.head.revisionId, headPublicationId: basis.head.publicationId } };
   };
+  // What the screen shows: the adopted head, then every local edit made on it.
   let source = await view(initial);
+  const sent: Array<[string, string | null]> = [];
   const session = await createLocalSaveSession({
     scope: { realmId: 'realm', actorId: 'app-integration', projectId: served.project, timelineId: timeline },
     initial, document: toOutboxJson(initial.canonicalDocument),
-    outboxes: createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_name, work) => work() }),
-    send: (body, key) => provider.commitTimeline(body, key), loadLatest: load, changed: () => {},
+    outboxes: createCommitOutbox({ indexedDB: database, exclusiveLock: async (_name, work) => work() }),
+    send: (body, key) => {
+      sent.push(...body.commands.map((command): [string, string | null] => [command.op, command.select]));
+      return provider.commitTimeline(body, key);
+    },
+    loadLatest: load, changed: () => {},
     prepareDisplay: async (basis, draft) => {
       const next = await view(basis);
       return { document: draft ?? toOutboxJson(basis.canonicalDocument), adopt() { source = next; } };
@@ -104,9 +113,14 @@ async function openEditor() {
   const handoff = createTimelineLocalSaveHandoff({ initial, source, session,
     loadHistory: () => provider.loadTimelineCommandHistory(timeline),
     adopted: () => ({ receipt: { configVersion: 0, head: source.head! }, source }) });
-  const remove = async (...ids: string[]) => handoff.capture({ ...source,
-    config: { ...source.config, clips: source.config.clips.filter(clip => !ids.includes(clip.id)) } });
-  return { initial, session, handoff, remove };
+  const edit = async (change: (clips: TimelineConfig['clips']) => TimelineConfig['clips']) => {
+    const next = { ...source, config: { ...source.config, clips: change(source.config.clips) } };
+    await handoff.capture(next);
+    source = next;
+  };
+  return { initial, session, handoff, sent, database, edit,
+    move: (id: string, at: number) => edit(clips => clips.map(clip => clip.id === id ? { ...clip, at } : clip)),
+    remove: (...ids: string[]) => edit(clips => clips.filter(clip => !ids.includes(clip.id))) };
 }
 
 describe('a delete saved by the App against the real Runtime and Agent', () => {
@@ -165,6 +179,64 @@ describe('a delete saved by the App against the real Runtime and Agent', () => {
     await editor.remove('world');
     await editor.handoff.flush();
     expect(clipsOf(await load())).toEqual([expect.objectContaining({ id: 'sibling', at: 6 })]);
+    await editor.session.dispose();
+  }, 120_000);
+
+  const add = (id: string, at: number) => commit([{ schema_version: 1, op: 'clip.add', version: '1', select: 'parent', created: [`parent/clip:${id}`],
+    args: { row: { id, track: 'V1', at, hold: 1, clipType: 'text', text: { content: id } } } }]);
+
+  it('never deletes a version merged in by an earlier queued save: the conflict and its suffix survive reload and Keep', async () => {
+    const editor = await openEditor();
+    await editor.remove('sibling');
+    await editor.remove('world');
+    await editor.edit(clips => [...clips, { id: 'mine', track: 'V1', at: 30, hold: 1, clipType: 'text', text: { content: 'Mine' } }]);
+    // Another editor changes the second deleted clip before the first queued save lands, so that save's accepted head holds it.
+    await commit([setAt('world', 0, 1)]);
+    await expect(editor.handoff.flush()).rejects.toThrow(CHANGED_CLIP_COPY);
+    expect(editor.sent).toEqual([['clip.delete', 'parent/clip:sibling']]);
+    const theirs = [expect.objectContaining({ id: 'world', at: 1, app: { liveScene: { html: SCENE_HTML } } })];
+    expect(clipsOf(await load())).toEqual(theirs);
+    await expect(editor.handoff.discharge!('keep')).rejects.toThrow(CHANGED_CLIP_COPY);
+    expect(editor.sent).toHaveLength(1);
+    await editor.session.dispose();
+
+    const reloaded = await openEditor(editor.database);
+    await reloaded.session.recover(reloaded.session.getState().recoverableOwners[0]);
+    expect(reloaded.session.getState()).toMatchObject({ status: 'conflict', error: { message: CHANGED_CLIP_COPY } });
+    await expect(reloaded.handoff.discharge!('keep')).rejects.toThrow(CHANGED_CLIP_COPY);
+    expect(reloaded.sent).toEqual([]);
+    expect(clipsOf(await load())).toEqual(theirs);
+
+    // The other editor puts the clip back as it was deleted: Keep finishes the delete and the edit queued behind it.
+    await commit([setAt('world', 1, 0)]);
+    await reloaded.handoff.discharge!('keep');
+    expect(reloaded.sent).toEqual([['clip.delete', 'parent/clip:world'], ['doc.patch', null]]);
+    expect(clipsOf(await load()).map(clip => clip.id)).toEqual(['mine']);
+    await reloaded.session.dispose();
+  }, 120_000);
+
+  it('deletes behind an earlier queued save when the other editor changed only a clip nobody deleted', async () => {
+    await add('spare', 20);
+    const editor = await openEditor();
+    await editor.remove('sibling');
+    await editor.remove('world');
+    await commit([setAt('spare', 20, 21)]);
+    await editor.handoff.flush();
+    expect(editor.sent).toEqual([['clip.delete', 'parent/clip:sibling'], ['clip.delete', 'parent/clip:world']]);
+    expect(clipsOf(await load()).map(clip => [clip.id, clip.at])).toEqual([['spare', 21]]);
+    await editor.session.dispose();
+  }, 120_000);
+
+  it('deletes a clip this person edited or added first, exactly as the Runtime stored their own version', async () => {
+    const editor = await openEditor();
+    await editor.move('world', 2.5);
+    await editor.remove('world');
+    await editor.edit(clips => [...clips, { id: 'mine', track: 'V1', at: 30, hold: 1.5, clipType: 'text', text: { content: 'Mine' } }]);
+    await editor.move('sibling', 7);
+    await editor.remove('mine');
+    await editor.handoff.flush();
+    expect(editor.sent.map(([op]) => op)).toEqual(['doc.patch', 'clip.delete', 'doc.patch', 'doc.patch', 'clip.delete']);
+    expect(clipsOf(await load()).map(clip => [clip.id, clip.at])).toEqual([['sibling', 7]]);
     await editor.session.dispose();
   }, 120_000);
 

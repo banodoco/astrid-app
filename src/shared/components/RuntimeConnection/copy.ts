@@ -505,6 +505,8 @@ export interface RuntimeConnectionCopy {
   readonly stopped: Message & { readonly pinokioSentence: string };
   /** Connected, and Astrid restarted (or changed) under the page. */
   readonly restarted: Message & { readonly reload: string };
+  /** Connected and answering, but its service for local rendering failed: editing carries on and diagnostics say why. */
+  readonly renderingUnavailable: Message;
   /**
    * The declared local workspace's own screens. This page was served by the person's own launcher, so nothing here
    * installs Astrid, opens a tour, or asks the browser for anything.
@@ -658,6 +660,11 @@ export const RUNTIME_CONNECTION_COPY: RuntimeConnectionCopy = {
     title: 'Astrid restarted',
     sentence: 'Reload to carry on. Your changes are kept.',
     reload: 'Reload',
+  },
+
+  renderingUnavailable: {
+    title: 'Local rendering is unavailable',
+    sentence: 'Editing is still available and your changes are kept. Download diagnostics to see what went wrong.',
   },
 
   localWorkspace: {

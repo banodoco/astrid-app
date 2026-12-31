@@ -62,6 +62,105 @@ describe('RuntimeConnectionPill', () => {
     expect(isRecoveryCardShowing()).toBe(false);
   });
 
+  describe('failed pack-host service while the Runtime serves', () => {
+    const hostService = (state: string, reason: string | null = null) => ({
+      name: 'pack-host', state, last_exit: null, restart_count: 3, reason,
+    });
+    const withHost = (instanceId: string, state: string, reason: string | null = null) =>
+      json({ status: 'ok', runtime_instance_id: instanceId, services: [hostService(state, reason)] });
+    const warning = () => screen.queryByTestId('runtime-host-warning');
+
+    it('hosted: shows a visible nonblocking warning from the existing health readings, and clears it on same-instance recovery', async () => {
+      const { route, fetchImpl } = switchableRoute(withHost('instance-1', 'failed', 'cleanup_failed'));
+      render(<RuntimeConnectionPill connection={connected()} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+
+      await waitFor(() => expect(warning()).toBeInTheDocument());
+      expect(warning()).toHaveAttribute('role', 'status');
+      expect(screen.getByRole('heading', { name: COPY.renderingUnavailable.title })).toBeInTheDocument();
+      expect(screen.getByText(COPY.renderingUnavailable.sentence)).toBeInTheDocument();
+      expect(screen.getByText(/editing is still available/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+      // Not a connection card: no alert, no install or reload instruction, status stays connected, editor messages stay on.
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/curl -fsSL|install/i);
+      expect(status()).toHaveAttribute('data-state', 'connected');
+      expect(isRecoveryCardShowing()).toBe(false);
+
+      route.answer = withHost('instance-1', 'running');
+      await waitFor(() => expect(warning()).not.toBeInTheDocument());
+      expect(status()).toHaveAttribute('data-state', 'connected');
+      // Every request was the health reading the watch already makes.
+      expect(fetchImpl.mock.calls.every(([url]) => /\/v1\/health$/.test(String(url)))).toBe(true);
+    });
+
+    it('a Runtime that reports no services never warns', async () => {
+      const fetchImpl = healthRoute(healthy('instance-1'));
+      render(<RuntimeConnectionPill connection={connected()} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      await waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(3));
+      expect(warning()).not.toBeInTheDocument();
+    });
+
+    it('other services failing, or this one still starting or restarting, are not this warning', async () => {
+      const fetchImpl = healthRoute(json({
+        status: 'ok', runtime_instance_id: 'instance-1',
+        services: [{ ...hostService('failed'), name: 'other' }, hostService('restarting'), hostService('starting')],
+      }));
+      render(<RuntimeConnectionPill connection={connected()} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      await waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(3));
+      expect(warning()).not.toBeInTheDocument();
+    });
+
+    it('uses the provider reading until the watch has read, and the watch after that', async () => {
+      const { route, fetchImpl } = switchableRoute(withHost('instance-1', 'running'));
+      render(<RuntimeConnectionPill connection={connectionFor({ status: 'connected', realm: CONNECTED_REALM }, { packHostFailed: true })} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      expect(warning()).toBeInTheDocument();
+      await waitFor(() => expect(warning()).not.toBeInTheDocument());
+      route.answer = withHost('instance-1', 'failed', 'cleanup_failed');
+      await waitFor(() => expect(warning()).toBeInTheDocument());
+    });
+
+    it('a stopped, restarted or unreadable Astrid takes precedence: its card replaces the warning', async () => {
+      const { route, fetchImpl } = switchableRoute(withHost('instance-1', 'failed', 'cleanup_failed'));
+      render(<RuntimeConnectionPill connection={connected()} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      await waitFor(() => expect(warning()).toBeInTheDocument());
+
+      route.answer = unreachable;
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Astrid stopped' })).toBeInTheDocument());
+      expect(warning()).not.toBeInTheDocument();
+
+      // Back on the same instance, still failed: the stopped card clears and the warning returns.
+      route.answer = withHost('instance-1', 'failed', 'cleanup_failed');
+      await waitFor(() => expect(warning()).toBeInTheDocument());
+      expect(screen.queryByRole('heading', { name: 'Astrid stopped' })).not.toBeInTheDocument();
+
+      // Another instance answers: the restart card is the one thing to read, and the warning never shows beside it.
+      route.answer = withHost('instance-2', 'failed', 'cleanup_failed');
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Astrid restarted' })).toBeInTheDocument());
+      expect(warning()).not.toBeInTheDocument();
+    });
+
+    it('a lost connection shows no warning even when the last reading said failed', () => {
+      const fetchImpl = healthRoute(withHost('instance-1', 'failed'));
+      const { container } = render(<RuntimeConnectionPill
+        connection={connectionFor({ status: 'not_running' }, { packHostFailed: true })} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      expect(container).toBeEmptyDOMElement();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('a declared local workspace reads the provider only: the pill adds no health reading', async () => {
+      const fetchImpl = healthRoute(withHost('instance-1', 'failed'));
+      const local = (packHostFailed: boolean) => connectionFor({ status: 'connected', realm: CONNECTED_REALM }, { localWorkspace: true, packHostFailed });
+      const { rerender } = render(<RuntimeConnectionPill connection={local(true)} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      expect(warning()).toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(fetchImpl).not.toHaveBeenCalled();
+      rerender(<RuntimeConnectionPill connection={local(false)} fetchImpl={fetchImpl} restartCheckIntervalMs={5} />);
+      expect(warning()).not.toBeInTheDocument();
+    });
+  });
+
   it('restarted on a new instance: one card with Reload, bottom-right with a gutter, and nothing else', async () => {
     const fetchImpl = healthRoute(healthy('instance-1'), healthy('instance-2'));
     const onReload = vi.fn();

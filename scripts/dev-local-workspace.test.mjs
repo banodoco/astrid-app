@@ -807,7 +807,7 @@ const HEALTHY_OUTPUT = (origin, dataRoot) => [`Data root: ${dataRoot}`, 'Startin
 test('a healthy start prints exactly the Open block, once Astrid is reachable, and nothing else', async () => {
   const started = await startLauncher({ configuredOrigin: 'https://hosted.test' });
   try {
-    assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture));
+    assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor?connect=1`, started.fixture.fixture));
     assert.equal(started.stderr, '');
     // npm is asked to be silent, and Vite to log warnings only.
     const spawned = readFileSync(started.spawnLog, 'utf8').split('\n').filter(Boolean);
@@ -835,8 +835,8 @@ test('--verbose prints the technical lines after the Open block, and ASTRID_VERB
         until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('browser door') && stdout.includes('fake-npm run dev --') && stdout.includes('Runtime discovery proxy listening'),
       });
       const { stdout } = started;
-      assert(stdout.startsWith(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture)), stdout);
-      const rest = stdout.slice(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture).length);
+      assert(stdout.startsWith(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor?connect=1`, started.fixture.fixture)), stdout);
+      const rest = stdout.slice(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor?connect=1`, started.fixture.fixture).length);
       assert.match(rest, /workspace\.v1 runtime healthy at http:\/\/127\.0\.0\.1:\d+; Astrid App will use port \d+/);
       assert(rest.includes('Runtime discovery proxy listening on 127.0.0.1:'), rest);
       assert(rest.includes(`browser door ${doorEndpoint} for https://hosted.test`), rest);
@@ -935,7 +935,7 @@ test('a second launcher for the same Astrid says so, prints the same Open block,
     writeFileSync(first.spawnLog, '');
     const second = await launcherEnds({ fixture: first.fixture, env: { PORT: first.env.PORT } });
     assert.equal(second.code, 0, second.stderr);
-    assert.equal(second.stdout, [`Data root: ${first.fixture.fixture}`, 'Astrid is already running in another window.', '', `  Open http://127.0.0.1:${first.env.PORT}/tools/video-editor`, '', OPEN_BLOCK_END, ''].join('\n'));
+    assert.equal(second.stdout, [`Data root: ${first.fixture.fixture}`, 'Astrid is already running in another window.', '', `  Open http://127.0.0.1:${first.env.PORT}/tools/video-editor?connect=1`, '', OPEN_BLOCK_END, ''].join('\n'));
     assert.equal(second.stderr, '');
     assert.equal(second.spawned, '', 'no discovery proxy, ACP bridge or Vite for the second launcher');
   } finally { await first.stop(); }
@@ -1108,7 +1108,7 @@ test('health and handshake schema mismatches include A1 source action and stop b
 });
 
 function assertOpenAfterStart(started) {
-  assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture));
+  assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor?connect=1`, started.fixture.fixture));
 }
 
 test('the launcher leaves agent chat registration and lifecycle to the Runtime', async () => {
@@ -1159,6 +1159,27 @@ test("a null configured origin keeps today's behaviour: no door unless one is gi
     assert(!started.stdout.includes('browser door'), started.stdout);
     assert(!started.stdout.includes('Open '), started.stdout);
   } finally { await started.stop(); }
+});
+
+test('without a hosted door the launcher prints the canonical Local App line on its actual port', async () => {
+  const started = await startLauncher({ configuredOrigin: null, until: (stdout) => stdout.includes('Local App: ') });
+  try {
+    assert(started.stdout.includes(`Local App: http://127.0.0.1:${started.env.PORT}/tools/video-editor?connect=1`), started.stdout);
+    assert(!started.stdout.includes('Open '), started.stdout);
+  } finally { await started.stop(); }
+});
+
+test('--preview prints the same canonical URL on both the Open and Local App branches', async () => {
+  const directory = await emittedDirectory();
+  const hosted = await startLauncher({ args: ['--preview', '--preview-dir', directory], configuredOrigin: 'https://hosted.test' });
+  try {
+    assertOpenAfterStart(hosted);
+    assert.match(readFileSync(hosted.spawnLog, 'utf8'), /run preview --/);
+  } finally { await hosted.stop(); }
+  const local = await startLauncher({ args: ['--preview', '--preview-dir', directory], configuredOrigin: null, until: (stdout) => stdout.includes('Local App: ') });
+  try {
+    assert(local.stdout.includes(`Local App: http://127.0.0.1:${local.env.PORT}/tools/video-editor?connect=1`), local.stdout);
+  } finally { await local.stop(); }
 });
 
 test('an explicit origin wins over the configured one, from ASTRID_APP_LOOPBACK_ORIGIN or --hosted-origin', async () => {
@@ -1225,6 +1246,11 @@ test('normal launch auto-starts with the selected Runtime, Astrid, data root and
   writeFileSync(sourceManifest, '{}\n');
   writeFileSync(join(runtimeCheckout, '.venv', 'bin', 'python'), `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
+// This checkout Python owns no installed backend: the Agent's resolver (astrid.installer.installation --json) refuses it.
+if (process.argv.includes('astrid.installer.installation')) {
+  process.stdout.write(JSON.stringify({ error: 'No installed backend owns this Python; this Astrid runs from source checkouts.', step: 'select-backend', code: 'source-checkout' }) + '\\n');
+  process.exit(3);
+}
 const result = spawnSync('astrid-runtime', process.argv.slice(4), { stdio: 'inherit', env: process.env });
 process.exit(result.status ?? 1);
 `, { mode: 0o700 });
@@ -1272,6 +1298,11 @@ test('Runtime environment selectors choose temporary data, checkout, Python, sou
   writeFileSync(sourceManifest, '{}\n');
   writeFileSync(runtimePython, `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
+// This checkout Python owns no installed backend: the Agent's resolver (astrid.installer.installation --json) refuses it.
+if (process.argv.includes('astrid.installer.installation')) {
+  process.stdout.write(JSON.stringify({ error: 'No installed backend owns this Python; this Astrid runs from source checkouts.', step: 'select-backend', code: 'source-checkout' }) + '\\n');
+  process.exit(3);
+}
 const result = spawnSync('astrid-runtime', process.argv.slice(4), { stdio: 'inherit', env: process.env });
 process.exit(result.status ?? 1);
 `, { mode: 0o700 });

@@ -1,5 +1,8 @@
 const LEGACY_KEYS = ['runtime', 'runtimeProject', 'runtimeTimeline', 'localProject', 'localTimeline'];
 
+/** Every query key that selects a Runtime document: the canonical pair and the legacy selectors it replaced. */
+export const RUNTIME_DOCUMENT_SELECTOR_KEYS: readonly string[] = ['project', 'timeline', ...LEGACY_KEYS];
+
 function isRuntimeDocumentRoute(pathname: string): boolean {
   return pathname === '/tools' || pathname.startsWith('/tools/');
 }
@@ -54,7 +57,7 @@ export function hasRuntimeDocumentSelectors(
 ): boolean {
   if (!isRuntimeDocumentRoute(pathname)) return false;
   const params = new URLSearchParams(search);
-  return ['project', 'timeline', ...LEGACY_KEYS].some((key) => params.has(key));
+  return RUNTIME_DOCUMENT_SELECTOR_KEYS.some((key) => params.has(key));
 }
 
 function findProjectId(projects: RuntimeDocumentProject[], selector: string): string | null {

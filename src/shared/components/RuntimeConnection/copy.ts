@@ -142,6 +142,11 @@ export function autostartOffAgentBrief(windows: boolean, localBuild = false): st
   return `Please update my Astrid installation on this computer. Start at sign-in is off, so update from a terminal and keep that choice off. Run exactly this command: ${command}. It succeeds when it ends with "Astrid updated" or "already up to date". If it fails, run this diagnostics command: ${doctor}, and give me the file path it reports. Don't try other fixes. Don't change or delete my Astrid workspace.`;
 }
 
+/** The agent brief for an Astrid its local launcher started (the Runtime's `local-launcher` reason): that folder's own update command, never the installer line. */
+export function localLauncherAgentBrief(): string {
+  return `Astrid on this computer was started from an Astrid folder with npm run dev:local, so that folder's launcher owns its update. Run exactly this command in that folder: ${LOCAL_UPDATE_COMMAND}. It prints the result; tell me the message it printed and its exit code. If it refused or failed, report that instead of trying something else: don't run the installer over this installation and don't try other fixes. Don't change or delete my Astrid workspace.`;
+}
+
 /**
  * A Pinokio install (the Runtime reports identity.managed_by pinokio) updates in Pinokio, never with a shell command.
  * The same words as the resolver's UPDATE_IN_PINOKIO_ACTION (resolveUpdate.ts), the App's existing Pinokio copy.
@@ -161,6 +166,16 @@ export const LOCAL_SETUP = {
   startCommand: 'npm run dev:local',
   /** The first-open address resumes at connection: `entryFor` sends `?connect=1` straight there. */
   openUrl: 'http://127.0.0.1:5180/tools/video-editor?connect=1',
+} as const;
+
+/**
+ * A local dev workspace's repair: its launcher owns both halves, so a degraded Runtime is repaired by restarting
+ * dev:local, never with the installer line. The command is the launcher's own start command.
+ */
+export const LOCAL_REPAIR = {
+  title: 'Restart Astrid',
+  description: 'Part of Astrid is not working. Stop it with Ctrl+C, then run this command in the Astrid folder to start it again. Your workspace and saved setup choices stay as they are.',
+  command: LOCAL_SETUP.startCommand,
 } as const;
 
 /** Optional Pinokio route for installing the fully local app. */
@@ -490,6 +505,21 @@ export interface RuntimeConnectionCopy {
   readonly stopped: Message & { readonly pinokioSentence: string };
   /** Connected, and Astrid restarted (or changed) under the page. */
   readonly restarted: Message & { readonly reload: string };
+  /**
+   * The declared local workspace's own screens. This page was served by the person's own launcher, so nothing here
+   * installs Astrid, opens a tour, or asks the browser for anything.
+   */
+  readonly localWorkspace: {
+    /** The launcher lost its Astrid: the fix is on this computer, never an install command. */
+    readonly unavailable: Message & { readonly guidance: string };
+    /** The Astrid on this computer is not the version this page needs. */
+    readonly incompatible: Message & { readonly guidance: string };
+    readonly retry: string;
+    /** The same workspace's Runtime restarted: a guarded reload reconnects. */
+    readonly restarted: Message & { readonly reload: string };
+    /** Another realm or actor answers now: a guarded reload opens it, and nothing is rebound silently. */
+    readonly workspaceChanged: Message & { readonly reload: string };
+  };
   /** The timeline (or the engine connection behind it) would not load on the hosted build: replaces every engineer-worded error. */
   readonly loadFailed: Message & { readonly button: string; readonly retrying: string };
   readonly agent: {
@@ -628,6 +658,30 @@ export const RUNTIME_CONNECTION_COPY: RuntimeConnectionCopy = {
     title: 'Astrid restarted',
     sentence: 'Reload to carry on. Your changes are kept.',
     reload: 'Reload',
+  },
+
+  localWorkspace: {
+    unavailable: {
+      title: "Astrid isn't answering on this computer",
+      sentence: 'The launcher serving this workspace lost its Astrid. This page keeps your work until it answers again.',
+      guidance: 'Restart your local launcher, or the Astrid Runtime it started, then retry.',
+    },
+    incompatible: {
+      title: 'Update Astrid on this computer',
+      sentence: 'The Astrid this launcher runs is not the version this page needs, so the workspace stays closed.',
+      guidance: 'Update Astrid on this computer, restart it, then retry.',
+    },
+    retry: 'Retry connection',
+    restarted: {
+      title: 'Astrid restarted',
+      sentence: 'The Astrid serving this workspace restarted, so this page is holding your work rather than reconnecting on its own.',
+      reload: 'Reload',
+    },
+    workspaceChanged: {
+      title: 'This launcher serves a different workspace',
+      sentence: 'The workspace Astrid serves changed since this page connected, so nothing here was re-bound to it.',
+      reload: 'Reload',
+    },
   },
 
   loadFailed: {

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +10,40 @@ const BUILD_URL = 'https://astrid.haus/build.json';
 const MAX_BUILD_JSON = 16_384;
 const SHA_RE = /^[0-9a-f]{40}$/i;
 const PRIVATE_COMMITS_MESSAGE = 'This checkout has commits that are not on origin/main. Push or preserve those commits in another checkout, then retry the Astrid update.';
+
+/** The App half's own update log, written beside the selected install's records. */
+export const APP_UPDATE_LOG_NAME = 'astrid-app-update.log';
+const APP_UPDATE_LOG_LIMIT = 200;
+const LOG_SECRET_PATTERNS = [
+  [/(\b(?:authorization|proxy-authorization)\b["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^"'\s,;}]+/gi, '$1[REDACTED]'],
+  [/(\b(?:api[_-]?key|token|access[_-]?token|refresh[_-]?token|password|secret|credential)\b["']?\s*[=:]\s*["']?)[^\s,;'"]+/gi, '$1[REDACTED]'],
+];
+
+const logMessage = (error) => (error instanceof Error ? error.message : String(error));
+
+function redactLogLine(line) {
+  let value = String(line).replace(/[\r\n]+/g, ' ').trim();
+  for (const [pattern, replacement] of LOG_SECRET_PATTERNS) value = value.replace(pattern, replacement);
+  return value;
+}
+
+/**
+ * Append the App half's own update lines to `directory`'s bounded, redacted, owner-only log,
+ * so the Runtime's diagnostics can show its tail. Best-effort: a log that cannot be written
+ * never fails an update, and no path from the page is trusted.
+ */
+export async function appendAppUpdateLog(directory, lines) {
+  if (!directory) return;
+  const path = join(directory, APP_UPDATE_LOG_NAME);
+  try {
+    let kept = [];
+    try { kept = (await readFile(path, 'utf8')).split('\n').filter(Boolean); } catch { /* first write */ }
+    const added = lines.map(redactLogLine).filter(Boolean);
+    await writeFile(path, `${[...kept, ...added].slice(-APP_UPDATE_LOG_LIMIT).join('\n')}\n`, { mode: 0o600 });
+    await chmod(path, 0o600);
+  } catch { /* the App-half log is best-effort */ }
+}
+
 const freezeJson = (value) => {
   if (value && typeof value === 'object') {
     for (const child of Object.values(value)) freezeJson(child);
@@ -254,9 +288,13 @@ async function defaultRunCommand(command, args, options = {}) {
   }
 }
 
-/** Build the exact served commit in an isolated detached worktree. */
+/**
+ * Build the exact served commit in an isolated detached worktree. When the caller names the
+ * selected install's diagnostic root (`preparationDirectory`), each step is also recorded in the
+ * App half's own bounded, redacted, owner-only update log beside it.
+ */
 export async function prepareUpdate({ cwd, target, runGit, runCommand = defaultRunCommand,
-  environment = process.env, execPath = process.execPath, preparationDirectory = tmpdir() } = {}) {
+  environment = process.env, execPath = process.execPath, preparationDirectory } = {}) {
   const root = resolve(cwd ?? process.cwd());
   if (!target || !SHA_RE.test(target.targetSha ?? '') || !Number.isSafeInteger(target.release) || target.release < 0) {
     throw updateError('prepare', 'A selected update target is required', 'invalid_target');
@@ -264,11 +302,12 @@ export async function prepareUpdate({ cwd, target, runGit, runCommand = defaultR
   let parent;
   let worktree;
   try {
-    parent = await mkdtemp(join(preparationDirectory, 'astrid-app-update-'));
+    parent = await mkdtemp(join(preparationDirectory ?? tmpdir(), 'astrid-app-update-'));
     worktree = join(parent, 'checkout');
     await git(root, ['worktree', 'add', '--detach', worktree, target.targetSha], runGit);
   } catch (error) {
     if (parent) await rm(parent, { recursive: true, force: true }).catch(() => {});
+    await appendAppUpdateLog(preparationDirectory, [`prepare-worktree: failed: ${logMessage(error)}`]);
     throw updateError('prepare-worktree', `Could not create the temporary update worktree: ${error instanceof Error ? error.message : String(error)}`, 'prepare_worktree_failed', error);
   }
   const state = Object.freeze({
@@ -287,13 +326,16 @@ export async function prepareUpdate({ cwd, target, runGit, runCommand = defaultR
   const env = { ...environment, VITE_APP_BUILD: state.targetSha, RAILWAY_GIT_COMMIT_SHA: state.targetSha };
   try {
     const install = packageManagerInvocation('npm', ['ci'], { env, execPath });
+    await appendAppUpdateLog(preparationDirectory, [`prepare-install: ${install.command} ${install.args.join(' ')}`]);
     await runCommand(install.command, install.args, { cwd: worktree, env, step: 'prepare-install' });
   } catch (error) {
     await releasePreparation({ cwd: root, state, runGit }).catch(() => {});
+    await appendAppUpdateLog(preparationDirectory, [`prepare-install: failed: ${logMessage(error)}`]);
     throw updateError('prepare-install', `Could not install dependencies for the update: ${error instanceof Error ? error.message : String(error)}`, 'prepare_install_failed', error);
   }
   try {
     const build = packageManagerInvocation('npm', ['run', 'build'], { env, execPath });
+    await appendAppUpdateLog(preparationDirectory, [`prepare-build: ${build.command} ${build.args.join(' ')}`]);
     await runCommand(build.command, build.args, { cwd: worktree, env, step: 'prepare-build' });
     const built = JSON.parse(await readFile(join(state.buildDir, 'build.json'), 'utf8'));
     if (built.app !== state.targetSha || built.release !== state.release) {
@@ -301,8 +343,10 @@ export async function prepareUpdate({ cwd, target, runGit, runCommand = defaultR
     }
   } catch (error) {
     await releasePreparation({ cwd: root, state, runGit }).catch(() => {});
+    await appendAppUpdateLog(preparationDirectory, [`prepare-build: failed: ${logMessage(error)}`]);
     throw updateError('prepare-build', `Could not build the update candidate: ${error instanceof Error ? error.message : String(error)}`, 'prepare_build_failed', error);
   }
+  await appendAppUpdateLog(preparationDirectory, [`prepare: ok (Release ${state.release})`]);
   return state;
 }
 

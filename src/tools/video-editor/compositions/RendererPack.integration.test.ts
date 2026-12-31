@@ -134,7 +134,10 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     const admissions = requests.filter(row => row.path === '/api/runtime/v1/clip-renders');
     expect(admissions.length).toBeGreaterThan(0);
     for (const admission of admissions) {
-      expect(JSON.parse(admission.body)).toEqual({ project: saved.project, revision: saved.revision, clip: saved.clip });
+      // The saved selector plus the preview quality EA-2g admits automatically (EA-2f identity).
+      expect(JSON.parse(admission.body)).toEqual({
+        project: saved.project, revision: saved.revision, clip: saved.clip, quality: 'preview',
+      });
     }
     const completed = renderReplies.map(value => (value as { data: any }).data).find(value => value.phase === 'complete');
     expect(completed).toBeTruthy();

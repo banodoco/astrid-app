@@ -3,13 +3,17 @@ import type { PropsWithChildren } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TimelineRenderer } from './TimelineRenderer.tsx';
-import { ClipCopyClientContext, usesClipCopyStill } from './VisualClip.tsx';
+import { ClipCopyClientContext } from './VisualClip.tsx';
 import { VideoEditorRuntimeContext, type VideoEditorRuntimeContextValue } from '../contexts/VideoEditorRuntimeContext.tsx';
 import type { AstridElementHost } from '../runtime/astrid-element-host.ts';
 import type { ClipTypeRegistryRecord } from '../clip-types/ClipTypeRegistry.ts';
-import type { ClipCopyClient, ClipCopyResult } from '../lib/clipCopyClient.ts';
+import { clipCopyPlayback, type ClipCopyClient, type ClipCopyResult } from '../lib/clipCopyClient.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
-import { clipCopyFixtureResult as result } from './fixtures/clipCopy.ts';
+import { clipCopyFixtureResult as result, declaredClipCopyFixture } from './fixtures/clipCopy.ts';
+
+const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+/** The declaring media type of the locked HEVC-alpha MOV the EA-3b witness proved in Safari. */
+const hevcMovCopy = () => result({ declared: { ...declaredClipCopyFixture(), media_type: 'video/quicktime' } });
 
 const state = vi.hoisted(() => ({ frame: 0, exporting: false, records: [] as ClipTypeRegistryRecord[] }));
 vi.mock('remotion', async importOriginal => ({
@@ -76,8 +80,9 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(video).not.toHaveAttribute('trimbefore'); expect(video).not.toHaveAttribute('playbackrate');
     expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
     expect(screen.getByTestId('rendered-clip').style.backgroundColor).toBe('');
-    expect(screen.queryByTestId('clip-copy-notice')).not.toBeInTheDocument();
-    expect(fake.lookup.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip' });
+    expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
+    // The Stage asks for the preview quality EA-2g admits automatically, never full.
+    expect(fake.lookup.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip', quality: 'preview' });
     expect(fake.render).not.toHaveBeenCalled();
   });
 
@@ -94,7 +99,7 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Render clip' }));
     await screen.findByTestId('clip-copy-video');
     expect(fake.render).toHaveBeenCalledTimes(1);
-    expect(fake.render.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip' });
+    expect(fake.render.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip', quality: 'preview' });
   });
 
   it('polls check and copy with one key, even while the playhead is outside the clip', async () => {
@@ -113,6 +118,83 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
     expect(fake.render).toHaveBeenCalledTimes(3);
     expect(new Set(fake.render.mock.calls.map(call => call[1])).size).toBe(1);
+  });
+
+  it.each([
+    ['no prior copy', false],
+    ['an out-of-date prior copy', true],
+  ] as const)('follows the automatic check and copy to a current copy with %s and no click', async (_name, prior) => {
+    vi.useFakeTimers();
+    const running = (phase: 'check' | 'copy') => result({ copy: false, phase, state: 'running', ...(prior ? { current: false } : {}) });
+    const stale = (phase: 'check' | 'copy') => (prior ? result({ phase, state: 'running', current: false }) : running(phase));
+    const fake = client(stale('check'));
+    fake.lookup.mockResolvedValueOnce(stale('check')).mockResolvedValueOnce(stale('copy')).mockResolvedValueOnce(stale('copy'))
+      .mockResolvedValue(result());
+    render(tree(fake)); await act(async () => {});
+    expect(screen.getByText('Checking clip preview…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'in-progress');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    if (prior) expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    else expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fake.lookup).toHaveBeenCalledTimes(4);
+    expect(new Set(fake.lookup.mock.calls.map(call => call[1])).size).toBe(1);
+    expect(fake.render).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no copy', false, 'Render clip', 'never-rendered'],
+    ['only an out-of-date copy', true, 'Render again', 'out-of-date'],
+  ] as const)('settles on complete with %s and stops polling', async (_name, stale, button, copyState) => {
+    vi.useFakeTimers();
+    const fake = client(result({ copy: false, phase: 'copy', state: 'running' }));
+    fake.lookup.mockResolvedValueOnce(result({ copy: false, phase: 'copy', state: 'running' }))
+      .mockResolvedValue(stale ? result({ current: false, phase: 'complete' }) : result({ copy: false, phase: 'complete' }));
+    render(tree(fake)); await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByRole('button', { name: button })).toBeEnabled();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', copyState);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fake.lookup).toHaveBeenCalledTimes(2); expect(fake.render).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['failed', 'Renderer could not start', 'Renderer could not start'],
+    ['cancelled', undefined, 'Clip render cancelled.'],
+  ] as const)('shows the automatic attempt %s and retries only on a click', async (taskState, error, text) => {
+    vi.useFakeTimers();
+    const fake = client(result({ copy: false, phase: 'copy', state: 'running' }));
+    fake.lookup.mockResolvedValueOnce(result({ copy: false, phase: 'copy', state: 'running' }))
+      .mockResolvedValue(result({ copy: false, phase: 'copy', state: taskState, error }));
+    render(tree(fake)); await act(async () => {});
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fake.lookup).toHaveBeenCalledTimes(2); expect(fake.render).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Render again' })); await act(async () => {});
+    expect(fake.render).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+  });
+
+  it('ignores an older automatic reply that lands after the revision changed', async () => {
+    let finish!: (value: ClipCopyResult) => void; const fake = client();
+    fake.lookup.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(result({ revision: 'revision-2', copy: false, phase: 'copy', state: 'running' }));
+    const view = render(tree(fake)); view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Rendering clip…')).toBeInTheDocument();
+    await act(async () => { finish(result()); });
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
   });
 
   it('shows a failed task and preserves a previously usable copy', async () => {
@@ -172,15 +254,73 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'out-of-date');
   });
 
+  it('keeps the last verified copy, out of date, while a new revision is checked', async () => {
+    let finish!: (value: ClipCopyResult) => void; const fake = client();
+    fake.lookup.mockResolvedValueOnce(result()).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(tree(fake)); await screen.findByTestId('clip-copy-video');
+    view.rerender(tree(fake, config('revision-2')));
+    expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy.webm');
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'checking');
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    await act(async () => { finish(result({ revision: 'revision-2' })); });
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+  });
+
+  it('never promotes the kept copy to current when the new revision check fails', async () => {
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(result()).mockRejectedValueOnce(new Error('Connection interrupted'));
+    const view = render(tree(fake)); await screen.findByTestId('clip-copy-video');
+    view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Connection interrupted')).toBeInTheDocument();
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  });
+
+  it('does not lend a copy to another project or timeline', async () => {
+    let finish!: (value: ClipCopyResult) => void; const fake = client();
+    fake.lookup.mockResolvedValueOnce(result()).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(tree(fake)); await screen.findByTestId('clip-copy-video');
+    view.rerender(tree(fake, config(), host(), { timelineId: 'other-timeline' }));
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    view.rerender(tree(fake, config(), host(), { project: { projectId: 'other' } }));
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    expect(finish).toBeDefined();
+  });
+
   it('uses the middle contact-sheet still in Safari with the supported-browser message', async () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI);
     render(tree(client())); expect(await screen.findByText('Preview in Chrome or Firefox')).toBeInTheDocument();
     const still = screen.getByAltText('Rendered clip, middle frame');
     expect(still).toHaveAttribute('src', '/objects/sheet.png');
     expect(still).toHaveStyle({ width: '300%', left: '-100%' });
     expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
-    expect(usesClipCopyStill('Mozilla AppleWebKit/537.36 Chrome/130.0 Safari/537.36')).toBe(false);
-    expect(usesClipCopyStill('Mozilla Firefox/133.0')).toBe(false);
+    // The copy is current, but this browser cannot show the locked VP9-alpha proxy: the badge names the pair.
+    expect(screen.getByTestId('pending-material-placeholder'))
+      .toHaveAttribute('data-material-quality', 'route-incompatible');
+    expect(clipCopyPlayback('Mozilla AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'video/webm')).toBe('native-video');
+    expect(clipCopyPlayback('Mozilla Firefox/133.0', 'video/webm')).toBe('native-video');
+  });
+
+  it('plays the locked HEVC-alpha MOV copy natively in Safari, with no still and no badge', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI);
+    render(tree(client(hevcMovCopy())));
+    const video = await screen.findByTestId('clip-copy-video');
+    expect(video).toHaveAttribute('src', '/objects/copy.webm');
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(screen.queryByTestId('clip-copy-middle-still')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('keeps the middle still and names Safari for an HEVC-alpha MOV this browser was not proved in', async () => {
+    render(tree(client(hevcMovCopy())));
+    expect(await screen.findByText('Preview in Safari')).toBeInTheDocument();
+    expect(screen.getByTestId('clip-copy-middle-still')).toBeInTheDocument();
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pending-material-placeholder'))
+      .toHaveAttribute('data-material-quality', 'route-incompatible');
+    expect(clipCopyPlayback('Mozilla AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'video/quicktime')).toBe('still');
   });
 
   it.each(['unsaved', 'read-only', 'export'] as const)('does not admit tasks for %s playback', async mode => {

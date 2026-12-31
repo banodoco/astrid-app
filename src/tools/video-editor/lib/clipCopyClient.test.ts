@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { clipCopyFailure, clipCopySelection, clipCopyView, createClipCopyClient, type ClipCopyStatus, type DeclaredClipCopy } from './clipCopyClient.ts';
+import {
+  CLIP_PREVIEW_QUALITY,
+  clipCopyFailure,
+  clipCopyPlayback,
+  clipCopyProxyFormat,
+  clipCopySelection,
+  clipCopyView,
+  createClipCopyClient,
+  type ClipCopyStatus,
+  type DeclaredClipCopy,
+} from './clipCopyClient.ts';
 import { CLIP_COPY_DIGEST, clipCopyFixtureResult, declaredClipCopyFixture } from '../compositions/fixtures/clipCopy.ts';
 import type { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
 
-const selection = { project: 'project', revision: 'revision-1', clip: 'clip' };
+const selection = { project: 'project', revision: 'revision-1', clip: 'clip', quality: CLIP_PREVIEW_QUALITY };
 const signal = () => new AbortController().signal;
 function fixture(value: unknown = { data: clipCopyFixtureResult(), receipt: {} }, status = 200) {
   const runtime = {
@@ -71,8 +81,19 @@ describe('CR-5 clip copy client', () => {
     const config: ResolvedTimelineConfig = { output: { resolution: '320x180', fps: 12, file: 'film.mp4' }, registry: {}, tracks: [], clips: [],
       app: { canonicalComposition: { projectId: 'project', headRevisionId: 'revision-1' } } };
     expect(clipCopySelection(config, 'project', 'clip')).toEqual(selection);
+    // EA-2f makes the render quality part of the copy identity: the Stage asks for the preview
+    // proxy EA-2g admits automatically, never the full-quality approved copy.
+    expect(CLIP_PREVIEW_QUALITY).toBe('preview');
+    expect(clipCopySelection(config, 'project', 'clip')?.quality).toBe('preview');
     expect(clipCopySelection(config, 'other', 'clip')).toBeNull();
     expect(clipCopySelection({ ...config, app: {} }, 'project', 'clip')).toBeNull();
+  });
+
+  it('refuses a copy quality the clip-render contract does not define', async () => {
+    const { client, fetcher } = fixture();
+    await expect(client.render({ ...selection, quality: 'draft' } as typeof selection, 'key', signal()))
+      .rejects.toThrow('Save the timeline before rendering this clip.');
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('surfaces terminal task errors and cancellation', () => {
@@ -122,6 +143,38 @@ describe('CR-5 clip copy client', () => {
     const reopened = fixture({ data: clipCopyFixtureResult({ current: false, status: 'reopened' }), receipt: {} }).client;
     expect(clipCopyView(await stale.lookup(selection, 'key', signal())).status).toBe('stale');
     expect(clipCopyView(await reopened.lookup(selection, 'key', signal())).status).toBe('reopened');
+  });
+
+  // ---- the Release 19 locked dual proxy format (EA-3b witness 52246401581) ----
+
+  it('names the locked proxy format from the declared copy media type alone', () => {
+    expect(clipCopyProxyFormat('video/webm')).toBe('vp9-alpha-webm');
+    expect(clipCopyProxyFormat('video/quicktime')).toBe('hevc-alpha-mov');
+    expect(clipCopyProxyFormat('  video/webm ; codecs=vp9  ')).toBe('vp9-alpha-webm');
+    expect(clipCopyProxyFormat('VIDEO/QUICKTIME')).toBe('hevc-alpha-mov');
+    expect(clipCopyProxyFormat('video/mp4')).toBe('unproved');
+    expect(clipCopyProxyFormat(null)).toBe('unproved');
+    expect(clipCopyProxyFormat(undefined)).toBe('unproved');
+  });
+
+  it('plays only the format/browser pairs the ruling proved and keeps CR-5 still everywhere else', () => {
+    const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+    const chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+    const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0';
+    const chromeOnIos = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1';
+    expect(clipCopyPlayback(chrome, 'video/webm')).toBe('native-video');
+    expect(clipCopyPlayback(firefox, 'video/webm')).toBe('native-video');
+    expect(clipCopyPlayback(safari, 'video/quicktime')).toBe('native-video');
+    expect(clipCopyPlayback(safari, 'video/webm')).toBe('still');
+    expect(clipCopyPlayback(chrome, 'video/quicktime')).toBe('still');
+    expect(clipCopyPlayback(firefox, 'video/quicktime')).toBe('still');
+    // A copy declaring neither locked format keeps CR-5's rule rather than a new one.
+    expect(clipCopyPlayback(chrome, 'video/mp4')).toBe('native-video');
+    expect(clipCopyPlayback(safari, 'video/mp4')).toBe('still');
+    expect(clipCopyPlayback(chrome, null)).toBe('native-video');
+    expect(clipCopyPlayback(safari, null)).toBe('still');
+    // WebKit without a bundled Blink/Gecko engine is counted with Safari.
+    expect(clipCopyPlayback(chromeOnIos, 'video/webm')).toBe('still');
   });
 
   type Damage = (target: Record<string, unknown>) => void;

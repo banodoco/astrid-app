@@ -2,8 +2,18 @@ import { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import { ApiError, type ManagedOutput, type Task } from '@/integrations/runtime/generated.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
 
+export const CLIP_COPY_QUALITIES = ['full', 'preview'] as const;
+/** EA-2f makes the quality part of the copy identity: full and preview output never collide. */
+export type ClipCopyQuality = (typeof CLIP_COPY_QUALITIES)[number];
+/**
+ * The quality the editor asks the Runtime for. The Stage shows one clip's preview, which is the
+ * proxy EA-2f renders, and EA-2g's automatic preview task is admitted at this same quality, so a
+ * request naming `full` would never see it. Full quality stays the approved-copy/export path.
+ */
+export const CLIP_PREVIEW_QUALITY: ClipCopyQuality = 'preview';
+
 /** CR-3d accepts only a saved selector; the host owns snapshots and currentness. */
-export type ClipCopySelection = { project: string; revision: string; clip: string };
+export type ClipCopySelection = { project: string; revision: string; clip: string; quality: ClipCopyQuality };
 
 /**
  * `astrid.clip-copy.v1`: the copy binding the Agent's `declare_clip_copy` emits beside one
@@ -61,6 +71,63 @@ export type ClipCopyView = {
   provenance: ClipCopyBinding | null;
 };
 
+/**
+ * The dual proxy format the Release 19 ruling locked from the EA-3b witness
+ * (`52246401581`/`161567568925`, real Safari playing a genuine VideoToolbox
+ * HEVC-with-alpha MOV over a magenta underlay): VP9-alpha WebM for the Chromium
+ * and Firefox decoders CR-5's harness already proved, HEVC-alpha MOV for Safari.
+ * CR-5's middle contact-sheet still stays the fallback for every other pair, so
+ * no third format and no platform field on the copy request are introduced.
+ *
+ * Limitation, until the Agent half emits a MOV: the copy request has no way to ask for one and
+ * the Agent's `_encode_clip_copy` writes only `clip.webm` (libvpx-vp9), so every managed copy the
+ * App obtains today is WebM and WebKit shows it as the middle still. The Safari witness
+ * (`ce234a4dd`) played the MOV on a separate video-and-canvas page, not the editor Player; the
+ * editor claim for HEVC-alpha MOV rests only on `VisualClip.rendered.browser.test.ts` decoding its
+ * frames through the production Player in WebKit on macOS.
+ */
+export const CLIP_COPY_PROXY_MEDIA_TYPES = { webm: 'video/webm', mov: 'video/quicktime' } as const;
+export const CLIP_COPY_PROXY_FORMATS = ['vp9-alpha-webm', 'hevc-alpha-mov', 'unproved'] as const;
+/** Which locked alpha proxy a declared copy carries, named by its managed output media type. */
+export type ClipCopyProxyFormat = (typeof CLIP_COPY_PROXY_FORMATS)[number];
+/** How one declared copy reaches the stage: native alpha video, or CR-5's middle still. */
+export type ClipCopyPlayback = 'native-video' | 'still';
+
+/** The proxy format of a declared copy, taken from the managed output's media type alone. */
+export function clipCopyProxyFormat(mediaType: string | null | undefined): ClipCopyProxyFormat {
+  const normalized = mediaType?.split(';')[0].trim().toLowerCase();
+  if (normalized === CLIP_COPY_PROXY_MEDIA_TYPES.webm) return 'vp9-alpha-webm';
+  if (normalized === CLIP_COPY_PROXY_MEDIA_TYPES.mov) return 'hevc-alpha-mov';
+  return 'unproved';
+}
+
+/**
+ * Whether this user agent is WebKit without a bundled Blink/Gecko engine, the only
+ * decoder the EA-3b witness covers for HEVC-alpha and the one CR-5's harness found
+ * cannot decode VP9 alpha. Chrome on iOS reports itself this way and has no VP9
+ * alpha either, so it is deliberately counted with Safari.
+ */
+export function clipCopyWebKitOnly(userAgent: string): boolean {
+  return /AppleWebKit/i.test(userAgent) && /Safari\//i.test(userAgent)
+    && !/(Chrome|Chromium|Edg|OPR|Firefox)\//i.test(userAgent);
+}
+
+/**
+ * The playback surface for one declared copy. Only the two pairs the ruling proved with
+ * real pixels play natively; a copy declaring neither locked format keeps CR-5's rule and
+ * falls back to the middle still only where its proxy could not have played anyway. The MOV
+ * branch plays only a copy that actually declares `video/quicktime`; none is obtainable until
+ * the Agent emits one, so in practice WebKit stays on the still.
+ */
+export function clipCopyPlayback(userAgent: string, mediaType: string | null | undefined): ClipCopyPlayback {
+  const webKitOnly = clipCopyWebKitOnly(userAgent);
+  switch (clipCopyProxyFormat(mediaType)) {
+    case 'vp9-alpha-webm': return webKitOnly ? 'still' : 'native-video';
+    case 'hevc-alpha-mov': return webKitOnly ? 'native-video' : 'still';
+    default: return webKitOnly ? 'still' : 'native-video';
+  }
+}
+
 export interface ClipCopyClient {
   lookup(selection: ClipCopySelection, key: string, signal: AbortSignal): Promise<ClipCopyResult>;
   render(selection: ClipCopySelection, key: string, signal: AbortSignal): Promise<ClipCopyResult>;
@@ -100,7 +167,7 @@ export function clipCopySelection(
 ): ClipCopySelection | null {
   const saved = config.app?.canonicalComposition;
   if (!record(saved) || !projectId || saved.projectId !== projectId || !nonempty(saved.headRevisionId)) return null;
-  return { project: projectId, revision: saved.headRevisionId, clip: clipId };
+  return { project: projectId, revision: saved.headRevisionId, clip: clipId, quality: CLIP_PREVIEW_QUALITY };
 }
 
 function parseResult(value: unknown, selection: ClipCopySelection): ClipCopyResult {
@@ -124,7 +191,12 @@ function parseResult(value: unknown, selection: ClipCopySelection): ClipCopyResu
     // The status is the server's to report; the App only checks the declaration is intact and
     // names this clip, never derives currentness from the identity or the bound revision.
     if (!isDeclaredClipCopy(copy.managed_copy) || !(CLIP_COPY_STATUSES as readonly unknown[]).includes(copy.copy_status)
-      || copy.managed_copy.copyBinding.clip !== data.clip) {
+      || copy.managed_copy.copyBinding.clip !== data.clip
+      // The declaration must describe this very copy: the task and attempt that rendered it and
+      // the media type of the output it declares. A declaration lent from another render is refused.
+      || copy.managed_copy.copyBinding.task_id !== copy.task_id
+      || copy.managed_copy.copyBinding.attempt_id !== copy.attempt_id
+      || copy.managed_copy.media_type !== copy.outputs.clip_copy.media_type) {
       throw new Error('Clip preview carries no declared approved copy for this clip. Check the render again.');
     }
   }
@@ -140,7 +212,8 @@ export function createClipCopyClient(
   fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
 ): ClipCopyClient {
   const post = async (path: string, selection: ClipCopySelection, key: string, signal: AbortSignal) => {
-    if (!nonempty(selection.project) || !nonempty(selection.revision) || !nonempty(selection.clip) || !nonempty(key)) {
+    if (!nonempty(selection.project) || !nonempty(selection.revision) || !nonempty(selection.clip) || !nonempty(key)
+      || !(CLIP_COPY_QUALITIES as readonly string[]).includes(selection.quality)) {
       throw new Error('Save the timeline before rendering this clip.');
     }
     signal.throwIfAborted();
@@ -152,7 +225,9 @@ export function createClipCopyClient(
     const response = await fetchImpl(`${base}${path}`, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'Idempotency-Key': key },
-      body: JSON.stringify({ project: selection.project, revision: selection.revision, clip: selection.clip }),
+      body: JSON.stringify({
+        project: selection.project, revision: selection.revision, clip: selection.clip, quality: selection.quality,
+      }),
     });
     const value: unknown = await response.json();
     signal.throwIfAborted();
@@ -171,6 +246,15 @@ export function createClipCopyClient(
 }
 
 export const clipCopyRequestKey = () => `clip-preview-${globalThis.crypto.randomUUID()}`;
+
+/**
+ * The last verified copy, carried to another saved revision of the same clip. The server judged it
+ * under the revision it was approved for, so a different revision can only show it as stale.
+ */
+export function clipCopyCarriedForward(result: ClipCopyResult): ClipCopyResult {
+  const { copy } = result;
+  return copy === null ? result : { ...result, copy: { ...copy, current: false, copy_status: 'stale' } };
+}
 
 export function clipCopyFailure(result: ClipCopyResult): string | null {
   if (!['failed', 'cancelled', 'cancel_requested'].includes(result.task.state)) return null;

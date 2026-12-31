@@ -924,6 +924,11 @@ export interface ConflictResolutionConfig {
 // ExtensionLoader interface
 // ---------------------------------------------------------------------------
 
+export interface ExtensionLoaderLoadOptions {
+  /** The host's Runtime authority generation, recorded in each admitted extension's lifecycle identity. Defaults to 0. */
+  readonly hostAuthorityGeneration?: number;
+}
+
 /**
  * The ExtensionLoader core: validates, loads, and unloads extensions.
  *

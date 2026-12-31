@@ -23,22 +23,24 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-test('the first hero layout has its subtitle and scroll cue fonts before the editor loads', async ({ page }) => {
+test('the first hero layout has its opening fonts before the editor loads', async ({ page }) => {
   await page.addInitScript(() => {
     const observer = new MutationObserver(() => {
       if (!document.querySelector('.astrid-hero-subtitle')) return;
       observer.disconnect();
-      const loaded = Array.from(document.fonts)
-        .filter(face => face.status === 'loaded')
-        .map(face => face.family.replace(/["']/g, ''));
-      document.documentElement.dataset.initialFonts = loaded.join(',');
+      const faces = Array.from(document.fonts)
+        .map(face => [face.family.replace(/["']/g, ''), face.status]);
+      document.documentElement.dataset.initialFonts = JSON.stringify(Object.fromEntries(faces));
     });
     observer.observe(document, { childList: true, subtree: true });
   });
   await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
-  const root = page.locator('html');
-  await expect(root).toHaveAttribute('data-initial-fonts', /Inter Intro/);
-  await expect(root).toHaveAttribute('data-initial-fonts', /Departure Mono Cue/);
+  const root = page.locator('html[data-initial-fonts]');
+  const fonts = JSON.parse((await root.getAttribute('data-initial-fonts'))!);
+  expect(fonts['Inter Intro']).toBe('loaded');
+  expect(fonts['Departure Mono Cue']).toBe('loaded');
+  // Only the hosted theme defines this headline font.
+  if ('Bosch Intro' in fonts) expect(fonts['Bosch Intro']).toBe('loaded');
 });
 
 test('the hero ignores retired comparison links and keeps the selected presentation', async ({ page }) => {

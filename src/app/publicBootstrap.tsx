@@ -23,10 +23,11 @@ export async function renderPublicEntry(rootElement: HTMLElement): Promise<void>
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
-  // Decode just the two faces embedded in the home stylesheet before
-  // the first layout. The full editor fonts can finish independently.
+  // Decode only the inline faces before the first layout. Bosch Intro
+  // is supplied by the hosted theme. With no theme it matches no faces.
   if (location.pathname !== VISION_PATH && document.fonts?.load) {
     await Promise.allSettled([
+      document.fonts.load('60px "Bosch Intro"'),
       document.fonts.load('18px "Inter Intro"'),
       document.fonts.load('13px "Departure Mono Cue"'),
     ]);

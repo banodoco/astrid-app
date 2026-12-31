@@ -20,6 +20,7 @@ import {
 } from "./astridBridgeProxy";
 import { createRuntimeOperationAdmissionPlugin, createRuntimeOperationProxyOptions, createWorkspaceRuntimeProxyOptions, RUNTIME_TOKEN_FILE_ENV } from "./runtimeProxy";
 import { resolveAstridSource, validateAstridToolCatalog } from "./astridSource";
+import { resolvePomsAlias } from "./pomsSource";
 import {
   createAstridGenerationComposer,
   resolveAstridGenerationComposer,
@@ -206,6 +207,8 @@ export default defineConfig(() => {
     process.env.ASTRID_PUBLIC_CHECKOUT ?? '',
     'ASTRID_PUBLIC_CHECKOUT',
   );
+  // The packs' own browser sources live in banodoco/poms_packs, not in this repository.
+  const pomsAlias = resolvePomsAlias();
   const generationComposerConfig = resolveAstridGenerationComposer(process.env, astridSource?.sourceRoot);
   const generationComposer = generationComposerConfig
     ? createAstridGenerationComposer(generationComposerConfig)
@@ -274,6 +277,7 @@ export default defineConfig(() => {
           path.resolve(__dirname, "../../../.."),
           ...(astridSource ? [astridSource.checkout] : []),
           ...(astridPublicSource ? [astridPublicSource.checkout] : []),
+          pomsAlias,
         ],
       },
     },
@@ -304,6 +308,7 @@ export default defineConfig(() => {
         "@astrid/editor-sdk": path.resolve(__dirname, "../../src/sdk/index.ts"),
         ...(astridSource ? { "@astrid": astridSource.sourceRoot, "@astrid-rendering/shared": path.join(astridSource.sourceRoot, "packs/rendering/shared") } : {}),
         ...(astridPublicSource ? { "@astrid-public": astridPublicSource.sourceRoot } : {}),
+        "@poms": pomsAlias,
         // Sprint 5: deduplicate React / Remotion / @banodoco/* across the
         // linked timeline-composition + timeline-theme-* packages so a
         // single React runtime drives the @remotion/player preview.

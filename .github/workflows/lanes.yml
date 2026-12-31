@@ -50,6 +50,12 @@ jobs:
           ref: ${{ steps.pins.outputs.agent_sha }}
           path: astrid-agent
           token: ${{ secrets.ASTRID_READ_TOKEN || github.token }}
+      # The optional packs, from their own repository: a pack keeps its own browser tests beside itself in
+      # banodoco/poms_packs, which has no JavaScript runner, and this App runs them (`ASTRID_POMS_CHECKOUT`).
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/poms_packs
+          path: poms_packs
       - name: Restore npm cache (C-08)
         id: c08-app-lanes-1
         uses: actions/cache/restore@v4
@@ -80,6 +86,7 @@ jobs:
         env:
           ASTRID_CHECKOUT: ${{ github.workspace }}/astrid-agent
           ASTRID_RUNTIME_CHECKOUT: ${{ github.workspace }}/astrid-runtime
+          ASTRID_POMS_CHECKOUT: ${{ github.workspace }}/poms_packs
         run: npm run test:checkout
       - name: Astrid composition lane
         working-directory: astrid-app

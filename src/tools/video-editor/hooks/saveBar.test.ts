@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalSaveState } from '../commands/localSaveSession.ts';
-import { saveBarInput, type SaveBarSources } from './saveBar.ts';
+import { BOOTSTRAP_TIMED_OUT_COPY, RECOVERY_PIN_MISSING_COPY, RECOVERY_PUBLICATION_MOVED_COPY,
+  saveBarInput, type SaveBarSources } from './saveBar.ts';
 
 const none: SaveBarSources = { local: null, bootstrapFailed: false, recoveryDraft: null, conflictExhausted: false,
   schemaIncompatible: false, watchdogTripped: false, saveError: null };
@@ -23,6 +24,19 @@ describe('saveBarInput: the headline and the action Try again runs come from one
     ['a recovered draft', { recoveryDraft: { updatedAt: '2026-11-18T10:16:00Z' } }, 'recovered', 'You have unsaved changes.', 'draft'],
     ['a draft whose base no longer exists offers only Discard', { recoveryDraft: { updatedAt: '2026-11-18T11:10:00Z', baseGone: true } },
       'refused', 'These changes were made on a version that no longer exists.', 'none'],
+    ['a draft that never recorded its publication pin offers only Discard',
+      { recoveryDraft: { updatedAt: '2026-11-18T11:10:00Z', pinMissing: true } },
+      'refused', RECOVERY_PIN_MISSING_COPY, 'none'],
+    ['a draft authored on a publication this timeline no longer has offers only Discard',
+      { recoveryDraft: { updatedAt: '2026-11-18T11:10:00Z', publicationMoved: true } },
+      'refused', RECOVERY_PUBLICATION_MOVED_COPY, 'none'],
+    ['a save session that timed out while starting',
+      { bootstrapFailed: true, local: local('error', { error: { message: 'Verified timeline head read timed out' } }) },
+      'refused', BOOTSTRAP_TIMED_OUT_COPY, 'restart'],
+    ['a save session that timed out inside the Runtime envelope',
+      { bootstrapFailed: true, local: local('error', { error: {
+        message: "Workspace Runtime is unavailable at http://127.0.0.1:7801: Timeline head read timed out. Start the supported Runtime and retry." } }) },
+      'refused', BOOTSTRAP_TIMED_OUT_COPY, 'restart'],
     ['a failed Try again on a recovered draft shows its reason, not the generic headline',
       { recoveryDraft: { updatedAt: '2026-11-18T11:10:00Z' }, saveError: 'Local document save retained: original verified authoring head is unavailable' },
       'refused', 'original verified authoring head is unavailable', 'draft'],

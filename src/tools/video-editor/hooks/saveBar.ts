@@ -34,7 +34,13 @@ export interface SaveBarSources {
   local: LocalSaveState | null;
   /** The save session failed to start (its owner could not be claimed or recovered). */
   bootstrapFailed: boolean;
-  recoveryDraft: { updatedAt: string; baseGone?: boolean; retainedConflict?: boolean } | null;
+  recoveryDraft: {
+    updatedAt: string; baseGone?: boolean; retainedConflict?: boolean;
+    /** The draft never recorded the publication it was authored on, so its exact base is unprovable. */
+    pinMissing?: boolean;
+    /** The draft recorded a publication this timeline no longer has at that revision. */
+    publicationMoved?: boolean;
+  } | null;
   conflictExhausted: boolean;
   schemaIncompatible: boolean;
   watchdogTripped: boolean;
@@ -46,13 +52,24 @@ const reasonOf = (error: LocalSaveState['error']): string | undefined => error &
   ? text(error.message) : undefined;
 const HELD_ELSEWHERE = 'This timeline has unsaved changes open in another tab.';
 const withoutPrefix = (message: string) => message.replace(/^Local document save retained: /, '');
+/** A draft whose original acceptance pin was never recorded cannot be resent under any later head. */
+export const RECOVERY_PIN_MISSING_COPY = 'These changes were made on a version Astrid can no longer identify, so they cannot be sent back. '
+  + 'They are kept here — copy them out, or discard them to reload the timeline.';
+/** The revision is still there, but the draft was authored on an acceptance of it this timeline no longer has. */
+export const RECOVERY_PUBLICATION_MOVED_COPY = 'These changes were made on a different version of this timeline, so they cannot be sent back. '
+  + 'Reload it to review the current version, or copy these changes out first.';
+/** A read that never answered is a timeout, not a refusal: name it, and keep the restart action. */
+export const BOOTSTRAP_TIMED_OUT_COPY = 'Astrid did not answer in time when starting this save. Try again to start it, or copy your changes out first.';
+const TIMED_OUT = /timed out|timeout|did not answer|did not respond/i;
 
 /** The single function from today's state to the bar. Returns null when everything is saved or in flight. */
 export function saveBarInput(source: SaveBarSources): SaveBarInput | null {
   const { local } = source;
   if (source.bootstrapFailed) {
     const reason = reasonOf(local?.error) ?? 'The save session could not start.';
-    return { kind: 'refused', headline: /already claimed/i.test(reason) ? HELD_ELSEWHERE : reason, action: 'restart' };
+    return { kind: 'refused',
+      headline: /already claimed/i.test(reason) ? HELD_ELSEWHERE : TIMED_OUT.test(reason) ? BOOTSTRAP_TIMED_OUT_COPY : reason,
+      action: 'restart' };
   }
   if (local?.notice) return { kind: 'refused', headline: local.notice, action: 'local' };
   if (source.recoveryDraft?.retainedConflict) {
@@ -86,6 +103,14 @@ export function saveBarInput(source: SaveBarSources): SaveBarInput | null {
   if (source.recoveryDraft?.baseGone) {
     return { kind: 'refused', headline: 'These changes were made on a version that no longer exists.',
       since: source.recoveryDraft.updatedAt, action: 'none' };
+  }
+  // A draft without its original acceptance pin is not a version conflict to
+  // resolve: nothing can re-apply it, and no reload invents the pin.
+  if (source.recoveryDraft?.pinMissing) {
+    return { kind: 'refused', headline: RECOVERY_PIN_MISSING_COPY, since: source.recoveryDraft.updatedAt, action: 'none' };
+  }
+  if (source.recoveryDraft?.publicationMoved) {
+    return { kind: 'refused', headline: RECOVERY_PUBLICATION_MOVED_COPY, since: source.recoveryDraft.updatedAt, action: 'none' };
   }
   // A refusal reason comes before the generic "unsaved changes": a Try again that fails must say why.
   if (source.saveError) return { kind: 'refused', headline: withoutPrefix(source.saveError), action: source.recoveryDraft ? 'draft' : 'pending' };

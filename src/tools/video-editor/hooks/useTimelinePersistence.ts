@@ -219,10 +219,23 @@ function cloneAttemptValue<T>(value: T): T {
   return structuredClone(value);
 }
 
+/**
+ * A save that resolves against its exact recorded base — an at-head publish or
+ * the local document save — records the whole pin with the recovery draft, so a
+ * reload restores exactly the pair it was authored on. A numeric-version
+ * provider has no such base to record. The provider is read at call time, never
+ * captured: a host may attach its at-head save after the first render.
+ */
+function resolvesAgainstRecordedBase(provider: DataProvider): boolean {
+  return Boolean(provider.saveTimelineAtHead
+    || (provider.loadTimelineCommandBasis && provider.commitTimeline && provider.getRecoverableIdentity));
+}
+
 function sameHead(a: TimelineHeadRevision | undefined, b: TimelineHeadRevision | undefined): boolean {
   return a?.projectId === b?.projectId
     && a?.timelineId === b?.timelineId
-    && a?.headRevisionId === b?.headRevisionId;
+    && a?.headRevisionId === b?.headRevisionId
+    && (a?.headPublicationId ?? null) === (b?.headPublicationId ?? null);
 }
 
 /** A restore point never carries an in-flight `uploading-` skeleton: its drop flow has already returned. */
@@ -1189,10 +1202,14 @@ export function useTimelinePersistence({
           if (typeof indexedDB === 'undefined') throw new Error('Durable timeline storage is unavailable.');
           const write = (outboxOwnerId?: string) => saveTimelineDraft(timelineId, draft, draftBaseVersion, {
             ...recoveryMetadata,
-            ...(provider.saveTimelineAtHead ? {
+            ...(resolvesAgainstRecordedBase(provider) ? {
               baseHeadRevisionId: head?.headRevisionId,
               baseHeadProjectId: head?.projectId,
               baseHeadTimelineId: head?.timelineId,
+              // The acceptance pin is part of the base: without it the draft
+              // cannot prove what it was authored on, so it must never be
+              // resent by reading the publication out of a later head.
+              baseHeadPublicationId: head?.headPublicationId,
             } : {}),
             ownerId: draftOwnerId,
             outboxOwnerId,

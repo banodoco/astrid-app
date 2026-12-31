@@ -74,6 +74,21 @@ function sameDraftRecord(a: TimelineDraftRecord | null | undefined, b: TimelineD
   return canonicalJsonStringify(a) === canonicalJsonStringify(b);
 }
 
+/**
+ * Whether `record` is still the draft `offered`, after its provider corrected the head marker inside it to the base the
+ * draft itself records (`reconcileTimelineDraftHeadMarker`). A shot popup does that while it loads, which can be after
+ * the draft was offered. Any other difference is a different draft.
+ */
+function isOfferedDraftWithHeadMarkerCorrected(record: TimelineDraftRecord, offered: TimelineDraftRecord): boolean {
+  const config = record.draft.config as TimelineConfig | undefined;
+  const offeredConfig = offered.draft.config as TimelineConfig | undefined;
+  const marker = (config?.app?.canonicalComposition as { headRevisionId?: unknown } | undefined)?.headRevisionId;
+  return config !== undefined && offeredConfig !== undefined
+    && typeof marker === 'string' && marker === record.baseHeadRevisionId
+    && sameDraftRecord({ ...record, draft: { ...record.draft, config: configWithoutCanonicalHeadStamp(config) } },
+      { ...offered, draft: { ...offered.draft, config: configWithoutCanonicalHeadStamp(offeredConfig) } });
+}
+
 /** The reason to show for a local save that was rejected or removed from the queue, or null. */
 function localSaveNotice(state: LocalSaveState | null): string | null {
   if (!state) return null;
@@ -926,7 +941,7 @@ export function useTimelineSave(
       // this session's outbox owner is not proof: a later claim can record it too.
       const offered = offeredRecoverySnapshotRef.current;
       if (offered && !sameDraftRecord(record, offered)) {
-        if (!persistence.wroteRecoveryDraft(record)) {
+        if (!persistence.wroteRecoveryDraft(record) && !isOfferedDraftWithHeadMarkerCorrected(record, offered)) {
           setRecoveryActionRefused(true);
           return;
         }

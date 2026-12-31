@@ -444,11 +444,19 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       const wasPlaying = player.isPlaying() && playbackIntentRef.current !== 'paused';
       if (wasPlaying) {
         player.pause();
-      } else if (!player.isPlaying() && frame !== player.getCurrentFrame()) {
-        // Paused: keep the last picture up until the sought frame decodes (#1262).
-        holdForPausedSeek(frame);
       }
-      player.seekTo(frame);
+      // A paused player already showing the frame that was asked for has nothing to
+      // redraw: the seek below re-commits the composition and re-paints the picture
+      // that is already up. A click on the ruler under the playhead, and a step
+      // clamped at the frame it is already on, both land here — one seek per frame
+      // is enough.
+      if (wasPlaying || frame !== player.getCurrentFrame()) {
+        if (!wasPlaying) {
+          // Paused: keep the last picture up until the sought frame decodes (#1262).
+          holdForPausedSeek(frame);
+        }
+        player.seekTo(frame);
+      }
       if (wasPlaying && frame < lastFrame && playbackIntentRef.current !== 'paused') {
         player.play();
       }

@@ -12,10 +12,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExtensionDiagnostic, AstridExtension } from '@astrid/editor-sdk';
 import type { ExtensionStateRepository } from '@/tools/video-editor/runtime/extensionStateRepository';
-import { isSameLifecycleRevision } from '@/tools/video-editor/runtime/extensionLifecycle';
+import { isSameLifecycleRevision, releaseAdmittedExtensionAssets } from '@/tools/video-editor/runtime/extensionLifecycle';
 import {
   createExtensionLoader,
-  releaseAdmittedExtensionAssets,
   type ExtensionLoader,
   type ExtensionLoaderLoadResult,
   type DirectExtensionInput,

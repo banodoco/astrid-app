@@ -20,7 +20,7 @@ import type {
   DependencyPosture,
 } from '@astrid/editor-sdk';
 import { defineExtension } from '@astrid/editor-sdk';
-import { stampAdmittedLifecycleIdentity } from '@/tools/video-editor/runtime/extensionLifecycle';
+import { bindAdmittedExtensionAssets, stampAdmittedLifecycleIdentity } from '@/tools/video-editor/runtime/extensionLifecycle';
 import type {
   ExtensionPackRecord,
   ExtensionStateRepository,
@@ -52,11 +52,6 @@ import {
   SHARED_SPECIFIERS, SHA256, SharedModulesError, assertHostSharedModules, canonical, importRuntimeModule,
   isRecord as record,
 } from '@/tools/video-editor/runtime/runtimeModuleImport';
-
-const moduleLeases = new WeakMap<AstridExtension, () => void>();
-export function releaseAdmittedExtensionAssets(extension: AstridExtension): void {
-  moduleLeases.get(extension)?.();
-}
 
 /**
  * The local descriptor is only a carrier. Live Runtime inventory grants admission;
@@ -214,7 +209,7 @@ async function importAdmittedExtension(
       } };
     } catch (error) { releaseLease(); throw error; }
   } } as AstridExtension;
-  moduleLeases.set(retained, releaseLease);
+  bindAdmittedExtensionAssets(retained, releaseLease);
   // The lifecycle host reconciles this revision by what the Runtime admitted, not by the identity of the module object.
   stampAdmittedLifecycleIdentity(retained, {
     extensionId: pack.metadata.extensionId,

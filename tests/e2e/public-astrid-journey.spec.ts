@@ -3634,7 +3634,7 @@ test('only the changing phrases dissolve, even when the audience switch is inter
       player.currentTime = Number(player.effect!.getTiming().duration) / 2;
       return getComputedStyle(part).maskImage !== 'none';
     });
-    const shared = copy.querySelector('.astrid-subtitle-tail')!.getAnimations({ subtree: true }).length;
+    const shared = copy.querySelector('.astrid-subtitle-shared')!.getAnimations({ subtree: true }).length;
     button.click();
     return { dissolving, shared };
   });
@@ -3664,8 +3664,9 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   const title = page.locator('.astrid-hero-subtitle');
   await expect(page.locator('.astrid-audience-switch')).toBeHidden();
   const before = await title.boundingBox();
-  const tail = title.locator('.astrid-subtitle-tail');
-  const initialTail = await tail.boundingBox();
+  const cta = page.locator('.j-sheet .astrid-hero-cta');
+  const initialCTA = await cta.boundingBox();
+  expect(initialCTA).not.toBeNull();
   await phrase.focus();
   await page.keyboard.press('Enter');
   await expect(state).toHaveAttribute('data-audience', 'agent');
@@ -3674,7 +3675,7 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     const start = performance.now();
     while (performance.now() - start < 3000) {
       const article = document.querySelector<HTMLElement>('article[data-layout-moving]');
-      const sentence = document.querySelector('.astrid-subtitle-tail')!;
+      const sentence = document.querySelector('.astrid-subtitle-shared')!;
       const opacity = Number(getComputedStyle(sentence).opacity);
       const buttons = [...document.querySelectorAll('.astrid-callouts > article[data-compact]')].map(
         (card) => {
@@ -3719,13 +3720,13 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   ).toEqual([]);
   await expect(phrase).toBeFocused();
   await expect(phrase).toHaveText('video editor');
-  expect(await tail.boundingBox()).toEqual(initialTail);
+  expect(await cta.boundingBox()).toEqual(initialCTA);
   expect(await title.boundingBox()).toEqual(before);
   await page.keyboard.press('Space');
   await expect(state).toHaveAttribute('data-audience', 'app');
   await expect(phrase).toBeFocused();
   await expect(phrase).toHaveText('creative agent');
-  expect(await tail.boundingBox()).toEqual(initialTail);
+  expect(await cta.boundingBox()).toEqual(initialCTA);
   await expect(state).not.toHaveAttribute('data-phone-fold', '');
   await expect(page.locator('.astrid-callout-outgoing')).toHaveCount(0);
 
@@ -4095,9 +4096,9 @@ test.describe('phone toolbar', () => {
       };
     });
     const initial = await geometry();
-    // Simulate the shared description wrapping further with different fonts.
+    // Simulate the opening sentence wrapping further with different fonts.
     const wrap = await page.addStyleTag({ content: `
-      .j-sheet .astrid-subtitle-tail::after {
+      .j-sheet .astrid-hero-subtitle::after {
         content: ""; display: block; height: 2lh;
       }
     ` });

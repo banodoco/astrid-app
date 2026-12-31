@@ -17,7 +17,7 @@ const pixelFrames = [
 
 export function HeroSubtitle({ audience, phone, reducedMotion, onSwitch }: Props) {
   const [shown, setShown] = useState(audience);
-  const intro = useRef<HTMLSpanElement>(null);
+  const intro = useRef<HTMLParagraphElement>(null);
   const shared = useRef<HTMLSpanElement>(null);
   const previousLeft = useRef<number | null>(null);
   const app = shown === 'app';
@@ -63,23 +63,20 @@ export function HeroSubtitle({ audience, phone, reducedMotion, onSwitch }: Props
 
   return (
     <div className={phone ? 'astrid-mobile-hero-subtitles' : undefined}>
-      <p className="astrid-hero-subtitle">
-        <span className="astrid-subtitle-intro" ref={intro}>
-          <span className="astrid-subtitle-clause">
-            A <span data-pixels="subject">{app ? 'video editor' : 'creative agent'}</span>{' '}
-            <span className="astrid-subtitle-shared" ref={shared}>for open models,</span>
-          </span>{' '}
-          <span className="astrid-subtitle-clause" data-pixels="ending">
-            {app ? 'powered by a' : 'built into a'}{' '}
-            <button
-              type="button"
-              className="astrid-audience-phrase"
-              onClick={() => onSwitch(audience === 'app' ? 'agent' : 'app')}
-              aria-label={audience === 'app' ? 'Switch to Agent' : 'Switch to App'}
-            ><em>{app ? 'creative agent' : 'video editor'}</em></button>.
-          </span>
+      <p className="astrid-hero-subtitle" ref={intro}>
+        <span className="astrid-subtitle-clause">
+          A <span data-pixels="subject">{app ? 'video editor' : 'creative agent'}</span>{' '}
+          <span className="astrid-subtitle-shared" ref={shared}>for open models,</span>
         </span>{' '}
-        <span className="astrid-subtitle-tail">Generate and edit shots, then build and share your own tools.</span>
+        <span className="astrid-subtitle-clause" data-pixels="ending">
+          {app ? 'powered by a' : 'built into a'}{' '}
+          <button
+            type="button"
+            className="astrid-audience-phrase"
+            onClick={() => onSwitch(audience === 'app' ? 'agent' : 'app')}
+            aria-label={audience === 'app' ? 'Switch to Agent' : 'Switch to App'}
+          ><em>{app ? 'creative agent' : 'video editor'}</em></button>.
+        </span>
       </p>
     </div>
   );

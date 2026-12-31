@@ -211,20 +211,22 @@
   line-height: .99;
 }
 .astrid-hero-detail { max-width: 296px; }
-.astrid-hero-subtitle { max-width: 296px; margin: 0 0 22px; color: #33312c; font-size: 18px; line-height: 1.4; }
-.astrid-subtitle-intro, .astrid-subtitle-tail {
-  display: block;
+.astrid-hero-subtitle {
+  max-width: 296px;
+  margin: 0 0 22px;
+  color: #33312c;
+  font-size: 18px;
+  line-height: 1.4;
   text-wrap: balance;
 }
 /* Keep the comma as the natural break. Only a tablet with room for
    both clauses places them side by side. */
 .astrid-subtitle-clause { display: block; }
-.astrid-subtitle-tail { margin-top: .25em; }
 .astrid-subtitle-shared,
-.astrid-subtitle-intro [data-pixels="subject"] {
+.astrid-hero-subtitle [data-pixels="subject"] {
   display: inline-block;
 }
-.astrid-subtitle-intro [data-pixels] {
+.astrid-hero-subtitle [data-pixels] {
   --subtitle-pixels: url('./subtitle-pixels.svg?inline');
   mask-size: auto 900%;
   mask-repeat: repeat-x;

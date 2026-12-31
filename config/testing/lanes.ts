@@ -20,6 +20,8 @@ export const CHECKOUT_LANE = [
   // Installs an ordinary source renderer pack and proves a canonical save,
   // mixed world export, and the real editor copy action against that same host.
   'src/tools/video-editor/compositions/RendererPack.integration.test.ts',
+  // Saves an App clip delete through a real Runtime and Agent provider.
+  'src/tools/video-editor/hooks/bareClipDelete.integration.test.ts',
 ];
 
 /**

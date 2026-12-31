@@ -544,6 +544,37 @@ describe('RuntimeDataProvider', () => {
     expect(fixture.read()).toEqual(before);
   });
 
+  it('refuses an oversized head save before it is sent, and the next edit on that head is not held behind it', async () => {
+    const fixture = runtimeFixture();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport: publicTimelineTransport(fixture) });
+    const { config, head } = await provider.loadTimeline(TIMELINE_ID);
+    const posts = () => fixture.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/composition-revisions'));
+    // 700,000 characters fit the limit; their 1.4 MB of UTF-8 do not.
+    const oversized = { ...config, app: { note: '\u00e9'.repeat(700_000) } };
+
+    const error = await provider.saveTimelineAtHead(TIMELINE_ID, oversized, head!).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(TimelineSaveError);
+    expect((error as Error).message).toMatch(/^This change is too large to save\. The limit is 1048576 bytes and it needs 1\d{6}\.$/);
+    expect(posts()).toHaveLength(0);
+
+    // The small edit reaches the Runtime, which answers for itself; it is not blocked by the refused one.
+    const next = await provider.saveTimelineAtHead(TIMELINE_ID, config, head!).catch((thrown: unknown) => thrown);
+    expect((next as Error).message).toContain('retired_route');
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('a head save the Runtime answers 413 is refused alone and does not hold the next edit', async () => {
+    const fixture = runtimeFixture();
+    let refusals = 0;
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport: publicTimelineTransport(fixture, async (...args) => {
+      if (args[0] !== 'POST' || !args[1].endsWith('/composition-revisions') || refusals++) return fixture.transport(...args);
+      return { status: 413, headers: {}, body: json({ code: 'payload_too_large', message: 'request body exceeds 1048576 byte limit', details: { limit_bytes: 1_048_576 } }) };
+    }) });
+    const { config, head } = await provider.loadTimeline(TIMELINE_ID);
+    await expect(provider.saveTimelineAtHead(TIMELINE_ID, { ...config, app: { note: 'a' } }, head!)).rejects.toBeInstanceOf(TimelineSaveError);
+    await expect(provider.saveTimelineAtHead(TIMELINE_ID, config, head!)).rejects.toThrow('retired_route');
+  });
+
   it('fails closed when the canonical base has contradictory clip copies', async () => {
     const fixture = runtimeFixture({
       initialClips: [{ id: 'canonical', at: 0, track: 'V1', clipType: 'media' }],

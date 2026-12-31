@@ -716,6 +716,21 @@ export type RuntimeCommitFailureKind =
   /** Any other 4xx except 408/409/429: a permanent refusal of the exact request. */
   | 'rejected_request';
 
+/** The Runtime's limit for one timeline write body (runtime_protocol/server.py TIMELINE_BODY_BYTES). */
+export const TIMELINE_BODY_BYTES = 1_048_576;
+
+/**
+ * The refusal the Runtime would answer for this exact serialized body, or undefined when it fits. Ask it only about a
+ * request that was never sent: the size of one that was says nothing about what the Runtime did with it.
+ */
+export function oversizedTimelineBody(body: string): ApiError | undefined {
+  // UTF-8 needs one to three bytes per UTF-16 unit, so most bodies are settled without encoding them.
+  if (body.length * 3 <= TIMELINE_BODY_BYTES) return undefined;
+  const size = new TextEncoder().encode(body).byteLength;
+  return size <= TIMELINE_BODY_BYTES ? undefined : new ApiError(413, 'payload_too_large',
+    `request body exceeds ${TIMELINE_BODY_BYTES} byte limit`, '', { limit_bytes: TIMELINE_BODY_BYTES, size_bytes: size });
+}
+
 /** Classify commit failures from the typed Runtime status/reason fields. */
 export function classifyRuntimeCommitFailure(error: unknown): RuntimeCommitFailureKind {
   if (!(error instanceof ApiError)) return 'unknown';

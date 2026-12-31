@@ -111,6 +111,8 @@ export interface ClaimedOutbox {
     build: OutboxRequestBuilder,
     transmit: (request: OutboxRequest) => Promise<OutboxOutcome>,
     assertCurrent?: () => void,
+    /** Refuses a request built just now, before anything is sent. Never asked about a stored request, whose outcome only the Runtime knows. */
+    refuse?: (request: OutboxRequest) => OutboxJson | undefined,
   ): Promise<OutboxRecord>;
 }
 
@@ -174,6 +176,18 @@ function placementFor(record: OutboxRecord, id: string): OutboxPlacementContinua
   const continuation = record.placementContinuations?.find((item) => item.id === id);
   if (!continuation) throw new Error('Unknown placement continuation');
   return continuation;
+}
+
+/** Settle the pending prefix as refused and mark everything that depends on it. */
+function rejectPrefix(record: OutboxRecord, pending: NonNullable<OutboxRecord['pending']>, error: OutboxJson) {
+  pending.outcome = { kind: 'rejected', error };
+  const rejected = new Set([pending.intentId]);
+  for (const intent of record.intents) {
+    if (rejected.has(intent.id) || ('after' in intent.basis && rejected.has(intent.basis.after))) {
+      intent.conflict = error;
+      rejected.add(intent.id);
+    }
+  }
 }
 
 function cancelPlacements(record: OutboxRecord, intentIds: string[]) {
@@ -544,7 +558,7 @@ export function createCommitOutbox(options: {
             capturing.delete(id);
           }
         },
-        async dispatch(build, transmit, assertCurrent) {
+        async dispatch(build, transmit, assertCurrent, refuse) {
           if (dispatching) throw new Error('Outbox request is already being transmitted');
           dispatching = true;
           try {
@@ -564,8 +578,11 @@ export function createCommitOutbox(options: {
                 intentId: intent.id,
                 request: { method: built.method, path: built.path, body: JSON.stringify(built.body), key: crypto.randomUUID() },
               };
+              const refusal = refuse?.(record.pending.request);
+              if (refusal !== undefined) rejectPrefix(record, record.pending, detached(refusal));
               return detached(record.pending);
             });
+            if (pending.outcome?.kind === 'rejected') return await access('readonly', detached);
             // The reservation's transaction has completed before any network callback.
             assertActive();
             assertCurrent?.();
@@ -597,18 +614,8 @@ export function createCommitOutbox(options: {
                 if (next && 'after' in next.basis && next.basis.after === pending.intentId) {
                   next.readyBase = outcome.head;
                 }
-              } else {
-                record.pending.outcome = outcome;
-                if (outcome.kind === 'rejected') {
-                  const rejected = new Set([pending.intentId]);
-                  for (const intent of record.intents) {
-                    if (rejected.has(intent.id) || ('after' in intent.basis && rejected.has(intent.basis.after))) {
-                      intent.conflict = outcome.error;
-                      rejected.add(intent.id);
-                    }
-                  }
-                }
-              }
+              } else if (outcome.kind === 'rejected') rejectPrefix(record, record.pending, outcome.error);
+              else record.pending.outcome = outcome;
               return detached(record);
             });
           } finally {

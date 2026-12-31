@@ -1,6 +1,6 @@
 import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
-import { classifyRuntimeCommitFailure, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
+import { classifyRuntimeCommitFailure, oversizedTimelineBody, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
 import { isTimelineVersionConflictError, TimelineSaveError, type TimelineCommandBasis, type TimelineCommitResult, type TimelineSaveFailure } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
@@ -9,6 +9,7 @@ import {
   createCommitOutbox,
   toOutboxJson,
   type ClaimedOutbox,
+  type OutboxHead,
   type OutboxJson,
   type OutboxIntent,
   type OutboxRecord,
@@ -16,10 +17,11 @@ import {
 } from './commitOutbox.ts';
 
 /**
- * A new edit was declined because earlier retained saves are still unresolved or replaying. It never entered
- * the queue, so the caller undoes it on screen and says why. Plan 18 CC-5 deletes the declines: a new edit then
- * queues behind the retained ones. (Awaiting the replay here is not enough: the edit was authored on the
- * handoff's chain, which only a flush re-bases, so it would fail the same-document check once the replay ends.)
+ * A new edit was declined: earlier retained saves are still unresolved or replaying, or its own request could never
+ * be sent (over the Runtime's body limit). It never entered the queue, so the caller undoes it on screen and says why.
+ * Plan 18 CC-5 deletes the first kind: a new edit then queues behind the retained ones. (Awaiting the replay here is
+ * not enough: the edit was authored on the handoff's chain, which only a flush re-bases, so it would fail the
+ * same-document check once the replay ends.)
  */
 export class LocalSaveDeclined extends Error {}
 
@@ -115,14 +117,18 @@ export function isPermanentLocalSaveRejection(state: LocalSaveState | null | und
     && PERMANENT_REJECTION_KINDS.has(rejectionKind(state.error) ?? '');
 }
 
+function tooLargeReason(error: unknown): string {
+  const details = error instanceof ApiError ? error.details : undefined;
+  const bytes = details?.limit_bytes ?? details?.max_bytes;
+  const needed = typeof details?.size_bytes === 'number' ? ` and it needs ${details.size_bytes}` : '';
+  const limit = typeof bytes === 'number' ? ` The limit is ${bytes} bytes${needed}.`
+    : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
+  return `This change is too large to save.${limit}`;
+}
+
 /** User-facing reason for a permanent rejection; undefined keeps the raw error message. */
 function permanentRejectionMessage(kind: RuntimeCommitFailureKind, error: unknown): string | undefined {
-  if (kind === 'too_large') {
-    const details = error instanceof ApiError ? error.details : undefined;
-    const limit = typeof details?.max_bytes === 'number' ? ` The limit is ${details.max_bytes} bytes.`
-      : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
-    return `This change is too large to save.${limit} Your changes are kept here but have not been saved.`;
-  }
+  if (kind === 'too_large') return `${tooLargeReason(error)} Your changes are kept here but have not been saved.`;
   if (kind === 'unsupported_route') return 'This version of Astrid does not support this save. Your changes are kept but not saved until Astrid is updated.';
   if (kind === 'rejected_request' || kind === 'refused') return `${errorMessage(error)}. Your changes are kept but not saved.`;
   if (kind === 'validation') return `The Runtime rejected this change as invalid: ${errorMessage(error)}. Your changes are kept here but have not been saved.`;
@@ -179,6 +185,12 @@ export function storedSaveFailure(error: OutboxJson | undefined): TimelineSaveFa
 function retryableReasonMessage(error: unknown): string | undefined {
   return isHeadBusyRefusal(error) ? HEAD_BUSY_COPY : undefined;
 }
+/** The outbox error for a failed send or a request refused before it: one shape for both. */
+function failureError(kind: RuntimeCommitFailureKind, message: string, error: unknown): OutboxJson {
+  return toOutboxJson({ kind, message,
+    ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) });
+}
+
 const dtoGap = { code: 'commit_contract_unavailable',
   message: 'Local edit retained. Saving this edit requires the generated v2 doc.patch contract.' };
 
@@ -203,6 +215,29 @@ function isSingleTrackLabelDraft(record: OutboxRecord): boolean {
     && path.length === 4 && path[0] === 'config' && path[1] === 'tracks'
     && typeof path[2] === 'string' && path[2].startsWith('id:') && path[3] === 'label'
     && typeof change.value === 'string';
+}
+
+/** The exact wire request for one stored intent on `head`. Only the base pair advances: original operands, reads, step
+ * IDs and allocated entity IDs come directly from the persisted intent. */
+function commitRequest(scope: OutboxScope, original: StoredSave, intentId: string, head: OutboxHead): CommitRequest {
+  const patch = original.documentIntent as Record<string, OutboxJson> | undefined;
+  const commands: CommitRequest['commands'] = original.commands ?? [{ schema_version: 1,
+    op: 'doc.patch', version: '1', select: null, created: patch!.created as string[], args: { changes: patch!.changes } }];
+  const metadata = patch ? { steps: [{ ...patch.step as Record<string, OutboxJson>,
+    command_ordinals: [0], patch: patch.changes }],
+    merge: patch.merge ?? (patch.reads === undefined ? 'atomic' : 'fields'),
+    ...(patch.reads === undefined ? {} : { reads: patch.reads }) }
+    : { steps: original.steps ?? [{ id: intentId, label: original.label, intent: original.label, tags: [],
+      command_ordinals: commands.map((_, index) => index), patch: [] }], merge: 'fields',
+      ...(original.reads === undefined ? {} : { reads: original.reads }) };
+  const request: CommitRequest = { api_version: 1, project_id: scope.projectId, timeline_id: scope.timelineId,
+    base_revision_id: head.revisionId, base_publication_id: head.publicationId,
+    commands, source: { via: 'app' } };
+  Object.assign(request, { label: original.label, dry_run: false });
+  if (original.rationale !== undefined) request.rationale = original.rationale;
+  if (original.group_id !== undefined) request.group_id = original.group_id;
+  if (supportsFullV2Commit()) Object.assign(request, metadata);
+  return request;
 }
 
 /** One existing durable owner; commands and guards are never recaptured after an ACK. */
@@ -396,31 +431,9 @@ export async function createLocalSaveSession(options: Options) {
         if (epoch !== discardEpoch) return;
         publish('saving');
         const acceptedId = record.accepted?.intentId;
-        record = await box.dispatch((intent, head) => {
-          const original = saveOf(intent.payload);
-          const patch = original.documentIntent as Record<string, OutboxJson> | undefined;
-          const commands: CommitRequest['commands'] = original.commands ?? [{ schema_version: 1,
-            op: 'doc.patch', version: '1', select: null, created: patch!.created as string[], args: { changes: patch!.changes } }];
-          // Only the base pair advances. Original operands, reads, step IDs and
-          // allocated entity IDs come directly from the persisted intent.
-          const metadata = patch ? { steps: [{ ...patch.step as Record<string, OutboxJson>,
-            command_ordinals: [0], patch: patch.changes }],
-            merge: patch.merge ?? (patch.reads === undefined ? 'atomic' : 'fields'),
-            ...(patch.reads === undefined ? {} : { reads: patch.reads }) }
-            : { steps: original.steps ?? [{ id: intent.id, label: original.label, intent: original.label, tags: [],
-              command_ordinals: commands.map((_, index) => index), patch: [] }], merge: 'fields',
-              ...(original.reads === undefined ? {} : { reads: original.reads }) };
-          const request: CommitRequest = { api_version: 1, project_id: options.scope.projectId, timeline_id: options.scope.timelineId,
-            base_revision_id: head.revisionId, base_publication_id: head.publicationId,
-            commands, source: { via: 'app' } };
-          Object.assign(request, { label: original.label, dry_run: false });
-          if (original.rationale !== undefined) request.rationale = original.rationale;
-          if (original.group_id !== undefined) request.group_id = original.group_id;
-          if (fullV2) Object.assign(request, metadata);
-          return { method: 'POST',
-            path: `/v1/projects/${encodeURIComponent(options.scope.projectId)}/timelines/${encodeURIComponent(options.scope.timelineId)}/commit`,
-            body: toOutboxJson(request) };
-        }, async (request) => {
+        record = await box.dispatch((intent, head) => ({ method: 'POST',
+          path: `/v1/projects/${encodeURIComponent(options.scope.projectId)}/timelines/${encodeURIComponent(options.scope.timelineId)}/commit`,
+          body: toOutboxJson(commitRequest(options.scope, saveOf(intent.payload), intent.id, head)) }), async (request) => {
           if (closed) return { kind: 'retry', error: { message: 'Editor closed; exact request retained' } };
           try {
             const result = await options.send(JSON.parse(request.body) as CommitRequest, request.key);
@@ -432,11 +445,13 @@ export async function createLocalSaveSession(options: Options) {
             // only its reason is presented in the person's terms.
             const retryable = kind === 'unknown' || kind === 'storage';
             return { kind: retryable ? 'retry' : 'rejected',
-              error: toOutboxJson({ kind,
-                message: (retryable ? retryableReasonMessage(error) : undefined)
-                  ?? permanentRejectionMessage(kind, error) ?? errorMessage(error),
-                ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) }) };
+              error: failureError(kind, (retryable ? retryableReasonMessage(error) : undefined)
+                ?? permanentRejectionMessage(kind, error) ?? errorMessage(error), error) };
           }
+        }, undefined, (request) => {
+          // An intent stored by an older build, or one whose base grew: it was never sent, so its size decides.
+          const tooLarge = oversizedTimelineBody(request.body);
+          return tooLarge && failureError('too_large', permanentRejectionMessage('too_large', tooLarge)!, tooLarge);
         });
         if (closed) return;
         if (record.accepted && record.accepted.intentId !== acceptedId) {
@@ -528,6 +543,12 @@ export async function createLocalSaveSession(options: Options) {
       ...(documentIntent ? { documentIntent } : {}) }) as unknown as StoredSave;
     if (!save.label.trim() || (save.commands && !save.commands.length)) throw new Error('Local save requires a label and nonempty commands');
     if (!same(save.before, document)) throw new Error('Local save must follow the actual authored local document');
+    // Refused before it enters the queue, where it could never be sent and would hold every later edit behind it.
+    // The intent has no ID yet and a dependent's base is not known: stand-ins of the same length, and dispatch
+    // measures the exact bytes again before the first send.
+    const tooLarge = save.commands || save.documentIntent
+      ? oversizedTimelineBody(JSON.stringify(commitRequest(options.scope, save, crypto.randomUUID(), basis.head))) : undefined;
+    if (tooLarge) throw new LocalSaveDeclined(tooLargeReason(tooLarge));
     document = clone(save.after);
     generation++;
     if (!retaining) publish('dirty');

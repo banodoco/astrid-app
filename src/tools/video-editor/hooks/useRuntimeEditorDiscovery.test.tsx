@@ -28,6 +28,17 @@ function wrapper() {
     <QueryClientProvider client={q}>{children}</QueryClientProvider>
   );
 }
+/** Two named timelines with explicit heads, so edit times never read a head payload. */
+const catalog = (names: [string, string] = ["Main", "Cut"]) => [
+  { project_id: "a", timeline_id: "main", name: names[0], head_revision_id: "rev-main-1", head_publication_id: "pub-main-1" },
+  { project_id: "a", timeline_id: "cut", name: names[1], head_revision_id: "rev-cut-1", head_publication_id: "pub-cut-1" },
+];
+/** Let discovery, then the per-timeline edit-time reads it mounts, settle. */
+async function settleDiscovery() {
+  for (let round = 0; round < 4; round += 1) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  }
+}
 afterEach(() => vi.restoreAllMocks());
 beforeAll(() => {
   if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = vi.fn();
@@ -302,5 +313,72 @@ describe("native Runtime discovery", () => {
     );
     await waitFor(() => expect(h.result.current.timelinesQuery.data?.[0].name).toBe("Recovered Main Name"));
     expect(chooseRuntimeTimeline(selected, h.result.current.timelinesQuery.data ?? [])?.timeline_id).toBe("main-id");
+  });
+  it("keeps unchanged timelines cached across three catalog ticks, so no revision list is re-read", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AstridRuntimeClient.prototype, "listProjects").mockResolvedValue([project("a")]);
+    const read = vi.spyOn(AstridRuntimeClient.prototype, "listTimelines").mockResolvedValue(catalog());
+    // latestTimelineEditAt is the only call site of the revision list.
+    const edits = vi.spyOn(AstridRuntimeClient.prototype, "latestTimelineEditAt")
+      .mockResolvedValue("2026-01-01T00:00:00Z");
+    const hook = renderHook(() => useRuntimeEditorDiscovery({ enabled: true, projectId: "a", open: false }), { wrapper: wrapper() });
+    try {
+      await settleDiscovery();
+      expect(hook.result.current.timelineEditQueries.map((query) => query.data)).toEqual([
+        "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z",
+      ]);
+      expect(edits.mock.calls).toEqual([["a", "main"], ["a", "cut"]]);
+      const catalogReads = read.mock.calls.length;
+      for (let tick = 0; tick < 3; tick += 1) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      }
+      // The six-second catalog refresh really ran three more times ...
+      expect(read.mock.calls.length).toBe(catalogReads + 3);
+      // ... and read no revision history at all, because nothing changed.
+      expect(edits).toHaveBeenCalledTimes(2);
+    } finally { hook.unmount(); vi.useRealTimers(); }
+  });
+  it("shows a renamed timeline from the catalog tick without re-reading its revision history", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AstridRuntimeClient.prototype, "listProjects").mockResolvedValue([project("a")]);
+    const read = vi.spyOn(AstridRuntimeClient.prototype, "listTimelines").mockResolvedValue(catalog(["Before", "Cut"]));
+    const edits = vi.spyOn(AstridRuntimeClient.prototype, "latestTimelineEditAt")
+      .mockResolvedValue("2026-01-01T00:00:00Z");
+    const hook = renderHook(() => useRuntimeEditorDiscovery({ enabled: true, projectId: "a", open: false }), { wrapper: wrapper() });
+    try {
+      await settleDiscovery();
+      expect(hook.result.current.timelinesQuery.data?.map((timeline) => timeline.name)).toEqual(["Before", "Cut"]);
+      read.mockResolvedValue(catalog(["After", "Cut"]));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(hook.result.current.timelinesQuery.data?.map((timeline) => timeline.name)).toEqual(["After", "Cut"]);
+      expect(edits).toHaveBeenCalledTimes(2);
+    } finally { hook.unmount(); vi.useRealTimers(); }
+  });
+  it("refreshes only the timeline whose head changed and leaves the other cached", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AstridRuntimeClient.prototype, "listProjects").mockResolvedValue([project("a")]);
+    const read = vi.spyOn(AstridRuntimeClient.prototype, "listTimelines").mockResolvedValue(catalog());
+    const edits = vi.spyOn(AstridRuntimeClient.prototype, "latestTimelineEditAt")
+      .mockResolvedValueOnce("2026-01-01T00:00:00Z")
+      .mockResolvedValueOnce("2026-01-02T00:00:00Z")
+      .mockResolvedValue("2026-03-03T00:00:00Z");
+    const hook = renderHook(() => useRuntimeEditorDiscovery({ enabled: true, projectId: "a", open: false }), { wrapper: wrapper() });
+    try {
+      await settleDiscovery();
+      const unchanged = hook.result.current.timelineEditQueries[0].dataUpdatedAt;
+      expect(hook.result.current.timelineEditQueries.map((query) => query.data)).toEqual([
+        "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z",
+      ]);
+      read.mockResolvedValue([
+        catalog()[0],
+        { project_id: "a", timeline_id: "cut", name: "Cut", head_revision_id: "rev-cut-2", head_publication_id: "pub-cut-2" },
+      ]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      await settleDiscovery();
+      expect(edits.mock.calls).toEqual([["a", "main"], ["a", "cut"], ["a", "cut"]]);
+      expect(hook.result.current.timelineEditQueries[0].data).toBe("2026-01-01T00:00:00Z");
+      expect(hook.result.current.timelineEditQueries[0].dataUpdatedAt).toBe(unchanged);
+      expect(hook.result.current.timelineEditQueries[1].data).toBe("2026-03-03T00:00:00Z");
+    } finally { hook.unmount(); vi.useRealTimers(); }
   });
 });

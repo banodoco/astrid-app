@@ -780,7 +780,7 @@ test('the Agent timeline stays solid until the gallery slides behind it on the w
         if (root.getAttribute('data-journey') !== '1') return;
         const slide = motion(gallery, 'translate');
         const dim = motion(strip, 'opacity');
-        if (!slide || !dim) return;
+        if (typeof slide?.endTime !== 'number' || typeof dim?.delay !== 'number') return;
         observer.disconnect();
         clearTimeout(timeout);
         resolve({ dock: slide.endTime, fade: dim.delay });
@@ -3991,6 +3991,44 @@ test('phone notes show previews without shifting the chat, composer or close but
 test.describe('phone toolbar', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+  async function phoneInsets(page: Page, browserName: string, source: 'bottom' | 'bottomMax') {
+    const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+    if (cdp) {
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {
+        bottom: source === 'bottom' ? 34 : 0,
+        bottomMax: source === 'bottomMax' ? 34 : 0,
+      } });
+    } else {
+      // WebKit exposes no native inset override. Supply the two browser
+      // measurements before the app mounts, leaving the held values,
+      // layout and resize listeners under the site's control.
+      await page.addInitScript(() => {
+        document.addEventListener('readystatechange', () => {
+          const style = document.createElement('style');
+          style.textContent = `
+            .astrid-public-site[data-journey] {
+              --j-browser-inset: var(--test-inset, 34px) !important;
+              --j-browser-svh: var(--test-svh, 1svh) !important;
+            }`;
+          document.head.append(style);
+        }, { once: true });
+      });
+    }
+    return {
+      async clear() {
+        if (cdp) await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0, bottomMax: 0 } });
+        else await page.evaluate(() => document.documentElement.style.setProperty('--test-inset', '0px'));
+        await expect(page.locator(main)).toHaveCSS('--j-browser-inset', '0px');
+      },
+      async reviseToolbar(difference: number) {
+        if (cdp) await cdp.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference });
+        else await page.evaluate(delta => {
+          document.documentElement.style.setProperty('--test-svh', `calc(1svh - ${delta / 100}px)`);
+        }, difference);
+      },
+    };
+  }
+
   test('the progress line follows a rewrapped footer through a chapter return', async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 654 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -4037,7 +4075,7 @@ test.describe('phone toolbar', () => {
       expect(Math.abs(frame.arrow - initial.arrow)).toBeLessThan(1);
       if (chapter === '1') expect(frame.clearance).toBeGreaterThan(7);
     }
-    await wrap.evaluate(style => style.remove());
+    await wrap.evaluate(style => style.parentNode!.removeChild(style));
     await expect.poll(async () => Math.abs((await geometry()).height - initial.height)).toBeLessThan(1);
     await expect.poll(async () => (await geometry()).mismatch).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.dataset.footerResizeLoop)).toBeUndefined();
@@ -4143,18 +4181,15 @@ test.describe('phone toolbar', () => {
   });
 
   test('a transient home indicator inset cannot drop the sheet during first load', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium exposes a safe area emulation override.');
-    const cdp = await page.context().newCDPSession(page);
-    const inset = (bottom: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom, bottomMax: 0 } });
     await page.setViewportSize({ width: 393, height: 654 });
-    await inset(34);
+    const insets = await phoneInsets(page, browserName, 'bottom');
     await page.goto('/home?experience=agent&type=compare&panel=closed', { waitUntil: 'domcontentloaded' });
     const sheet = page.locator('.j-sheet');
     await expect(sheet).toHaveCSS('padding-bottom', '34px');
     await page.evaluate(() => document.fonts.ready);
     const y = () => sheet.evaluate(el => el.getBoundingClientRect().top);
     const before = await y();
-    await inset(0);
+    await insets.clear();
     await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
       timeout: 60_000,
     });
@@ -4167,11 +4202,8 @@ test.describe('phone toolbar', () => {
   });
 
   test('the opening stays still as the browser revises its inset and toolbar estimates', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium exposes a safe area emulation override.');
-    const cdp = await page.context().newCDPSession(page);
-    const maximum = (bottomMax: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0, bottomMax } });
     await page.setViewportSize({ width: 393, height: 744 });
-    await maximum(34);
+    const insets = await phoneInsets(page, browserName, 'bottomMax');
     await page.addInitScript(() => {
       const positions = ['.j-page-rule', '.j-sheet h1', '.j-sheet .astrid-button', '.j-page-links a:last-of-type'];
       let first: number[] | undefined;
@@ -4191,7 +4223,7 @@ test.describe('phone toolbar', () => {
     const sheet = page.locator('.j-sheet');
     await expect(sheet).toHaveCSS('padding-bottom', '34px');
     await expect(page.locator('html')).toHaveAttribute('data-opening-drift', '0');
-    await maximum(0);
+    await insets.clear();
     await page.setViewportSize({ width: 394, height: 744 });
     await expect(sheet).toHaveCSS('padding-bottom', '34px');
     await page.setViewportSize({ width: 393, height: 744 });
@@ -4199,7 +4231,10 @@ test.describe('phone toolbar', () => {
     // actual visible window. Neither the type nor the editor should jump.
     const stage = page.locator('.j-stage');
     const before = (await stage.boundingBox())!.height;
-    await cdp.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 125 });
+    await insets.reviseToolbar(125);
+    await expect.poll(() => page.locator(main).evaluate(el =>
+      Number.parseFloat(getComputedStyle(el).getPropertyValue('--j-browser-svh')),
+    )).toBeCloseTo(6.19, 1);
     await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
       timeout: 60_000,
     });

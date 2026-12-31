@@ -210,8 +210,8 @@ test('the phone launcher stays where the Agent window lands', async ({ isMobile,
   expect(drift).toBeLessThan(2);
 });
 
-test('the desktop Agent portrait stays solid until the launcher takes over', async ({ isMobile, page }) => {
-  test.skip(isMobile, 'The touch layout folds the frame directly into the launcher.');
+test('the desktop Agent portrait stays solid until the launcher takes over', async ({ page }) => {
+  // At 1440px both mouse and touch use the desktop handoff.
   await page.setViewportSize({ width: 1440, height: 760 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=agent', { waitUntil: 'domcontentloaded' });

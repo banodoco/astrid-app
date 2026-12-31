@@ -78,7 +78,9 @@ if (includesMotion && (!args['motion-projection'] || !args['motion-tool-repo']))
 for (const dir of declared.directories) {
   if (includesMotion && dir.path.startsWith(MOTION_ROOT + '/')) continue;
   const matches = allPaths.filter((p) => p.startsWith(`${dir.path}/`) && dir.extensions.includes(path.extname(p)) && !excluded.has(p));
-  if (!matches.length) throw new Error(`No ${dir.extensions.join('/')} files under ${dir.path} in ${commit}`);
+  // An optional pack (a removable renderer or editor UI) may be physically absent from the Agent commit;
+  // a required directory with no matching files is still a refresh error.
+  if (!matches.length && dir.optional !== true) throw new Error(`No ${dir.extensions.join('/')} files under ${dir.path} in ${commit}`);
   for (const p of matches) add(p, blob(p));
 }
 for (const p of declared.files) {
@@ -121,16 +123,20 @@ const picked = selections.map((s) => {
 add(output, Buffer.from(sourceText.slice(0, start) + JSON.stringify(picked, null, 2) + sourceText.slice(end)));
 
 // Relative imports between vendored sources must resolve inside the vendored set.
-const resolves = (from, spec) => {
-  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec.split('?')[0]));
-  return ['', '.ts', '.tsx', '.js', '.json', '/index.ts', '/index.tsx'].some((ext) => out.has(base + ext));
-};
+const resolvesBase = (base) => ['', '.ts', '.tsx', '.js', '.json', '/index.ts', '/index.tsx'].some((ext) => out.has(base + ext));
+const resolves = (from, spec) => resolvesBase(path.posix.normalize(path.posix.join(path.posix.dirname(from), spec.split('?')[0])));
+// Pack-aliased imports (the generated editor catalog imports each pack's UI by `@astrid/packs/<pack>/...`)
+// resolve the same way, so a catalog naming an absent optional pack fails here instead of in the app build.
 const unresolved = [];
 for (const [p, bytes] of out) {
   // The full pack includes authoring-only preview examples, not browser module inputs.
   if (!/\.tsx?$/.test(p) || p.startsWith(MOTION_ROOT + '/preview/')) continue;
-  for (const m of bytes.toString('utf8').matchAll(/(?:from|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+  const text = bytes.toString('utf8');
+  for (const m of text.matchAll(/(?:from|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
     if (!resolves(p, m[1])) unresolved.push(`${p} -> ${m[1]}`);
+  }
+  for (const m of text.matchAll(/(?:from|import\()\s*['"]@astrid\/(packs\/[^'"]+)['"]/g)) {
+    if (!resolvesBase(`astrid/${m[1]}`)) unresolved.push(`${p} -> @astrid/${m[1]}`);
   }
 }
 if (unresolved.length) {

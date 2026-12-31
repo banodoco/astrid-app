@@ -24,15 +24,14 @@ describe('Astrid declared element component bridge', () => {
     }
   });
 
-  it('selects each text-card owner and preserves the unqualified rendering winner', () => {
-    const local = resolveAstridElementComponent('text-card', 'effect', 'local');
+  it('resolves text-card to its single rendering owner, qualified or not', () => {
     const rendering = resolveAstridElementComponent('text-card', 'effect', 'rendering');
-    expect(local).toBeTypeOf('function');
     expect(rendering).toBeTypeOf('function');
-    expect(local).not.toBe(rendering);
     expect(resolveAstridElementComponent('text-card', 'effect')).toBe(rendering);
+    // The Agent retired the local-pack text-card (one owner, no fallback).
+    expect(resolveAstridElementComponent('text-card', 'effect', 'local')).toBeUndefined();
     expect(resolveAstridElementComponent('text-card', 'effect', 'unknown')).toBeUndefined();
-    expect(ASTRID_RENDERING_ELEMENTS.filter((element) => element.packId === 'local')).toHaveLength(15);
+    expect(ASTRID_RENDERING_ELEMENTS.filter((element) => element.packId === 'local')).toHaveLength(14);
   });
 
   it('keeps kind identity and rejects undeclared component lookups', () => {

@@ -409,7 +409,10 @@
   gap: 9px;
   padding-inline: 14px;
   min-height: 44px;
-  font: 13px/1.35 var(--j-mono);
+  font: 13px/1.35 'Departure Mono Cue', var(--j-mono);
+  letter-spacing: .0588em;
+  -webkit-text-stroke-width: .03024em;
+  opacity: .72;
   white-space: nowrap;
   text-decoration: none;
   color: var(--j-ink);
@@ -421,7 +424,14 @@
   color: var(--j-accent);
 }
 .j-discover:is(:hover, :focus-visible) {
+  opacity: 1;
   color: var(--j-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-discover { transition: opacity 180ms ease, color 180ms ease; }
+}
+@media (forced-colors: active) {
+  .j-discover { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
   /* Carry a glint down the two pixels into the arrow. The type and

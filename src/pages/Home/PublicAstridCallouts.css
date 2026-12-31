@@ -134,7 +134,7 @@
 @media (width <= 640px) {
   .astrid-callout[data-compact][data-callout="models"] { padding: 0; }
   .astrid-callout .astrid-callout-toggle { scroll-margin-block-start: 100svh; }
-  .astrid-callout:is([data-callout="effects"], [data-callout="timeline"]) .astrid-callout-toggle > span:first-child {
+  .astrid-callout:is([data-callout="effects"], [data-callout="timeline"], [data-callout="community"], [data-callout="workflows"]) .astrid-callout-toggle > span:first-child {
     white-space: normal;
     text-wrap: balance;
     line-height: 1.1;

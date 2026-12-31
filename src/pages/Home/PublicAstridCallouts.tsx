@@ -89,12 +89,12 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'workflows',
     chapter: EDIT,
-    title: 'Reusable workflows',
+    title: 'Reusable workstreams',
     body: 'Save steps for Astrid to repeat.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
-    phoneTitle: 'Agent workflows',
+    phoneTitle: 'Reusable workstreams',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-opening] .j-prompt',
@@ -141,7 +141,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'timeline',
     chapter: EDIT,
-    title: 'Agent-powered editing',
+    title: 'Agentic editing',
     body: 'Work on the same timeline as your agent.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
     // connector holds still when the timeline is scrolled.

@@ -42,7 +42,7 @@ async function main(): Promise<void> {
     boot?.remove();
     const { renderPublicEntry } = await import('@/app/publicBootstrap.tsx');
     clearPreloadReloadAfterRender(rootElement);
-    renderPublicEntry(rootElement);
+    await renderPublicEntry(rootElement);
     return;
   }
 

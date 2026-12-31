@@ -1,10 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import { followIntoInstalledApp } from '@/app/entryClassification.ts';
 import { PublicAstridSite } from '@/pages/Home/PublicAstridSite.tsx';
+import { VISION_PATH } from '@/pages/Home/publicAstridLinks';
 import { chapterIds } from '@/pages/Home/journey/journeyMotion';
 import '@/index.css';
 
-export function renderPublicEntry(rootElement: HTMLElement): void {
+export async function renderPublicEntry(rootElement: HTMLElement): Promise<void> {
   followIntoInstalledApp();
   // A chapter link stays in the URL after free scrolling. On reload it
   // would otherwise win over the hero twice (native anchors and React).
@@ -21,6 +22,14 @@ export function renderPublicEntry(rootElement: HTMLElement): void {
       history.scrollRestoration = 'manual';
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
+  }
+  // Decode just the two faces embedded in the home stylesheet before
+  // the first layout. The full editor fonts can finish independently.
+  if (location.pathname !== VISION_PATH && document.fonts?.load) {
+    await Promise.allSettled([
+      document.fonts.load('18px "Inter Intro"'),
+      document.fonts.load('13px "Departure Mono Cue"'),
+    ]);
   }
   createRoot(rootElement).render(<PublicAstridSite />);
 }

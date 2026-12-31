@@ -1,3 +1,16 @@
+/* These two small subsets ship in the public CSS. The editor loads the
+   complete fonts later, without changing the opening lines' metrics. */
+@font-face {
+  font-family: "Inter Intro";
+  src: url("./hero-fonts/Inter-Intro.woff2") format("woff2");
+  font-display: block;
+}
+@font-face {
+  font-family: "Departure Mono Cue";
+  src: url("./hero-fonts/DepartureMono-Cue.woff2") format("woff2");
+  font-display: block;
+  size-adjust: 84%;
+}
 .astrid-public-site {
   --background: 40 33% 97%;
   --foreground: 32 14% 14%;
@@ -220,12 +233,13 @@
   max-width: 296px;
   margin: 0 0 22px;
   color: #33312c;
+  font-family: "Inter Intro", Inter, ui-sans-serif, system-ui, sans-serif;
   font-size: 18px;
   line-height: 1.4;
+  letter-spacing: -.012em;
   text-wrap: balance;
 }
-/* Keep the comma as the natural break. Only a tablet with room for
-   both clauses places them side by side. */
+/* Keep the second clause and its inline action together in both modes. */
 .astrid-subtitle-clause { display: block; }
 .astrid-subtitle-shared,
 .astrid-hero-subtitle [data-pixels="subject"] {
@@ -244,7 +258,9 @@
 }
 .astrid-audience-phrase em { font-style: italic; }
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
-  .astrid-hero-subtitle { letter-spacing: normal; }
+  /* The desktop copy column is 296px wide. Both subjects get their own
+     line so the shared words stay put through the pixel transition. */
+  .astrid-subtitle-shared { display: block; }
 }
 .astrid-hero-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; max-width: 296px; }
 .astrid-button {
@@ -2033,7 +2049,7 @@
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group > .truncate { display: none; }
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group { justify-content: center; }
 
-  /* Chips. Two equal ones share the top of the frame and one sits at the bottom (App: Effects and
+  /* Chips. Two share the top of the frame and one sits at the bottom (App: Effects and
      Timeline above, Models below; Agent: Community and Workflows above, Tools below). A chip is a button showing the
      title and a plus; unfolded, its body grows over the nearest panel, away from the frame's edge. */
   .astrid-callout {
@@ -2048,6 +2064,14 @@
   .astrid-callout[data-callout] { top: auto; right: auto; bottom: auto; left: auto; padding: 0; }
   .astrid-callout:is([data-callout="effects"], [data-callout="community"]) { top: var(--astrid-phone-gap); left: 12px; }
   .astrid-callout:is([data-callout="timeline"], [data-callout="workflows"]) { top: var(--astrid-phone-gap); right: 12px; }
+  /* Give Reusable workstreams the spare room beside Shared tools.
+     The loading placeholders share the same split and outer anchors. */
+  .astrid-callout[data-callout="community"], [data-audience="agent"] .astrid-ghost-chip:first-child {
+    --astrid-callout-width: calc(50% - 17px - min(8vw, 32px));
+  }
+  .astrid-callout[data-callout="workflows"], [data-audience="agent"] .astrid-ghost-chip:nth-child(2) {
+    --astrid-callout-width: calc(50% - 17px + min(8vw, 32px));
+  }
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) { bottom: var(--astrid-phone-gap); left: 12px; }
   /* The launcher hangs over the right edge of the timeline by 16px.
      Keep the full corner clear even on a wide, short phone. On narrow

@@ -867,7 +867,7 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
       expect(card.querySelectorAll('.astrid-callout-preview')).toHaveLength(1);
       if (card.dataset.callout === 'timeline') {
-        expect(card.querySelector('h2')).toHaveTextContent(phone ? 'Agentic editing' : 'Agent-powered editing');
+        expect(card.querySelector('h2')).toHaveTextContent('Agentic editing');
         const shots = card.querySelectorAll<HTMLImageElement>('.astrid-edit-clips img[alt=""]');
         expect(new Set([...shots].map(shot => shot.src)).size).toBe(4);
         expect(card.querySelectorAll('.astrid-edit-clips img + .astrid-edit-pointer')).toHaveLength(2);
@@ -892,8 +892,9 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
         expect(new Set([...logos].map(logo => logo.src)).size).toBe(4);
         expect(card.querySelector('.astrid-callout-prints')).toBeNull();
       }
-      if (phone && card.dataset.callout === 'workflows') {
-        expect(card.querySelector('button')).toHaveAccessibleName('Details about Agent workflows');
+      if (card.dataset.callout === 'workflows') {
+        expect(card.querySelector('h2')).toHaveTextContent('Reusable workstreams');
+        if (phone) expect(card.querySelector('button')).toHaveAccessibleName('Details about Reusable workstreams');
       }
       goToChapter.mockClear();
       expect(fireEvent.click(link, { detail: 1 })).toBe(false);

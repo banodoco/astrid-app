@@ -910,7 +910,6 @@
 @media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @media (height > 565px) {
     .j-sheet .astrid-hero-subtitle { max-width: none; }
-    .j-sheet .astrid-subtitle-clause { display: inline-block; }
   }
   .j-sheet .astrid-hero-cta > .astrid-button {
     border-radius: 12px;
@@ -953,9 +952,10 @@
     font-size: var(--j-intro-heading, var(--j-title));
   }
   .j-sheet .astrid-mobile-hero-subtitles .astrid-hero-subtitle {
-    font-size: var(--j-intro-body, var(--j-body));
+    /* Fit the longer Agent clause in the actual padded sheet. */
+    font-size: min(var(--j-intro-body, var(--j-body)), 4.65cqi);
     line-height: 1.26;
-    max-width: 21em;
+    max-width: none;
     text-wrap: balance;
   }
 }
@@ -1164,7 +1164,6 @@
   /* In landscape put the sentence alongside its heading so the editor
      gets the extra row. The chapter marker and arrows keep their baseline. */
   @container journey (orientation: landscape) and (width >= 900px) {
-    .j-sheet .astrid-subtitle-clause { display: block; }
     .j-track {
       /* The effects card sits beside the editor now. Match the player. */
       --j-inspector-top: 6%;

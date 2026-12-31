@@ -23,6 +23,24 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
+test('the first hero layout has its subtitle and scroll cue fonts before the editor loads', async ({ page }) => {
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.astrid-hero-subtitle')) return;
+      observer.disconnect();
+      const loaded = Array.from(document.fonts)
+        .filter(face => face.status === 'loaded')
+        .map(face => face.family.replace(/["']/g, ''));
+      document.documentElement.dataset.initialFonts = loaded.join(',');
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-initial-fonts', /Inter Intro/);
+  await expect(root).toHaveAttribute('data-initial-fonts', /Departure Mono Cue/);
+});
+
 test('the hero ignores retired comparison links and keeps the selected presentation', async ({ page }) => {
   await open(page, '/home?experience=app&hero=experiments&mix=&type=compare');
   await page.keyboard.press('h');
@@ -34,7 +52,7 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   await expect(clip.locator('.truncate')).toBeHidden();
   const app = page.locator('[data-card-audience="app"]');
   await expect(app.locator('h2')).toHaveText([
-    'Agent-powered editing', 'Live-code visuals', 'Run models locally',
+    'Agentic editing', 'Live-code visuals', 'Run models locally',
   ]);
   const heights = (side: string) => page.locator('[data-card-audience="' + side + '"] .astrid-callout-preview')
     .evaluateAll(previews => previews.map(preview => preview.clientHeight));
@@ -42,6 +60,7 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   expect(Math.min(...originals)).toBeGreaterThan(70);
   await page.locator('.astrid-audience-switch').getByRole('button', { name: 'Agent', exact: true }).click();
   await expect.poll(() => heights('agent')).toEqual(originals);
+  await expect(page.locator('[data-card-audience="agent"] h2')).toContainText(['Reusable workstreams']);
 });
 
 test('the hero keeps the single thumbnail through the Light study handoff', async ({ page }) => {

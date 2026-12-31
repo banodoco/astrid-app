@@ -37,7 +37,7 @@ type Session = ReturnType<typeof createJourneySession>;
 
 export function JourneyPublisher({ session }: { session: Session }) {
   const { section, step, reduced, settled, playing } = useJourney();
-  // The Reusable workflows card opens on Beat-sync. Hold the uncut
+  // The Reusable workstreams card opens on Beat-sync. Hold the uncut
   // picture while the editor moves in so the cursor finds three real
   // edges to move when they appear, just as on a continuous scroll.
   const timelineStep = section === EDIT && step === 3 && playing && !reduced && !settled ? 2 : step;

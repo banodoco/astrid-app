@@ -170,11 +170,11 @@ describe('PublicAstridShell route announcements', () => {
     const copy = container.querySelector<HTMLElement>('.astrid-hero-subtitle')!;
     const shared = within(copy).getByText('for open models,');
     const phrase = within(copy).getByRole('button', { name: 'Switch to Agent' });
-    expect(copy).toHaveTextContent(/^A video editor for open models, powered by a creative agent\.$/);
+    expect(copy).toHaveTextContent(/^An extensible video editor for open models, powered by a creative agent\.$/);
     expect(phrase.querySelector('em')).toHaveTextContent('creative agent');
     phrase.focus();
     fireEvent.click(phrase);
-    expect(copy).toHaveTextContent(/^A creative agent for open models, built into a video editor\.$/);
+    expect(copy).toHaveTextContent(/^An extensible creative agent for open models, embedded in a video editor\.$/);
     expect(phrase).toHaveAccessibleName('Switch to App');
     expect(phrase.querySelector('em')).toHaveTextContent('video editor');
     expect(phrase).toHaveFocus();

@@ -53,6 +53,12 @@ export interface LocalSaveState {
   notice?: string;
   /** A refused timeline.inverse whose guarded address changed intervening: no Keep choice exists. */
   refusedUndo?: true;
+  /**
+   * Set on a `retry` state whose automatic retries are spent. Nothing is sent until the person resumes (Try again,
+   * or their next save), which asks the Runtime about the same request under the same key. The outcome is still
+   * unknown: this never means the change was refused.
+   */
+  needsAttention?: true;
 }
 
 interface Options {
@@ -186,6 +192,10 @@ export function storedSaveFailure(error: OutboxJson | undefined): TimelineSaveFa
 function retryableReasonMessage(error: unknown): string | undefined {
   return isHeadBusyRefusal(error) ? HEAD_BUSY_COPY : undefined;
 }
+/** Shown once the automatic retries are spent; it claims neither that the change was saved nor that it was refused. */
+export const NEEDS_ATTENTION_COPY = 'Astrid has not confirmed this save after several tries, so it has stopped trying. '
+  + 'Your changes are kept. Try again to check whether it was saved and to finish saving.';
+
 /** The outbox error for a failed send or a request refused before it: one shape for both. */
 function failureError(kind: RuntimeCommitFailureKind, message: string, error: unknown): OutboxJson {
   return toOutboxJson({ kind, message,
@@ -282,10 +292,13 @@ export async function createLocalSaveSession(options: Options) {
   let recoveryError: unknown;
   let writeError: unknown;
   let state: LocalSaveState = { status: 'saved', recoverableOwners: [] };
-  // An unavailable Runtime is retried on its own, doubling the wait up to 30 s; Try again retries at once.
+  // An unavailable Runtime is retried on its own, doubling the wait up to 30 s, for about two minutes; Try again
+  // retries at once and starts over.
   const RETRY_FIRST_MS = 1000;
   const RETRY_MAX_MS = 30_000;
+  const RETRY_LIMIT = 8;
   let retryDelay = RETRY_FIRST_MS;
+  let retries = 0;
   // Bumped first thing by Discard: a send loop that started before it must not dispatch another request.
   let discardEpoch = 0;
   let discarding = false;
@@ -296,8 +309,13 @@ export async function createLocalSaveSession(options: Options) {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
   }
+  function restartRetries() {
+    retryDelay = RETRY_FIRST_MS;
+    retries = 0;
+  }
   function scheduleRetry() {
     clearRetry();
+    retries++;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       if (!closed && box && state.status === 'retry') void pump().catch(() => {});
@@ -309,6 +327,8 @@ export async function createLocalSaveSession(options: Options) {
     if (closed) return;
     state = { ...state, status, ...(error === undefined ? {} : { error }) };
     if (error === undefined) delete state.error;
+    delete state.needsAttention;
+    if (status === 'retry' && retries >= RETRY_LIMIT) state.needsAttention = true;
     options.changed(clone(state));
   }
   function assertOpen() {
@@ -486,11 +506,15 @@ export async function createLocalSaveSession(options: Options) {
         }
         if (await rollback()) return;
         if (record.pending) {
-          publish('retry', record.pending.outcome?.kind === 'retry' ? record.pending.outcome.error : undefined);
-          scheduleRetry();
+          // The exact request and its key stay pending whether or not another automatic try follows.
+          const error = record.pending.outcome?.kind === 'retry' ? record.pending.outcome.error : undefined;
+          if (retries < RETRY_LIMIT) {
+            publish('retry', error);
+            scheduleRetry();
+          } else publish('retry', { ...(error && typeof error === 'object' && !Array.isArray(error) ? error : {}), message: NEEDS_ATTENTION_COPY });
           return;
         }
-        retryDelay = RETRY_FIRST_MS;
+        restartRetries();
       }
     })().catch((error) => {
       publish('error', { message: errorMessage(error) });
@@ -642,6 +666,7 @@ export async function createLocalSaveSession(options: Options) {
       if (discarding) throw new LocalSaveDeclined('The saved timeline is already reloading');
       if (mode === 'keep') {
         clearRetry();
+        restartRetries();
         await sending?.catch(() => {});
         await writes;
         assertOpen();
@@ -712,14 +737,14 @@ export async function createLocalSaveSession(options: Options) {
         rejectedDisplayReady = false;
         replaying = false;
         adoptedAcceptance = undefined;
-        retryDelay = RETRY_FIRST_MS;
+        restartRetries();
         state.recoverableOwners = siblings;
         // Future edits belong to a fresh owner. The discarded claim never
         // recreates the old row, even if its former snapshot is retried.
         await claim();
       } finally {
         discarding = false;
-        if (state.status === 'retry' && !closed) scheduleRetry();
+        if (state.status === 'retry' && !state.needsAttention && !closed) scheduleRetry();
       }
     },
     /** Downloadable, self-contained original intent chain; nothing is consumed. */

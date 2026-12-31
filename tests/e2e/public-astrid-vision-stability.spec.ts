@@ -52,6 +52,40 @@ function expectDenoise(widths: number[]) {
 test.describe('desktop Vision', () => {
   test.use({ hasTouch: false, isMobile: false });
 
+  for (const entry of ['badge', 'finale'] as const) {
+    test(`the Vision header stays above the moving globe from the ${entry}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 910 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+      await page.goto(entry === 'badge' ? '/home?experience=app' : '/home#vision', { waitUntil: 'domcontentloaded' });
+      test.skip(!await page.evaluate(() => !!document.startViewTransition), 'No view transition snapshots');
+      // The DOM z-index is correct even when a separately captured planet covers the links.
+      const capture = await page.evaluateHandle(() => {
+        const layers: Record<string, number> = {};
+        const start = document.startViewTransition.bind(document);
+        document.startViewTransition = ((update: () => void) => {
+          const transition = start(update);
+          void transition.ready.then(() => {
+            for (const selector of ['.planet-stage', '.astrid-vision-bar', '.astrid-vision-brand img']) {
+              const name = getComputedStyle(document.querySelector(selector)!).viewTransitionName;
+              const group = getComputedStyle(document.documentElement, `::view-transition-group(${name})`);
+              layers[selector] = parseInt(group.zIndex, 10) || 0;
+            }
+          }, () => {});
+          return transition;
+        }) as typeof document.startViewTransition;
+        return layers;
+      });
+      if (entry === 'badge') await page.locator('.astrid-beta').first().click();
+      else await page.getByRole('link', { name: 'Read the full vision' }).click();
+      await expect(page.locator('.astrid-vision-bar')).toBeVisible();
+      await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
+      const layers = await capture.jsonValue();
+      expect(layers['.astrid-vision-bar']).toBeGreaterThan(layers['.planet-stage']);
+      expect(layers['.astrid-vision-brand img']).toBeGreaterThan(layers['.astrid-vision-bar']);
+    });
+  }
+
   test('a fast renderer cannot spend the denoise inside the Home transition', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -247,11 +281,22 @@ test('the mobile globe stays in place from the Home transition through the first
   });
   const stage = page.locator('.astrid-vision-planet .planet-stage');
   await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  const firstPaint = await page.evaluateHandle(() => {
+    const opacity: string[] = [];
+    function frame() {
+      const bar = document.querySelector('.astrid-vision:not([hidden]) .astrid-vision-bar');
+      if (!bar) return requestAnimationFrame(frame);
+      opacity.push(getComputedStyle(bar).opacity, getComputedStyle(bar.querySelector('.astrid-vision-brand')!).opacity);
+    }
+    requestAnimationFrame(frame);
+    return opacity;
+  });
   const trace = await watchPlanetReveal(page);
   const initial = await (async () => {
     try {
       await page.locator('.astrid-beta').first().tap();
       await expect(stage.locator('.planet-denoise[data-preview] > canvas')).toBeVisible();
+      await expect.poll(() => firstPaint.jsonValue()).toEqual(['1', '1']);
       await expect(stage.locator('.planet-denoise img')).toHaveCount(0);
       // Hold the mesh beyond the old preview deadline. Grain can move, but
       // the detail sequence must still be available when the GPU is ready.

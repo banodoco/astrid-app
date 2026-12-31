@@ -26,11 +26,17 @@
 :root[data-astrid-page-transition="vision"] .astrid-vision-bar :is(.astrid-vision-brand, .astrid-vision-brand-name) {
   transition: none;
 }
+/* On an in-site visit the brand is already on screen. Keep the glass
+   and its links together from the first frame, including on touch. */
+[data-astrid-page-away] + .astrid-vision:not([hidden]) .astrid-vision-bar > * {
+  animation: none;
+}
 
 /* The brand and the label glide across while everything else changes around them. */
 :root[data-astrid-page-transition]::view-transition-group(astrid-brand-mink),
 :root[data-astrid-page-transition]::view-transition-group(astrid-brand-name),
 :root[data-astrid-page-transition]::view-transition-group(astrid-vision-label) {
+  z-index: 3;
   animation-duration: 900ms;
   animation-timing-function: cubic-bezier(.65, 0, .35, 1);
 }
@@ -59,11 +65,6 @@
 :root[data-astrid-page-transition="vision"]::view-transition-new(astrid-vision-content) { animation: astrid-page-rise 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
 :root[data-astrid-page-transition="home"]::view-transition-old(astrid-vision-content) { animation: astrid-page-sink 320ms cubic-bezier(.4, 0, 1, 1) both; }
 :root[data-astrid-page-transition="home"]::view-transition-new(astrid-home-content) { animation: astrid-page-return 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
-/* Vision's opening scene — the planet, its denoise canvases and its iframe — overflows
-   upward past the manifesto's box, and its captured layer paints above the page root,
-   which carries `.astrid-vision-bar`. Clip the scene to its own box for the length of
-   the room change, so nothing rising with Vision can ever cross the header. */
-:root[data-astrid-page-transition] .astrid-vision-manifesto { overflow-y: clip; }
 /* The editor's panels and labels keep their own layers (the tilted editor is drawn as one; taking its
    name away flattens it until the transition ends, so it would jump), and move with the rest of home. */
 /* The player controls and the Agent launcher float above the panels, so they get layers of their own too;
@@ -87,8 +88,17 @@
 
 /* The stage contains the poster, denoise canvases and the live world.
    Capture them together. The engine already parks for the duration. */
-:root:is([data-astrid-page-transition-style="shared"], [data-astrid-page-transition-style="finale"]) .planet-stage {
-  view-transition-name: astrid-vision-world;
+:root:is([data-astrid-page-transition-style="shared"], [data-astrid-page-transition-style="finale"]) {
+  & .planet-stage { view-transition-name: astrid-vision-world; }
+  /* The captured world extends above the manifesto and paints over the
+     root snapshot. Give the sticky bar its own layer below the moving brand. */
+  & .astrid-vision-bar { view-transition-name: astrid-vision-header; }
+  &::view-transition-group(astrid-vision-header) {
+    z-index: 2;
+    animation: none;
+  }
+  &::view-transition-new(astrid-vision-header) { animation: astrid-world-fade 160ms ease reverse both; }
+  &::view-transition-old(astrid-vision-header) { animation: astrid-world-fade 140ms ease 270ms both; }
 }
 @keyframes astrid-world-arrive {
   from { opacity: 0; transform: translate(-6%, -6%) scale(.66); }
@@ -291,7 +301,7 @@
     from { opacity: .48; }
     to { opacity: 1; }
   }
-  [data-astrid-page-away] + .astrid-vision:not([hidden]) :is(.astrid-vision-bar, .astrid-vision-hero-copy),
+  [data-astrid-page-away] + .astrid-vision:not([hidden]) .astrid-vision-hero-copy,
   #root > div:has(+ .astrid-vision[hidden]) > .astrid-public-site[data-astrid-lifecycle="active"] > :is(.j-track, .j-finale) {
     animation: astrid-live-page 300ms cubic-bezier(.22, .61, .36, 1);
   }

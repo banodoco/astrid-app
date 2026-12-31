@@ -831,6 +831,13 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           style={{ width: '100%', height: '100%' }}
           initialVolume={initialAudible ? initialAudio.volume : 0}
           initiallyMuted={initialAudible ? initialAudio.muted : true}
+          // Remotion's playback scheduler parks its frame loop on the audio
+          // context resuming: after a pause it suspends the device, and on the
+          // next press the loop waits for that device to produce output again
+          // before it advances a frame — the bulk of the press-to-picture
+          // delay. Keeping the context running silences a pause through the
+          // gain instead, so a press starts on the next frame.
+          _experimentalKeepAudioContextAlive
           playbackRate={playback.rate}
         />
       </div>

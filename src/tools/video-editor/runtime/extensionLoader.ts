@@ -51,6 +51,7 @@ import {
   SHARED_SPECIFIERS, SHA256, SharedModulesError, assertHostSharedModules, canonical, importRuntimeModule,
   isRecord as record,
 } from '@/tools/video-editor/runtime/runtimeModuleImport';
+import { admitExtensionIdentity } from '@/tools/video-editor/runtime/extensionAdmission';
 
 const moduleLeases = new WeakMap<AstridExtension, () => void>();
 export function releaseAdmittedExtensionAssets(extension: AstridExtension): void {
@@ -100,9 +101,10 @@ async function importAdmittedExtension(
   // the hosted build); the Runtime names it by its path on that base.
   const entryUrl = `${runtimeApiBase()}/packs/assets/${artifact.packId}/${artifact.digest}/index.js`;
   const url = entryUrl.slice(runtimeOrigin().length);
+  const manifestDigest = await computeSha256(canonical(artifact));
   if (matches.length !== 1 || !record(admission) || admission.enabled !== true
     || admission.digest !== artifact.digest || admission.sourceDigest !== artifact.sourceDigest
-    || admission.url !== url || admission.artifactManifestDigest !== await computeSha256(canonical(artifact))) {
+    || admission.url !== url || admission.artifactManifestDigest !== manifestDigest) {
     throw moduleError('loader/not-admitted', 'Runtime has not admitted this exact artifact manifest and entry URL.');
   }
   const files = artifact.files;
@@ -213,7 +215,14 @@ async function importAdmittedExtension(
     } catch (error) { releaseLease(); throw error; }
   } } as AstridExtension;
   moduleLeases.set(retained, releaseLease);
-  return retained;
+  // The lifecycle reconciles by what the Runtime admitted, so an unchanged inventory keeps the running revision and
+  // changed bytes under an identical manifest replace it exactly once.
+  return admitExtensionIdentity(retained, {
+    extensionId: admittedManifest.id as string,
+    artifactDigest: artifact.digest,
+    manifestDigest,
+    authorityGeneration: inventory.revision,
+  });
 }
 
 // ---------------------------------------------------------------------------

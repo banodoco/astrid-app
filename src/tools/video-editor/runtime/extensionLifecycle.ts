@@ -20,6 +20,7 @@ import type {
 } from '@astrid/editor-sdk';
 import { disposeExtensionContextServices, DIAGNOSTIC_SOURCE_EXTENSION } from '@astrid/editor-sdk';
 import type { LiveDataRegistry } from '@/tools/video-editor/runtime/liveDataRegistry.ts';
+import { sameAdmittedExtensionIdentity } from '@/tools/video-editor/runtime/extensionAdmission';
 
 // ---------------------------------------------------------------------------
 // Lifecycle state
@@ -471,8 +472,9 @@ export interface ExtensionLifecycleHost {
    *
    * - New extensions (not yet managed) are registered and activated.
    * - Removed extensions are deactivated and disposed.
-   * - Existing extensions with changed manifests are deactivated and re-activated
-   *   (the old lifecycle is disposed, a new one created).
+   * - Existing extensions whose admitted revision changed are deactivated and re-activated
+   *   (the old lifecycle is disposed, a new one created). An unchanged revision is left running,
+   *   however many times the list is re-read.
    *
    * @param extensions  The current extension list from the provider props.
    * @param contextFactory  Creates an ExtensionContext for a given extension.
@@ -585,8 +587,9 @@ export function createExtensionLifecycleHost(
 
       const existing = lifecycles.get(id);
       if (existing) {
-        // Check if manifest changed (by reference comparison, since manifests are frozen)
-        if (existing.extension.manifest !== ext.manifest) {
+        // Reconcile by the admitted revision, not the object: an unchanged inventory keeps the revision that is
+        // already running, and changed executable bytes under an identical manifest replace it exactly once.
+        if (!sameAdmittedExtensionIdentity(existing.extension, ext)) {
           // Activate against deferred registrations while the old revision is
           // still serving the editor. Failed activation disposes only the stage.
           const replacement = createExtensionLifecycle(ext);

@@ -10,6 +10,7 @@ import type {
   ExtensionLifecycleHost,
   ExtensionLifecycleState,
 } from '@/tools/video-editor/runtime/extensionLifecycle';
+import { admitExtensionIdentity, type AdmittedExtensionIdentity } from '@/tools/video-editor/runtime/extensionAdmission';
 import { defineExtension } from '@astrid/editor-sdk';
 import {
   createCreativeContext,
@@ -795,6 +796,66 @@ describe('ExtensionLifecycleHost — synchronize', () => {
     const ctxErrors = hostDiagsOf(host, 'lifecycle/context-factory-error');
     expect(ctxErrors).toHaveLength(1);
     expect(ctxErrors[0].message).toContain('context factory failure');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ExtensionLifecycleHost — admitted revision reconciliation
+// ---------------------------------------------------------------------------
+
+describe('ExtensionLifecycleHost — admitted revision reconciliation', () => {
+  const identity = (artifactDigest: string): AdmittedExtensionIdentity => ({
+    extensionId: 'com.example.admitted',
+    artifactDigest,
+    manifestDigest: 'f'.repeat(64),
+    authorityGeneration: 7,
+  });
+
+  it('keeps the running revision when a re-read admission is unchanged', () => {
+    const host = createExtensionLifecycleHost();
+    const fn = vi.fn();
+    const first = admitExtensionIdentity(ext('com.example.admitted', { activate: fn }), identity('a'.repeat(64)));
+    const second = admitExtensionIdentity(ext('com.example.admitted', { activate: fn }), identity('a'.repeat(64)));
+    expect(first).not.toBe(second);
+
+    host.synchronize([first], () => makeCtx());
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    // A focus or inventory refresh re-reads the same admission: nothing is reactivated and the recovery key is stable.
+    host.synchronize([second], () => makeCtx());
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(host.getRecoveryKey('com.example.admitted')).toBe('1');
+  });
+
+  it('replaces exactly once when the executable bytes change under an identical manifest', () => {
+    const host = createExtensionLifecycleHost();
+    const fn = vi.fn();
+    // One manifest object for both revisions: only the admitted bytes differ.
+    const manifest = ext('com.example.admitted').manifest;
+    const first = admitExtensionIdentity({ manifest, activate: fn }, identity('a'.repeat(64)));
+    const second = admitExtensionIdentity({ manifest, activate: fn }, identity('b'.repeat(64)));
+    expect(first.manifest).toBe(second.manifest);
+
+    host.synchronize([first], () => makeCtx());
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    host.synchronize([second], () => makeCtx());
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(host.lifecycles.size).toBe(1);
+    expect(host.getRecoveryKey('com.example.admitted')).toBe('2');
+  });
+
+  it('leaves host-supplied source on its manifest object, which the host owns', () => {
+    const host = createExtensionLifecycleHost();
+    const fn = vi.fn();
+    const manifest = ext('com.example.source').manifest;
+    host.synchronize([{ manifest, activate: fn }], () => makeCtx());
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    // The host re-created the manifest object for the same source: a fresh revision, so it activates again.
+    host.synchronize([{ manifest: { ...manifest }, activate: fn }], () => makeCtx());
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(host.getRecoveryKey('com.example.source')).toBe('2');
   });
 });
 

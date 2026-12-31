@@ -112,6 +112,36 @@ function makeLockEntry(extId: string, version: string = '1.2.3'): ExtensionLockE
   });
 }
 
+/** The Runtime refuses an app-state record over 16 KiB of JSON, measured on the serialized record it stores. */
+const APP_STATE_MAX_BYTES = 16 * 1024;
+
+/** The bytes the Runtime counts for a record: the serialized envelope, not the value inside it. */
+function recordBytes(content: Record<string, unknown>): number {
+  return new TextEncoder().encode(JSON.stringify(content)).length;
+}
+
+function seededEvent(id: string, message: string): ExtensionLifecycleEvent {
+  return Object.freeze({
+    id,
+    extensionId: 'ext.a',
+    kind: 'install' as const,
+    timestamp: '2026-12-31T00:00:00.000Z',
+    message,
+  });
+}
+
+/** A recorded diagnostic row that already filled `limit` bytes of the envelope, newest last. */
+function seedEventsRow(limit: number): ExtensionLifecycleEvent[] {
+  const events: ExtensionLifecycleEvent[] = [];
+  for (let i = 0; recordBytes({ value: JSON.stringify([...events, seededEvent(`event-${i}`, 'seeded diagnostic')]) }) <= limit; i += 1) {
+    events.push(seededEvent(`event-${i}`, 'seeded diagnostic'));
+  }
+  const pad = limit - recordBytes({ value: JSON.stringify(events) });
+  const last = events[events.length - 1];
+  events[events.length - 1] = { ...last, message: last.message + 'x'.repeat(pad) };
+  return events;
+}
+
 // ---------------------------------------------------------------------------
 // Run tests against both explicit memory and Runtime stores
 // ---------------------------------------------------------------------------
@@ -132,6 +162,9 @@ function runtimeFixture() {
         throw new Error('authority mismatch');
       }
       if ((records.get(key)?.version ?? 0) !== version) throw new Error('version conflict');
+      if (recordBytes(content) > APP_STATE_MAX_BYTES) {
+        throw Object.assign(new Error(`app-state record is over the ${APP_STATE_MAX_BYTES} byte limit`), { status: 422 });
+      }
       const record = { version: version + 1, content: structuredClone(content) };
       records.set(key, record);
       return structuredClone(record);
@@ -531,5 +564,57 @@ describe('Runtime extension state conditional writes', () => {
     await expect(repo.putEnablementState(makeEnablementState('ext.a'))).rejects.toThrow('version conflict');
     expect(api.put).toHaveBeenCalledTimes(1);
     expect(records.get('ext.state.enablement')).toEqual(concurrent);
+  });
+});
+
+describe('Runtime extension state events budget', () => {
+  it('upgrades a full events row and accepts the next write instead of refusing it 422 forever', async () => {
+    const { store, api, records } = runtimeFixture();
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await repo.initialize();
+
+    // The other groups and the authority must come through the upgrade intact.
+    await repo.putEnablementState(makeEnablementState('ext.a'));
+    await repo.putSettingsSnapshot(makeSettingsSnapshot('ext.a', 1, { theme: 'dark' }));
+    await repo.putDevOverride(makeDevOverride('ext.a'));
+
+    // The recorded row: 16,365 B of the 16,384 B limit, so the next append would be refused.
+    const seeded = seedEventsRow(16_365);
+    expect(recordBytes({ value: JSON.stringify(seeded) })).toBe(16_365);
+    records.set('ext.state.events', { version: 3, content: { value: JSON.stringify(seeded) } });
+
+    await repo.appendLifecycleEvent(makeLifecycleEvent('ext.a', 'enable'));
+
+    const stored = records.get('ext.state.events')!;
+    const value = stored.content!.value as string;
+    expect(recordBytes(stored.content!)).toBeLessThanOrEqual(APP_STATE_MAX_BYTES);
+    const events = JSON.parse(value) as ExtensionLifecycleEvent[];
+    expect(events[events.length - 1].message).toBe('Event: enable');
+    expect(events.length).toBeLessThan(seeded.length);
+    expect(events.some(event => event.id === seeded[0].id)).toBe(false);
+
+    expect(await repo.getEnablementState('ext.a')).not.toBeNull();
+    expect(await repo.getSettingsSnapshot('ext.a')).not.toBeNull();
+    expect(await repo.getDevOverride('ext.a')).not.toBeNull();
+    expect(vi.mocked(api.put).mock.calls.at(-1)![3]).toEqual(VERIFIED_AUTHORITY);
+
+    await repo.dispose();
+  });
+
+  it('keeps the newest diagnostics and stays inside the budget as the log keeps growing', async () => {
+    const { store, records } = runtimeFixture();
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await repo.initialize();
+
+    for (let i = 0; i < 400; i += 1) {
+      await repo.appendLifecycleEvent(seededEvent(`event-${i}`, 'x'.repeat(200)));
+    }
+
+    const events = JSON.parse(records.get('ext.state.events')!.content!.value as string) as ExtensionLifecycleEvent[];
+    expect(recordBytes({ value: JSON.stringify(events) })).toBeLessThanOrEqual(APP_STATE_MAX_BYTES);
+    expect(events[events.length - 1].id).toBe('event-399');
+    expect(events.some(event => event.id === 'event-0')).toBe(false);
+
+    await repo.dispose();
   });
 });

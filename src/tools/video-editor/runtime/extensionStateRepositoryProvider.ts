@@ -2,6 +2,7 @@
 import { AstridRuntimeClient } from '@/integrations/runtime/client';
 import type { AppStateAuthority } from '@/integrations/runtime/generated';
 import { createRuntimeAppStateApi, type RuntimeAppStateApi } from '@/shared/settings/runtimeAppStateApi';
+import { APP_STATE_MAX_BYTES } from '@/shared/settings/settingsStore';
 import type {
   ExtensionStateRepository,
   ExtensionPackRecord,
@@ -149,6 +150,15 @@ function safeJsonParse<T>(raw: string | null, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/**
+ * The Runtime refuses an app-state record over 16 KiB of JSON, measured on the serialized `{value}` envelope the
+ * store writes. The lifecycle-event diagnostic is a bounded log: the oldest entries are evicted so the newest write
+ * is accepted instead of answering 422 forever.
+ */
+function eventsEnvelopeBytes(events: readonly ExtensionLifecycleEvent[]): number {
+  return new TextEncoder().encode(JSON.stringify({ value: JSON.stringify(events) })).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -352,6 +362,10 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
       }
 
       events.push(event);
+      // Evict the oldest diagnostics until the envelope the Runtime stores fits its record budget.
+      while (events.length > 0 && eventsEnvelopeBytes(events) > APP_STATE_MAX_BYTES) {
+        events.shift();
+      }
       return JSON.stringify(events);
     });
   }

@@ -14,7 +14,13 @@ const repo = vi.hoisted(() => ({
   deletePackRecord: vi.fn(async () => {}),
 }));
 vi.mock('./extensionStateRepositoryIndexedDB', () => ({ createIndexedDBExtensionStateRepository: () => repo }));
-vi.mock('./useExtensionLoaderWiring', () => ({ useExtensionLoaderWiring: () => ({}) }));
+const wiring = vi.hoisted(() => ({ refreshKeys: [] as number[] }));
+vi.mock('./useExtensionLoaderWiring', () => ({
+  useExtensionLoaderWiring: (options: { refreshKey?: number }) => {
+    wiring.refreshKeys.push(options.refreshKey ?? 0);
+    return {};
+  },
+}));
 vi.mock('@/integrations/runtime/connection', () => ({ runtimeApiBase: () => 'http://127.0.0.1:17340/api/runtime' }));
 
 // The interval is short so several polls would show within the settle window.
@@ -24,6 +30,7 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 30));
 
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  wiring.refreshKeys.length = 0;
   // A Runtime that predates packs answers the inventory route with 404.
   fetchMock = vi.fn(async () => new Response('Not Found', { status: 404 }));
   vi.stubGlobal('fetch', fetchMock);
@@ -62,6 +69,55 @@ describe('useRuntimePackExtensions against a Runtime without packs (404 from the
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await act(settle);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The storm the incident record names: a focus or change event cleared the fingerprint and bumped the refresh key on
+// every event, so the loader re-resolved and reactivated extensions forever. Only a changed inventory may do that.
+describe('useRuntimePackExtensions over an unchanged inventory', () => {
+  const inventory = { version: 1, revision: 7, packs: [] };
+
+  it('refetches on a focus/blur cycle without bumping refreshKey, so an unchanged inventory settles', async () => {
+    fetchMock = vi.fn(async () => new Response(JSON.stringify(inventory), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderHook(() => useRuntimePackExtensions([], 10_000, 'runtime-a'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(settle);
+    const resolved = wiring.refreshKeys.at(-1);
+    const fetches = fetchMock.mock.calls.length;
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await pause();
+      window.dispatchEvent(new Event('blur'));
+      await pause();
+    });
+
+    // It did re-read the Runtime, and the loader was handed the same refresh key: no reactivation follows.
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(fetches);
+    expect(wiring.refreshKeys.at(-1)).toBe(resolved);
+  });
+
+  it('bumps refreshKey exactly once when the inventory itself changes', async () => {
+    let revision = 7;
+    fetchMock = vi.fn(async () => new Response(JSON.stringify({ ...inventory, revision }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderHook(() => useRuntimePackExtensions([], 10_000, 'runtime-a'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(settle);
+    const resolved = wiring.refreshKeys.at(-1)!;
+
+    revision = 8;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await pause();
+    });
+
+    await waitFor(() => expect(wiring.refreshKeys.at(-1)).toBe(resolved + 1));
   });
 });
 

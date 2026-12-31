@@ -84,7 +84,10 @@ export function useRuntimePackExtensions(directExtensions: readonly AstridExtens
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), refreshIntervalMs);
-    const onRefresh = () => { if (packsAbsent) return; last = ''; setRefreshKey((key) => key + 1); void refresh(); };
+    // A focus or an inventory-changed event only re-reads the Runtime's inventory. It never clears the fingerprint
+    // or bumps the refresh key on its own: the loader re-resolves on a changed inventory alone, so an unchanged one
+    // settles instead of reactivating every extension on every event.
+    const onRefresh = () => { if (packsAbsent) return; void refresh(); };
     window.addEventListener('focus', onRefresh);
     window.addEventListener('astrid:pack-inventory-changed', onRefresh);
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', onRefresh); window.removeEventListener('astrid:pack-inventory-changed', onRefresh); };

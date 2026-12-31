@@ -1,4 +1,4 @@
-import { Component, createRef, type MutableRefObject, type ReactNode } from 'react';
+import { Component, createRef, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import { STACKED_QUERY } from './publicAstridLayout';
 import { PHONE_FOLD_ID, PHONE_FOLD_MS, PHONE_LAUNCHER_SIZE, connectorPrefix, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 
@@ -63,6 +63,7 @@ export interface CalloutMove {
 }
 interface Props {
   audience: string;
+  stageRef: RefObject<HTMLDivElement>;
   reducedMotion: boolean;
   active: boolean;
   move: MutableRefObject<CalloutMove | null>;
@@ -224,10 +225,11 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     const home = root.closest<HTMLElement>('.astrid-public-site');
     const card = home?.querySelector<HTMLElement>('.astrid-chat-surface');
     const strip = home?.querySelector<HTMLElement>('.astrid-timeline-surface');
-    if (!home || !card || !strip || !card.parentElement) return;
+    const stage = this.props.stageRef.current;
+    if (!home || !card || !strip || !stage || !card.parentElement) return;
     home.dataset.phoneFold = '';
     const box = card.getBoundingClientRect();
-    const corner = phoneLauncher(strip.getBoundingClientRect());
+    const corner = phoneLauncher(strip.getBoundingClientRect(), stage.getBoundingClientRect());
     const assembly = card.parentElement;
     const scale = assembly.getBoundingClientRect().width / assembly.offsetWidth;
     if (!Number.isFinite(scale) || !scale || !box.width || !box.height) return this.clearFold();

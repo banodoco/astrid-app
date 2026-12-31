@@ -65,11 +65,14 @@ export function HeroSubtitle({ audience, phone, reducedMotion, onSwitch }: Props
     <div className={phone ? 'astrid-mobile-hero-subtitles' : undefined}>
       <p className="astrid-hero-subtitle" ref={intro}>
         <span className="astrid-subtitle-clause">
-          An extensible <span data-pixels="subject">{app ? 'video editor' : 'creative agent'}</span>{' '}
-          <span className="astrid-subtitle-shared" ref={shared}>for open models,</span>
+          <span>An extensible <span data-pixels="subject">{app ? 'video editor' : 'creative agent'}</span></span>{' '}
+          <span>
+            <span className="astrid-subtitle-shared" ref={shared}>for open models,</span>{' '}
+            <span data-pixels="verb">{app ? 'powered' : 'embedded'}</span>
+          </span>
         </span>{' '}
         <span className="astrid-subtitle-clause" data-pixels="ending">
-          {app ? 'powered by a' : 'embedded in a'}{' '}
+          {app ? 'by a' : 'in a'}{' '}
           <button
             type="button"
             className="astrid-audience-phrase"

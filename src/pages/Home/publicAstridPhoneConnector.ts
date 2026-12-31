@@ -7,8 +7,9 @@ export const PHONE_LAUNCHER_SIZE = 42;
 
 // The App button overhangs the lower-right corner of the miniature.
 // Both ways out of Agent meet the button at this exact screen position.
-export function phoneLauncher(edge: Pick<DOMRect, 'right' | 'bottom'>, size = PHONE_LAUNCHER_SIZE) {
-  return { x: edge.right - size * .12, y: edge.bottom - size * .06 };
+export function phoneLauncher(edge: Pick<DOMRect, 'right' | 'bottom'>, frame: Pick<DOMRect, 'right'>, size = PHONE_LAUNCHER_SIZE) {
+  // Keep the icon inside the frame and clear of the centered lower card.
+  return { x: Math.min(edge.right + size * .3, frame.right - size / 2), y: edge.bottom - size * .06 };
 }
 
 export function isLowerPhoneLabel(id?: string) {

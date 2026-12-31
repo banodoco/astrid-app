@@ -146,14 +146,14 @@ test('the phone models note centers below the timeline and stays plugged in whil
       const dx = end.x - (icon.left + icon.width / 2);
       const dy = end.y - (icon.top + icon.height / 2);
       return {
-        compact: card.width <= 200 && card.right < icon.left,
+        fits: Math.abs(card.width - Math.min(innerWidth * .735, 297, frame.width - 92)) < 1 && card.right < icon.left,
         centered: Math.abs(card.left + card.right - frame.left - frame.right) < 3 &&
           Math.abs(toggle.top + toggle.bottom - strip.bottom - frame.bottom) < 4,
         attached: Math.abs(start.x - card.right) < 1 && Math.abs(start.y - card.top - card.height / 2) < 1,
         rim: dx < 0 && dy > 0 && Math.abs(dx + dy) < 1 && Math.abs(Math.hypot(dx, dy) - icon.width / 2) < 1,
       };
     }), { message: 'Phone card and connector at ' + width }).toEqual({
-      compact: true, centered: true, attached: true, rim: true,
+      fits: true, centered: true, attached: true, rim: true,
     });
     await check();
     await toggle.click();
@@ -165,6 +165,34 @@ test('the phone models note centers below the timeline and stays plugged in whil
     await check();
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const app = await note.boundingBox();
+    const change = page.locator('.astrid-audience-phrase');
+    await change.click();
+    const tools = page.locator('article[data-callout="tools"]');
+    await expect(tools).toBeVisible();
+    await expect.poll(() => tools.boundingBox()).toEqual(app);
+    await change.click();
+    await expect(note).toBeVisible();
+  }
+});
+
+test('the hero keeps the verb with open models across both modes', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  for (const [width, height] of [[1440, 900], [1180, 690], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    const subtitle = page.locator('.astrid-hero-subtitle');
+    const change = subtitle.locator('.astrid-audience-phrase');
+    for (const verb of ['powered', 'embedded']) {
+      await expect(subtitle.locator('[data-pixels="verb"]')).toHaveText(verb);
+      await expect.poll(() => subtitle.evaluate(copy => {
+        const line = (selector: string) => copy.querySelector(selector)!.getBoundingClientRect().top;
+        const verbTop = line('[data-pixels="verb"]');
+        return Math.abs(line('.astrid-subtitle-shared') - verbTop) < 1 &&
+          line('[data-pixels="ending"]') > verbTop + 10;
+      })).toBe(true);
+      await change.click();
+    }
   }
 });
 

@@ -903,13 +903,14 @@
      Use the same layout for upright phones on both sides of those
      thresholds. The grid already gives short openings room to scroll. */
   .astrid-public-site[data-journey]:not([data-reading]) {
-    --j-intro-heading: min(var(--j-title), 9.2vw, 4.35 * var(--j-unit));
+    --j-intro-heading: min(11.5vw, 5.6 * var(--j-unit), 56px);
     --j-intro-body: clamp(13px, min(3.8vw, 2 * var(--j-unit)), 16px);
     --j-gutter: clamp(2px, 5vw - 14px, 10px);
     --j-bottom-gap: clamp(10px, 1.5 * var(--j-unit), 13px);
     --j-cap: clamp(50px, 6.1 * var(--j-unit), 52px);
-    /* The later chapter descriptions can wrap to three lines on the same sheet. */
-    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
+    /* Two tight display lines, then three lines of copy. The grid also
+       measures the sheet if a fallback font needs more room. */
+    --j-foot: calc(var(--j-pad) + 1.8 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
   }
   .astrid-public-site:not([data-reading]) .j-copy .j-note {
     padding-top: calc(var(--j-pad) + 4px);
@@ -918,7 +919,8 @@
     margin-block: var(--j-copy-gap) 9px;
   }
   .astrid-hero-copy .j-sheet h1 {
-    font-size: var(--j-intro-heading, var(--j-title));
+    --j-title: var(--j-intro-heading, 10vw);
+    font-size: var(--j-title);
   }
   .j-sheet .astrid-mobile-hero-subtitles .astrid-hero-subtitle {
     /* Fit the longer Agent clause in the actual padded sheet. */

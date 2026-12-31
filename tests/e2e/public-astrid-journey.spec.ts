@@ -3655,7 +3655,7 @@ test('only the changing phrases dissolve, even when the audience switch is inter
     button.click();
     return { dissolving, shared };
   });
-  expect(interrupted).toEqual({ dissolving: [true, true], shared: 0 });
+  expect(interrupted).toEqual({ dissolving: [true, true, true], shared: 0 });
   await expect(phrase).toHaveAccessibleName('Switch to Agent');
   await expect(phrase).toHaveText('creative agent');
   await expect.poll(() => phrase.evaluate((button) => button.closest('p')!.getAnimations({ subtree: true }).length)).toBe(0);

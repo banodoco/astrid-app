@@ -239,11 +239,16 @@
   letter-spacing: -.012em;
   text-wrap: balance;
 }
-/* Keep the second clause and its inline action together in both modes. */
+/* Keep the verb with “open models,” and the preposition with its action.
+   The first two groups can share a line on a wide tablet. */
 .astrid-subtitle-clause { display: block; }
-.astrid-subtitle-shared,
-.astrid-hero-subtitle [data-pixels="subject"] {
+.astrid-subtitle-clause:first-child span {
   display: inline-block;
+}
+/* The longer Agent line needs a second row in narrow copy columns.
+   Both subjects use that row so the switch never shifts the text. */
+@media (width < 540px), (orientation: landscape) {
+  .astrid-subtitle-clause:first-child > span { display: block; }
 }
 .astrid-hero-subtitle [data-pixels] {
   --subtitle-pixels: url('./subtitle-pixels.svg?inline');
@@ -257,11 +262,6 @@
   border-bottom: 1px dashed rgba(237, 107, 35, .78);
 }
 .astrid-audience-phrase em { font-style: italic; }
-@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
-  /* The desktop copy column is 296px wide. Both subjects get their own
-     line so the shared words stay put through the pixel transition. */
-  .astrid-subtitle-shared { display: block; }
-}
 .astrid-hero-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; max-width: 296px; }
 .astrid-button {
   display: inline-flex;
@@ -2083,20 +2083,12 @@
   .astrid-callout[data-callout="workflows"], [data-audience="agent"] .astrid-ghost-chip:nth-child(2) {
     --astrid-callout-width: calc(50% - 17px + min(8vw, 32px));
   }
-  /* Center the closed note in the space below the timeline. Its preview
-     unfolds upward without moving the button or its loading placeholder. */
-  .astrid-callout[data-callout="models"], [data-audience="app"] .astrid-ghost-chip:nth-child(3) {
-    --astrid-callout-width: clamp(162px, 49vw, 198px);
+  /* The lower card and its placeholder keep one slot on both sides.
+     Leave a 45px gutter for the launcher even on narrow screens. */
+  .astrid-callout:is([data-callout="models"], [data-callout="tools"]), .astrid-ghost-chip:nth-child(3) {
+    --astrid-callout-width: min(73.5vw, 297px, 100% - 90px);
     left: calc((100% - var(--astrid-callout-width)) / 2);
     bottom: calc((var(--astrid-phone-rail) - var(--astrid-phone-chip) - 2px) / 2);
-  }
-  /* The Agent note needs more room for its four logos. */
-  .astrid-callout[data-callout="tools"], [data-audience="agent"] .astrid-ghost-chip:nth-child(3) {
-    --astrid-launcher-room: max(72px, 100% * var(--astrid-phone-inset-ratio) + 40px);
-    bottom: var(--astrid-phone-gap);
-    --astrid-tools-room: clamp(0px, 100% - 266px, var(--astrid-launcher-room));
-    --astrid-callout-width: calc(100% - 24px - var(--astrid-tools-room));
-    left: calc(12px + var(--astrid-tools-room) / 2);
   }
   .astrid-callout[data-open="true"] { z-index: 2; }
   /* Titles scale with the screen so the half-width chips never cut theirs off. */

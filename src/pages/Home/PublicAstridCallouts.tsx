@@ -664,7 +664,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // hidden chat's desktop positioning box, which can move independently on resize.
         const box = launcherAnchor.getBoundingClientRect();
         const size = launcher.offsetWidth;
-        const centre = phone ? phoneLauncher(box, size) : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        const centre = phone ? phoneLauncher(box, stageRect, size) : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
         const left = centre.x - size / 2;
         const top = centre.y - size / 2;
         setAttribute(launcher, 'data-astrid-tracked', 'true');
@@ -1228,7 +1228,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   }, [active, appView, audience, callouts, reducedMotion, stageRef]);
 
   return (
-    <PublicAstridCalloutLayout audience={audience} reducedMotion={reducedMotion} active={active} move={moveRef}>
+    <PublicAstridCalloutLayout stageRef={stageRef} audience={audience} reducedMotion={reducedMotion} active={active} move={moveRef}>
       <svg ref={svgRef} className="astrid-callout-connectors" aria-hidden="true">
         {callouts.map((callout, index) => (
             <g key={index} style={calloutTiming(index, audience, callout.id, openingPhone)}>

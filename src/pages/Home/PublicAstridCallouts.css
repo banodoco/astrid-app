@@ -170,8 +170,8 @@
     height: clamp(32px, 5svh, 42px);
   }
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) .astrid-callout-preview { margin-top: 9px; }
-  .astrid-callout[data-callout="models"] .astrid-callout-preview {
-    height: clamp(34px, 10.5vw, 44px);
+  .astrid-callout:is([data-callout="models"], [data-callout="tools"]) .astrid-callout-preview {
+    height: clamp(44px, 24vw - 30px, 66px);
   }
   .astrid-callout .astrid-integration-logos { pointer-events: auto; }
   .astrid-callout .astrid-callout-link {

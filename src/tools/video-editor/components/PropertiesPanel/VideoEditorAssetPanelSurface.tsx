@@ -174,8 +174,10 @@ async function placeStoredPanelMedia(
     time: timeline.time,
     removeClipId: undefined,
     // A person can undo this placement and ask for the same media again, on this page or after a reload. The
-    // next free `clip-N` would then be the id the first placement was born with, which the Agent refuses.
+    // next free `clip-N`, and the next free `V<n>` or `A<n>` for a track the placement makes, would then be the
+    // ids the first placement was born with, which the Agent refuses.
     clipId: `clip-panel-${generateUUID().slice(0, 8)}`,
+    newTrackId: `track-panel-${generateUUID().slice(0, 8)}`,
     ...(app === undefined ? {} : { app }),
     applyEdit: timeline.applyEdit,
     onPlaced: (placement) => { outcome.placement = placement; },

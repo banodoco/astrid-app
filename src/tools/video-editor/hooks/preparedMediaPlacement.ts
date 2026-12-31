@@ -256,6 +256,8 @@ export interface PlaceVerifiedMediaArgs {
    * so a caller whose clip can be undone and added again names an id no earlier edit used.
    */
   clipId?: string;
+  /** The id of the track this placement makes when no existing one is free, named for the same reason as `clipId`. */
+  newTrackId?: string;
   /** The clip's `app` sidecar, already checked as the caller's own plain JSON namespace. */
   app?: Readonly<Record<string, unknown>>;
   applyEdit: TimelineApplyEdit;
@@ -280,6 +282,7 @@ export function placeVerifiedMedia({
   time,
   removeClipId,
   clipId,
+  newTrackId,
   app,
   applyEdit,
   onPlaced,
@@ -380,7 +383,7 @@ export function placeVerifiedMedia({
     rows: current.rows.map(row => ({ ...row, actions: row.actions.filter(action => action.id !== effectiveRemoveClipId) })) };
   const duration = nonImage ? prepared.durationSeconds! : 5;
   const target = planAssetDropTarget({ current: local, assetKind, trackId,
-    selectedTrackId, time, duration });
+    selectedTrackId, time, duration, ...(newTrackId !== undefined ? { newTrackId } : {}) });
   // A captured track pins the target. Without one the plan is the rule: it picks a compatible
   // track, and when none is free it appends the track and its row to this same edit.
   if (!target.ok || (captured && (target.trackId !== trackId || target.preparedCurrent !== local))) return decline('placement');

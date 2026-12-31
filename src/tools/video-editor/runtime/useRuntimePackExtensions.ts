@@ -5,7 +5,7 @@ import { generateIntegrityHash } from './extensionIntegrity';
 import type { ExtensionPackRecord } from './extensionStateRepository';
 import { useExtensionLoaderWiring } from './useExtensionLoaderWiring';
 import { runtimeApiBase } from '@/integrations/runtime/connection';
-import { setRuntimePacksUnsupported } from './runtimePackSupport';
+import { setInstalledPackIds, setRuntimePacksUnsupported } from './runtimePackSupport';
 
 /** The connection fields that name the Runtime for the pack re-poll key. */
 export interface RuntimePackKeySource {
@@ -45,6 +45,7 @@ export function useRuntimePackExtensions(directExtensions: readonly AstridExtens
           packsAbsent = true;
           if (timer !== undefined) window.clearInterval(timer);
           setRuntimePacksUnsupported(true);
+          setInstalledPackIds(null);
           if (!stopped) setTransportError(null);
           return;
         }
@@ -74,7 +75,13 @@ export function useRuntimePackExtensions(directExtensions: readonly AstridExtens
           for (const record of await repo.getAllPackRecords()) {
             if (record.bundleContentRef.startsWith('runtime:') && !ids.has(record.extensionId)) await repo.deletePackRecord(record.extensionId);
           }
-          if (!stopped) { last = fingerprint; setRepository(repo); setRefreshKey((key) => key + 1); }
+          if (!stopped) {
+            last = fingerprint;
+            // Bundled addon extensions follow this list: a pack the Runtime no longer lists is deselected.
+            setInstalledPackIds(inventory.packs.filter((admission: { enabled?: unknown }) => admission.enabled === true).map((admission: { packId: string }) => admission.packId));
+            setRepository(repo);
+            setRefreshKey((key) => key + 1);
+          }
         }
         setRuntimePacksUnsupported(false);
         if (!stopped) setTransportError(null);

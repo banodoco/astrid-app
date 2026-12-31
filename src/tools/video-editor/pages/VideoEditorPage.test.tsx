@@ -366,6 +366,7 @@ vi.mock("@/integrations/runtime/dataProvider.ts", () => ({
 // shared hoisted array so the page's `devLocalExtensions` filter sees them.
 vi.mock("@/tools/video-editor/dev/localExtensions.ts", () => ({
   devLocalExtensions: state.devLocalExtensions,
+  devLocalAddonPacks: new Map<string, string>(),
 }));
 
 vi.mock("@/tools/video-editor/components/AstridVideoEditorShell.tsx", () => ({

@@ -46,7 +46,8 @@ import { Label } from "@/shared/components/ui/primitives/label.tsx";
 import { getToastManager } from "@/shared/runtime/toastRuntime";
 import type { DataProvider } from "@/tools/video-editor/data/DataProvider.ts";
 import { VideoEditorProvider } from "@/tools/video-editor/contexts/VideoEditorProvider.tsx";
-import { devLocalExtensions } from "@/tools/video-editor/dev/localExtensions.ts";
+import { devLocalAddonPacks, devLocalExtensions } from "@/tools/video-editor/dev/localExtensions.ts";
+import { admitByInstalledPacks, useInstalledPackIds } from "@/tools/video-editor/runtime/runtimePackSupport.ts";
 import {
   TRANSCRIPT_LANE_FIXTURE_PARAM,
   withTranscriptFixture,
@@ -350,6 +351,9 @@ export default function VideoEditorPage() {
     getBuiltInDisabledSnapshot,
   );
 
+  // The Runtime's installed inventory: a bundled addon-pack extension runs only while its pack is installed.
+  const installedPackIds = useInstalledPackIds();
+
   const smokeDirectExtensions = useMemo(() => {
     // The routed native editor uses the same admitted catalog for every backend.
     // Arbitrary scratchpad manifests remain usable in DEV. Production alone
@@ -360,9 +364,9 @@ export default function VideoEditorPage() {
         ? devLocalExtensions
         : selectReviewedExtensions(devLocalExtensions)
     ).filter((extension) => !builtInDisabledIds.has(extension.manifest.id as string));
-    const direct = [...admittedExtensions];
+    const direct = admitByInstalledPacks(admittedExtensions, devLocalAddonPacks, installedPackIds);
     return direct.length > 0 ? direct : undefined;
-  }, [builtInDisabledIds]);
+  }, [builtInDisabledIds, installedPackIds]);
 
   // Extensions contribute overlays in every build.
   const timelineOverlaysEnabled =

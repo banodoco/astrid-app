@@ -4,7 +4,7 @@ import { getSettingsStore } from '@/shared/settings/instance';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setRuntimePacksUnsupported } from '@/tools/video-editor/runtime/runtimePackSupport';
+import { setInstalledPackIds, setRuntimePacksUnsupported } from '@/tools/video-editor/runtime/runtimePackSupport';
 import { ExtensionManager } from '@/tools/video-editor/components/ExtensionManager/ExtensionManager';
 import {
   ManagerLoadingState,
@@ -26,10 +26,11 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext', () => ({
 // extensions into the shared hoisted array so the manager's Built-in section
 // has inventory to render (and to prove inventory does not come from the
 // runtime's enabled-extension list).
-const devLocalState = vi.hoisted(() => ({ extensions: [] as any[] }));
+const devLocalState = vi.hoisted(() => ({ extensions: [] as any[], addonPacks: new Map<string, string>() }));
 
 vi.mock('@/tools/video-editor/dev/localExtensions', () => ({
   devLocalExtensions: devLocalState.extensions,
+  devLocalAddonPacks: devLocalState.addonPacks,
 }));
 
 // ---------------------------------------------------------------------------
@@ -3545,11 +3546,15 @@ describe('ExtensionManager — built-in extensions section (T2.4)', () => {
   beforeEach(() => {
     mockUseVideoEditorRuntime.mockReset();
     devLocalState.extensions.length = 0;
+    devLocalState.addonPacks.clear();
+    setInstalledPackIds(null);
     window.localStorage.clear();
   });
 
   afterEach(() => {
     (import.meta.env as Record<string, unknown>).DEV = originalDEV;
+    devLocalState.addonPacks.clear();
+    setInstalledPackIds(null);
     window.localStorage.clear();
   });
 
@@ -3818,6 +3823,52 @@ describe('ExtensionManager — built-in extensions section (T2.4)', () => {
       expect(localRow(REVIEWED_ID)).toBeInTheDocument();
       expect(localRow(REVIEWED_ID)).toHaveTextContent('Inactive');
       expect(screen.queryByText('No extensions are installed.')).not.toBeInTheDocument();
+    });
+
+    describe('a bundled extension from an addon pack', () => {
+      const WORLD_ID = 'haus.astrid.threejs-live-editor';
+      const NOT_INSTALLED = /Three\.js Worlds is not installed/;
+
+      function mountWorld(active: boolean) {
+        const world = makeLocalExtension(WORLD_ID, 'Three.js Live Editor');
+        devLocalState.extensions.push(world);
+        devLocalState.addonPacks.set(WORLD_ID, 'threejs_worlds');
+        mockUseVideoEditorRuntime.mockReturnValue({
+          extensionRuntime: makeRuntime([], active ? [{ manifest: world.manifest }] : []),
+          extensionStateRepository: null,
+          triggerExtensionRefresh: undefined,
+        });
+        render(<ExtensionManager />);
+      }
+
+      it.each([
+        ['neither pack', []],
+        ['the graphic pack only', ['graphic']],
+      ])('hints that Three.js Worlds is missing with %s installed', (_name, installed) => {
+        setInstalledPackIds(installed);
+        mountWorld(false);
+
+        expect(localRow(WORLD_ID)).toHaveTextContent(NOT_INSTALLED);
+        expect(localRow(WORLD_ID)).not.toHaveTextContent('contribution');
+      });
+
+      it.each([
+        ['the world pack only', ['threejs_worlds']],
+        ['both packs', ['graphic', 'threejs_worlds']],
+      ])('lists it active with %s installed', (_name, installed) => {
+        setInstalledPackIds(installed);
+        mountWorld(true);
+
+        expect(localRow(WORLD_ID)).toHaveTextContent('1 contribution');
+        expect(localRow(WORLD_ID)).not.toHaveTextContent(NOT_INSTALLED);
+      });
+
+      it('shows no hint while the installed inventory is unknown', () => {
+        mountWorld(true);
+
+        expect(localRow(WORLD_ID)).toHaveTextContent('1 contribution');
+        expect(localRow(WORLD_ID)).not.toHaveTextContent(NOT_INSTALLED);
+      });
     });
   });
 });

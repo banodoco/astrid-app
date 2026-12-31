@@ -279,6 +279,33 @@ describe('deferred live-scene operation implementation', () => {
     await expect(executeLiveSceneRequest(port, publish('new-publish'), scope, controller.signal)).resolves.toMatchObject({ kind: 'published' });
   });
 
+  it('refuses a camera edit while the live editor is deselected and takes it again once restored', async () => {
+    const { port, handler, binding, registration, current, gate, controller } = fixture();
+    gate.resolve();
+    const cameraEdit = (requestId: string): LiveSceneRequest => ({
+      ...publish(requestId), replacements: [{ before: '"fov": 40', after: '"fov": 55' }],
+    } as LiveSceneRequest);
+    await executeLiveSceneRequest(port, read(), scope, controller.signal);
+    await expect(executeLiveSceneRequest(port, cameraEdit('camera-a'), scope, controller.signal)).resolves.toMatchObject({ kind: 'published' });
+    expect(handler.mock.calls.at(-1)![0]).toMatchObject({ replacements: [{ before: '"fov": 40', after: '"fov": 55' }] });
+
+    // Deselecting the world disposes the one registration; nothing reaches the old handler.
+    binding.dispose();
+    const calls = handler.mock.calls.length;
+    await expect(executeLiveSceneRequest(port, cameraEdit('camera-b'), scope, controller.signal)).rejects.toThrow('unavailable or disposed');
+    expect(handler.mock.calls).toHaveLength(calls);
+
+    // Restoring registers exactly once, and the saved scene's captured revision is still the one it edits.
+    const restored = vi.fn<LiveSceneAuthoringHandler>(handler.getMockImplementation()!);
+    registration.register(restored);
+    expect(() => registration.register(restored)).toThrow('already registered');
+    expect(current.baseVersion).toBe(7);
+    await executeLiveSceneRequest(port, read('read-restored'), scope, controller.signal);
+    await expect(executeLiveSceneRequest(port, cameraEdit('camera-c'), scope, controller.signal)).resolves.toMatchObject({ kind: 'published' });
+    expect(restored).toHaveBeenCalledTimes(2);
+    expect(handler.mock.calls).toHaveLength(calls);
+  });
+
   it('reports load rejection as correlated ACP failure and invokes no handler', async () => {
     const { port, load, handler, gate, controller } = fixture();
     const followup = vi.fn(async (_prompt: string) => 'The operation failed to load.');

@@ -85,7 +85,7 @@ vi.mock('@/tools/video-editor/runtime/builtInExtensionEnablement.ts', () => ({
   subscribe: () => () => undefined,
   setBuiltInExtensionEnabled: vi.fn(),
 }));
-vi.mock('@/tools/video-editor/dev/localExtensions.ts', () => ({ devLocalExtensions: [] }));
+vi.mock('@/tools/video-editor/dev/localExtensions.ts', () => ({ devLocalExtensions: [], devLocalAddonPacks: new Map() }));
 vi.mock('@/tools/video-editor/dev/transcript-lane/fixtureProvider.ts', () => ({ TRANSCRIPT_LANE_FIXTURE_PARAM: 'transcriptLaneFixture', withTranscriptFixture: (value: unknown) => value }));
 vi.mock('@/tools/video-editor/runtime/extensionReleaseControls.ts', () => ({ selectReviewedExtensions: (items: unknown[]) => items }));
 vi.mock('@/app/localTestRuntime.ts', () => ({ publishLocalTestExtensionDiagnostics: vi.fn() }));

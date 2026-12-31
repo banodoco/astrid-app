@@ -31,7 +31,9 @@ export async function executeLiveSceneOperation(
       || !id(result.capture.packageObjectId) || !id(result.capture.entryObjectId)
       || typeof result.source?.text !== 'string' || result.source.text.length > request.length
       || !Number.isSafeInteger(result.source.offset) || result.source.offset < 0
-      || !Number.isSafeInteger(result.source.totalLength) || result.source.totalLength < result.source.offset + result.source.text.length
+      // A referenced object that resolved to nothing is a refusal, never an empty scene.
+      || !Number.isSafeInteger(result.source.totalLength) || result.source.totalLength < 1
+      || result.source.totalLength < result.source.offset + result.source.text.length
       || !Array.isArray(result.timing) || result.timing.length !== request.placementIds.length
       || result.timing.some((time, index) => time.id !== request.placementIds[index] || !Number.isFinite(time.at) || !Number.isFinite(time.duration))
       || JSON.stringify(result.placementIds) !== JSON.stringify(request.placementIds)) fail('Invalid live-scene read result');

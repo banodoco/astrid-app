@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AstridExtension } from '@astrid/editor-sdk';
 import { createIndexedDBExtensionStateRepository } from './extensionStateRepositoryIndexedDB';
 import { generateIntegrityHash } from './extensionIntegrity';
@@ -28,10 +28,19 @@ export function useRuntimePackExtensions(directExtensions: readonly AstridExtens
   const [repository, setRepository] = useState<ReturnType<typeof createIndexedDBExtensionStateRepository> | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [transportError, setTransportError] = useState<Error | null>(null);
+  // Each Runtime identity is one host authority generation: a reconnect, another Runtime or a new release
+  // re-admits every extension once, and nothing else does.
+  const authority = useRef({ runtimeKey, generation: 0 });
+  if (authority.current.runtimeKey !== runtimeKey) {
+    authority.current = { runtimeKey, generation: authority.current.generation + 1 };
+  }
+  const hostAuthorityGeneration = authority.current.generation;
   useEffect(() => {
     const repo = createIndexedDBExtensionStateRepository();
     let stopped = false;
     let running = false;
+    // A signal that arrived while a fetch was in flight: the answer may predate it, so ask again once.
+    let rerun = false;
     let last = '';
     let packsAbsent = false;
     async function refresh() {
@@ -53,7 +62,8 @@ export function useRuntimePackExtensions(directExtensions: readonly AstridExtens
         if (inventory.version !== 1 || !Number.isSafeInteger(inventory.revision) || inventory.revision < 0 || !Array.isArray(inventory.packs)) {
           throw new Error('Runtime installed pack inventory is malformed');
         }
-        const fingerprint = JSON.stringify(inventory);
+        // What the Runtime admits is its packs; the inventory revision also moves for changes that admit nothing new.
+        const fingerprint = JSON.stringify(inventory.packs);
         if (fingerprint !== last) {
           const ids = new Set<string>();
           for (const admission of inventory.packs) {
@@ -80,18 +90,29 @@ export function useRuntimePackExtensions(directExtensions: readonly AstridExtens
         if (!stopped) setTransportError(null);
       } catch (error) {
         if (!stopped) setTransportError(error instanceof Error ? error : new Error(String(error)));
-      } finally { running = false; }
+      } finally {
+        running = false;
+        if (rerun) { rerun = false; void refresh(); }
+      }
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), refreshIntervalMs);
-    const onRefresh = () => { if (packsAbsent) return; last = ''; setRefreshKey((key) => key + 1); void refresh(); };
+    // Re-ask the Runtime; the extensions re-resolve only if the admitted inventory differs from the last one applied.
+    const onRefresh = () => {
+      if (packsAbsent) return;
+      if (running) { rerun = true; return; }
+      void refresh();
+    };
     window.addEventListener('focus', onRefresh);
     window.addEventListener('astrid:pack-inventory-changed', onRefresh);
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', onRefresh); window.removeEventListener('astrid:pack-inventory-changed', onRefresh); };
   }, [refreshIntervalMs, runtimeKey]);
+  // Called after a local write (enablement, settings): the carrier changed even if the Runtime's inventory did not,
+  // so re-resolve. Unchanged admitted revisions are kept running by their lifecycle identity.
   const triggerExtensionRefresh = useCallback(() => {
+    setRefreshKey((key) => key + 1);
     window.dispatchEvent(new Event('astrid:pack-inventory-changed'));
   }, []);
-  const wiring = useExtensionLoaderWiring({ directExtensions, repository, bundleStore: repository, refreshKey });
+  const wiring = useExtensionLoaderWiring({ directExtensions, repository, bundleStore: repository, refreshKey, hostAuthorityGeneration });
   return { ...wiring, repository, triggerExtensionRefresh, error: transportError ?? wiring.error };
 }

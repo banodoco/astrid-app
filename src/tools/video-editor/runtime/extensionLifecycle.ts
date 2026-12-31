@@ -661,6 +661,7 @@ export function createExtensionLifecycleHost(
               hostDiagnostics.push(...replacement.diagnostics);
               replacement.dispose();
               stage.dispose();
+              if (incomingKey !== null) failedReplacements.set(id, incomingKey);
               continue;
             }
             suspended = true;

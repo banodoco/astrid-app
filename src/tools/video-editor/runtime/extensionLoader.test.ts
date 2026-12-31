@@ -3491,3 +3491,40 @@ describe('ExtensionLoader.load — a revision that cannot be retained again', ()
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// The admitted lifecycle identity the loader records
+// ---------------------------------------------------------------------------
+
+describe('ExtensionLoader.load — admitted lifecycle identity', () => {
+  it('records the admitted executable, manifest digest and host authority generation, not the module object', async () => {
+    const { admittedLifecycleKey } = await import('@/tools/video-editor/runtime/extensionLifecycle');
+    const { releaseAdmittedExtensionAssets } = await import('@/tools/video-editor/runtime/extensionLoader');
+    const bundleContent = 'lifecycle identity';
+    const packRecord = await makePackRecord('com.test.lifecycle-identity', '1.0.0', bundleContent);
+    const artifactManifest = artifactFixture(packRecord, bundleContent,
+      "export default { manifest, activate() { return { dispose() {} }; } };");
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/runtime/packs/leases/')) {
+        return { ok: true, redirected: false, json: async () => ({ version: 1, lease: 'f'.repeat(64), released: true }) } as Response;
+      }
+      return originalFetch(input, init);
+    }));
+    try {
+      const loader = createExtensionLoader();
+      const validation = loader.validate([{ kind: 'installed', packRecord, bundleContent, artifactManifest }]);
+      const pkg = validation.entries[0].validatedPackage!;
+      const first = (await loader.load([pkg])).loadedExtensions[0];
+      const again = (await loader.load([pkg])).loadedExtensions[0];
+      const nextAuthority = (await loader.load([pkg], { hostAuthorityGeneration: 1 })).loadedExtensions[0];
+      expect(again).not.toBe(first);
+      expect(admittedLifecycleKey(again)).toBe(admittedLifecycleKey(first));
+      expect(admittedLifecycleKey(first)).toContain(artifactManifest.digest);
+      expect(admittedLifecycleKey(nextAuthority)).not.toBe(admittedLifecycleKey(first));
+      for (const extension of [first, again, nextAuthority]) releaseAdmittedExtensionAssets(extension);
+    } finally {
+      vi.stubGlobal('fetch', originalFetch);
+    }
+  });
+});

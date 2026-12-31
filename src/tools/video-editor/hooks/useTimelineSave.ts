@@ -957,7 +957,7 @@ export function useTimelineSave(
       // Reload/Discard can finish while this async recovery build is running.
       // Never let that stale candidate reach commitData afterward.
       if (!isCurrentAction() || commit.editSeqRef.current !== editSeqAtStart) return;
-      if (persistence.isConflictExhaustedRef?.current) {
+      if (canonicalReloadInProgressRef.current || persistence.isConflictExhaustedRef?.current) {
         setRecoveryActionRefused(true);
         return;
       }
@@ -971,6 +971,18 @@ export function useTimelineSave(
       // only the record this candidate was built from, and leave a replacement for
       // the tab that owns it.
       if (!sameDraftRecord(await loadTimelineDraft(recoveryKey).catch(() => undefined), record)) {
+        setRecoveryActionRefused(true);
+        return;
+      }
+      // That read awaited too, and it is the last step before this operation
+      // publishes: a Discard, a reload or a new edit during it supersedes the
+      // candidate as surely as one during the build.
+      if (!isCurrentAction() || commit.editSeqRef.current !== editSeqAtStart) return;
+      if (canonicalReloadInProgressRef.current || persistence.isConflictExhaustedRef?.current) {
+        setRecoveryActionRefused(true);
+        return;
+      }
+      if (timelineEditability?.checkTimeline && !timelineEditability.checkTimeline().allowed) {
         setRecoveryActionRefused(true);
         return;
       }

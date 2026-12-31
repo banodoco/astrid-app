@@ -29,6 +29,23 @@ vi.mock('@/shared/lib/media/videoMetadata.ts', () => ({
 }));
 
 const persistenceOverride = vi.hoisted(() => ({ status: null as null | 'retrying' }));
+// The last read a recovery retry makes is asynchronous; a test can hold it open and
+// act in the window it leaves, which is exactly where a Discard or an edit can land.
+const draftReads = vi.hoisted(() => ({ count: 0, gateAt: 0, gate: null as Promise<void> | null, gated: 0 }));
+vi.mock('../data/timelineDraftIndexedDb', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../data/timelineDraftIndexedDb')>();
+  return { ...actual, loadTimelineDraft: async (...args: Parameters<typeof actual.loadTimelineDraft>) => {
+    const record = await actual.loadTimelineDraft(...args);
+    draftReads.count += 1;
+    // Held open after it read, so the caller's window between that read and the
+    // publish it guards is the window the test acts in.
+    if (draftReads.gateAt === draftReads.count && draftReads.gate) {
+      draftReads.gated += 1;
+      await draftReads.gate;
+    }
+    return record;
+  } };
+});
 vi.mock('./useTimelinePersistence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useTimelinePersistence')>();
   return { ...actual, useTimelinePersistence: (...args: Parameters<typeof actual.useTimelinePersistence>) => {
@@ -64,12 +81,17 @@ function applyChanges(payload: Json, changes: Array<{ op: string; path: string[]
 
 async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>; failSends?: boolean; gates?: Array<Promise<void>>; waitForOwner?: boolean; canonicalReload?: boolean; basisGate?: Promise<void>; failFirstBasis?: boolean; basisFailure?: unknown; headBusyFirstSend?: boolean;
   /** The head the Runtime's verified basis reports; a missing publication is a basis with no pin. */
-  basisHead?: { revisionId: string; publicationId?: string } } = {}) {
+  basisHead?: { revisionId: string; publicationId?: string };
+  /** The head the mounted editor displays; a missing publication is a displayed head with no pin. */
+  displayedHead?: { revisionId: string; publicationId?: string } } = {}) {
   const config = createDefaultTimelineConfig();
   const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' },
     { timelineId: TIMELINE, projectId: 'project-commit' }).data.canonical_document;
+  const displayed = options.displayedHead === undefined ? head : { projectId: head.projectId, timelineId: TIMELINE,
+    headRevisionId: options.displayedHead.revisionId,
+    ...(options.displayedHead.publicationId === undefined ? {} : { headPublicationId: options.displayedHead.publicationId }) };
   const data = await buildTimelineData({ ...config, clips: [{ id: 'clip-a', at: 0, track: 'V1', clipType: 'hold', hold: 1 }] },
-    { assets: {} }, undefined, 1, undefined, head);
+    { assets: {} }, undefined, 1, undefined, displayed);
   document.parent_revision.payload = JSON.parse(JSON.stringify({ config: data.config, clips: data.config.clips, registry: data.registry, occurrences: [] }));
   document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
   let current = document;
@@ -114,7 +136,7 @@ async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>;
   const provider = {
     persistenceEnabled: true,
     loadTimeline: vi.fn(async () => options.canonicalReload
-      ? ({ config: data.config, configVersion: 1, head }) : ({ config: createDefaultTimelineConfig(), configVersion: 1 })),
+      ? ({ config: data.config, configVersion: 1, head: displayed }) : ({ config: createDefaultTimelineConfig(), configVersion: 1 })),
     loadAssetRegistry: vi.fn(async () => ({ assets: {} })),
     saveTimeline: vi.fn(async () => { throw new Error('Legacy save must not be called'); }),
     resolveAssetUrl: vi.fn(async (file: string) => file),
@@ -144,6 +166,32 @@ async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>;
 
 type Harness = Awaited<ReturnType<typeof mount>>;
 
+/** Seed a retryable draft under this tab's own owner and mount an editor that offers it. */
+async function mountOfferedDraft(options: Parameters<typeof mount>[0] = {}) {
+  const seed = await mount();
+  const base = seed.hook.result.current.dataRef.current!;
+  seed.hook.unmount();
+  await saveTimelineDraft(TIMELINE, { config: { ...base.config, output: { ...base.config.output, file: 'recovered.mp4' } },
+    registry: base.registry, bundle: null }, 1, { ownerId: 'this-tab', draftIdentity: 'this-identity',
+    baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+    baseHeadPublicationId: 'p0' });
+  const harness = await mount(options);
+  await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+  return harness;
+}
+
+/** Hold the retry's last IndexedDB read open, so the test can act in the window it leaves. */
+function holdNextRecoveryRead() {
+  // The retry's own entry read is the next one; the read after it is the last one before it publishes.
+  draftReads.gateAt = draftReads.count + 2;
+  let release!: () => void;
+  draftReads.gate = new Promise<void>((resolve) => { release = resolve; });
+  return async () => {
+    await vi.waitFor(() => expect(draftReads.gated).toBe(1));
+    return release;
+  };
+}
+
 async function author(harness: Harness, edit: (config: TimelineConfig) => TimelineConfig, gestureBasis?: NonNullable<Parameters<Harness['hook']['result']['current']['commitData']>[1]>['gestureBasis']) {
   const current = harness.hook.result.current.dataRef.current!;
   const next = await buildTimelineData(edit(structuredClone(current.config)), current.registry, undefined, 1, undefined, current.head);
@@ -156,6 +204,10 @@ describe('useTimelineSave refused authoring edits', () => {
   beforeEach(() => {
     resetFakeIndexedDB();
     vi.stubGlobal('indexedDB', createFakeIndexedDB());
+    draftReads.count = 0;
+    draftReads.gateAt = 0;
+    draftReads.gate = null;
+    draftReads.gated = 0;
     descriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
     Object.defineProperty(navigator, 'locks', { configurable: true, value: {
       request: async (name: string, _options: unknown, work: (lock: object | null) => Promise<unknown>) => {
@@ -599,6 +651,57 @@ describe('useTimelineSave refused authoring edits', () => {
       expect(draft).toMatchObject({ ownerId: 'other-tab' });
       expect(draft?.draft).toMatchObject({ config: { output: { file: 'theirs-again.mp4' } } });
       expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a displayed head that carries no acceptance pin, with nothing posted', async () => {
+    // The basis is valid and current; the head the editor is showing is the one with no pin.
+    const harness = await mount({ waitForOwner: false, displayedHead: { revisionId: 'r0' } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_MISSING_PIN_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toBe(BOOTSTRAP_PUBLICATION_MOVED_COPY);
+      expect(harness.hook.result.current.saveStatus).toBe('error');
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toBeNull();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('starts no recovery after an edit that lands while the last recovery read is in flight', async () => {
+    const harness = await mountOfferedDraft();
+    try {
+      const waitForGate = holdNextRecoveryRead();
+      const retry = harness.hook.result.current.retryRecoveredDraft();
+      const release = await waitForGate();
+      // A newer edit, made after the retry read its draft: it must not be overtaken.
+      await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'edited.mp4', fps: 24 } }));
+      release();
+      await act(async () => { await retry; });
+      await act(async () => { await harness.hook.result.current.flushPendingSave().catch(() => {}); });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(harness.hook.result.current.dataRef.current?.config.output.file).toBe('edited.mp4');
+      expect(JSON.stringify(harness.sent)).not.toContain('recovered.mp4');
+      // The newer draft is the one in the slot: the abandoned recovery never replaced it.
+      expect((await loadTimelineDraft(TIMELINE))?.draft).toMatchObject({ config: { output: { file: 'edited.mp4' } } });
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('starts no recovery after a Discard that lands while the last recovery read is in flight', async () => {
+    const harness = await mountOfferedDraft({ canonicalReload: true });
+    try {
+      const waitForGate = holdNextRecoveryRead();
+      const retry = harness.hook.result.current.retryRecoveredDraft();
+      const release = await waitForGate();
+      const discarding = harness.hook.result.current.discardRecoveredDraft();
+      release();
+      await act(async () => { await Promise.all([retry, discarding.catch(() => {})]); });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      // The discarded payload is not adopted back over the reloaded timeline.
+      expect(harness.hook.result.current.dataRef.current?.config.output.file).not.toBe('recovered.mp4');
+      await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
     } finally { harness.hook.unmount(); }
   });
 

@@ -5,6 +5,7 @@ import {
   runtimeFixture,
   sha256Digest,
   TIMELINE_ID,
+  type RuntimeFixture,
 } from '@/test/fakeWorkspaceRuntime.ts';
 import type { FakeObjectStore } from '@/test/fakeObjectStore.ts';
 
@@ -165,4 +166,85 @@ describe('runtimeFixture retired timeline routes', () => {
       expect(response.status).toBe(410);
       expect(decode(response.body)).toMatchObject({ code: 'retired_route', details: { reason: 'timeline_commit_required' } });
     });
+});
+
+describe('runtimeFixture timeline commits (the App\'s own write route)', () => {
+  const commit = (fixture: RuntimeFixture, request: unknown, key = 'commit-1') =>
+    fixture.transport('POST', `${TIMELINE}/commit`, { 'Idempotency-Key': key }, new TextEncoder().encode(JSON.stringify(request)));
+  const setFps = { schema_version: 1, op: 'doc.patch', version: '1', select: null,
+    args: { changes: [{ op: 'set', ref: 'parent', path: ['config', 'output', 'fps'], value: 24 }] } };
+  const base = { api_version: 1, project_id: PROJECT_ID, timeline_id: TIMELINE_ID,
+    base_revision_id: 'parent-r1', base_publication_id: 'publication-current', commands: [setFps] };
+
+  it('executes the commands, advances the head and serves them back from its own history', async () => {
+    const fixture = runtimeFixture();
+    const accepted = await commit(fixture, base);
+    expect(accepted.status).toBe(200);
+    const { data, receipt } = decode(accepted.body);
+    expect(receipt).toMatchObject({ command_kind: 'timeline.commit', idempotency_key: 'commit-1', project_id: PROJECT_ID });
+    expect(data).toMatchObject({ status: 'accepted', base_revision_id: 'parent-r1', base_publication_id: 'publication-current',
+      previous_revision_id: 'parent-r1', accepted_revision_id: data.accepted_revision_id });
+    // The written effect is the published image, not the request that produced it.
+    expect(data.canonical_document.parent_revision.payload.config.output.fps).toBe(24);
+    expect(data.canonical_document.parent_revision.revision_id).toBe(data.accepted_revision_id);
+
+    const revision = decode((await fixture.transport('GET', `${TIMELINE}/composition-revisions/${data.accepted_revision_id}`, {})).body);
+    expect(revision.payload.config.output.fps).toBe(24);
+    const head = decode((await fixture.transport('GET', `${TIMELINE}/commits?limit=50`, {})).body);
+    expect(head.head).toEqual({ revision_id: data.accepted_revision_id, publication_id: receipt.receipt_id });
+    // The seeded head is the chain's root, so an undo target walk always terminates.
+    expect(head.items.map((item: Record<string, unknown>) => item.intent)).toEqual(['recorded', 'bootstrap']);
+    // The history names the session actor the venue's own handshake answers with.
+    const actor = decode((await fixture.transport('GET', '/v1/handshake', {})).body).actor_id;
+    expect(head.items[0]).toMatchObject({ revision_id: data.accepted_revision_id, publication_id: receipt.receipt_id,
+      previous: { revision_id: 'parent-r1', publication_id: 'publication-current' },
+      publisher: actor, records: { schema_version: 1, undo_of: [] } });
+  });
+
+  it('refuses a stale base with the Runtime\'s own conflict, leaving the head alone', async () => {
+    const fixture = runtimeFixture();
+    await commit(fixture, base);
+    const stale = await commit(fixture, { ...base, base_revision_id: 'parent-r1' }, 'commit-2');
+    expect(stale.status).toBe(409);
+    expect(decode(stale.body)).toMatchObject({ code: 'conflict', details: { reason: 'stale_head', expected: { revision_id: 'parent-r1' },
+      current: { revision_id: 'commit-r1', publication_id: 'publication-r1' } } });
+  });
+
+  it('replays an idempotency key and refuses the same key with different bytes', async () => {
+    const fixture = runtimeFixture();
+    const first = await commit(fixture, base);
+    const replay = await commit(fixture, base);
+    expect(replay.body).toEqual(first.body);
+    const mismatch = await commit(fixture, { ...base, label: 'other' });
+    expect(mismatch.status).toBe(409);
+    expect(fixture.read().headRevisionId).toBe('commit-r1');
+  });
+
+  it('inverts a publication from its published before-image, and the inverse of that inverse restores the effect', async () => {
+    const fixture = runtimeFixture();
+    const accepted = await commit(fixture, base);
+    const { data, receipt } = decode(accepted.body);
+    const undo = await commit(fixture, { ...base, base_revision_id: data.accepted_revision_id, base_publication_id: receipt.receipt_id,
+      commands: [{ schema_version: 1, op: 'timeline.inverse', version: '1', select: null, args: { publications: [receipt.receipt_id] } }] },
+    'commit-undo');
+    expect(decode(undo.body).data.canonical_document.parent_revision.payload.config.output.fps).toBe(30);
+    expect(decode(undo.body).data.commands[0]).toMatchObject({ op: 'timeline.inverse' });
+
+    const redo = await commit(fixture, { ...base, base_revision_id: 'commit-r2', base_publication_id: 'publication-r2',
+      commands: [{ schema_version: 1, op: 'timeline.inverse', version: '1', select: null, args: { publications: ['publication-r2'] } }] },
+    'commit-redo');
+    expect(decode(redo.body).data.canonical_document.parent_revision.payload.config.output.fps).toBe(24);
+    const history = decode((await fixture.transport('GET', `${TIMELINE}/commits?limit=50`, {})).body);
+    expect(history.items.map((item: Record<string, unknown>) => item.records && (item.records as Record<string, unknown>).undo_of))
+      .toEqual([['publication-r2'], ['publication-r1'], [], null]);
+  });
+
+  it('refuses a command it cannot execute instead of accepting a change it did not make', async () => {
+    const fixture = runtimeFixture();
+    const refused = await commit(fixture, { ...base, commands: [{ schema_version: 1, op: 'clip.split', version: '1', select: 'parent/clip:x',
+      args: { on: 1, right_id: 'y' } }] });
+    expect(refused.status).toBe(409);
+    expect(decode(refused.body)).toMatchObject({ code: 'refused', details: { status: 'refused' } });
+    expect(fixture.read().headRevisionId).toBe('parent-r1');
+  });
 });

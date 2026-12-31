@@ -20,23 +20,26 @@
  * undo returns it to the parked position, redo carries it away again — so a
  * build that ignored the keys could not report a fast reversion.
  *
- * CONDITIONAL, like `export`. A reversion needs the Runtime to accept the edit.
- * This venue's Runtime does not: the fake Runtime's fixture serves no timeline
- * write, so the App's own
- * `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` is answered
- * HTTP 500 `fake_internal` — `src/test/fakeWorkspaceRuntime.ts` throws
- * `unexpected ${method} ${path}` for it ("legacy timeline writes are retired;
- * submit EditCommands through commitTimeline", `retiredTimelineResponse`) and
- * `tests/e2e/fake-runtime/server.ts` maps a fixture throw to a 500 ("its
- * failures … become 500s"). The App's durable history never settles, its Undo
- * control stays `disabled` (`TimelineEditorShellToolbar.tsx`:
- * `disabled={!chrome.canUndo}`) and Ctrl+Z is a no-op. When the venue refuses
- * that route — asked directly, at run time — the run is RECORDED as the named
- * stand-in the card allows, quoting the refusal and the disabled control; on a
- * venue that serves it the same file measures the reversion for real.
+ * CONDITIONAL, like `export`. A reversion needs the Runtime to accept the edit, so
+ * the run asks the venue before it measures: `probeCommitRoute` puts one dry-run
+ * commit through the App's own write route
+ * (`POST /v1/projects/demo-project-id/timelines/demo-timeline/commit`,
+ * `generated.ts`: `commitTimeline`) at the venue's own current head. A venue that
+ * serves it answers with the Runtime's own verdict and the run MEASURES: the drag
+ * commits, `Ctrl+Z` commits its inverse, and `Ctrl+Shift+Z` commits the inverse of
+ * that. A venue that serves no such route answers with a status ≥ 400 — the fixture
+ * throws for an unknown path (`src/test/fakeWorkspaceRuntime.ts`: `unexpected
+ * ${method} ${path}`) and `tests/e2e/fake-runtime/server.ts` maps a fixture throw to
+ * HTTP 500 `fake_internal` — the App's durable history never settles, its Undo
+ * control stays `disabled` (`TimelineEditorShellToolbar.tsx`: `disabled={!chrome.canUndo}`)
+ * and `Ctrl+Z` is a no-op. On such a venue the run is RECORDED as the named stand-in
+ * the card allows, quoting the refusal and the disabled control; on a venue that
+ * serves it the same file measures the reversion for real.
  *
  * Run alone on GitHub-hosted ubuntu-24.04 by `.github/workflows/focused-proof.yml`
- * as `node --test --reporter=junit scripts/perf/tf2-undo-redo.test.mjs`.
+ * as `node --test --reporter=junit scripts/perf/tf2-undo-redo.test.mjs`; run locally
+ * the same command, and the manifest then names the machine it ran on
+ * (`venueLabel()`), never the CI runner it did not.
  *
  * Measuring half: this file changes measuring tools only, never the product, and
  * never an existing test's assertions.
@@ -45,7 +48,7 @@ import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import {
   clipAtRest, clipRect, dragClipBy, isRefused, median, openVenue, pollUntil, probeCommitRoute,
-  redo, resetClip, rulerMap, seekByRuler, spread, undo, undoRedoState, writeManifest,
+  redo, resetClip, rulerMap, seekByRuler, spread, undo, undoRedoState, venueLabel, writeManifest,
 } from './tf2-harness.mjs';
 import { scenarioEntry } from './tf2-scenarios.mjs';
 
@@ -141,11 +144,10 @@ async function measureUndoRedo(page) {
   await redo(page);
   const redoResult = await waitForLeft(page, movedLeft ?? Number.NaN, redoStartedAt);
 
-  // Leave the control pristine for the next run *by measurement*, never by the
-  // undo above: this venue's Runtime refuses every commit, so the App's durable
-  // history never settles and its Ctrl+Z is a no-op here. A reset that trusted
-  // it would let drift build up until a later drag is clamped by the row and
-  // moves nothing (moved 0 px) - the tool's defect, not the App's behaviour.
+  // Park the clip for the next run with a real drag of its own, never by trusting
+  // the undo above: a drag is the tool's own gesture and the next run reads its own
+  // start position, so a venue whose undo did not settle cannot let drift build up
+  // until a later drag is clamped by the row and moves nothing (moved 0 px).
   const reset = await resetClip(page, EDIT_CLIP, parked.cx);
 
   return {
@@ -245,7 +247,7 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
       standInFor: ranAs === 'stand-in' ? entry.standInFor : undefined,
       venueProbe: { commit: commitProbe },
       controlsAtStart,
-      venue: 'GitHub-hosted ubuntu-24.04 (focused-proof.yml)',
+      venue: venueLabel(),
       control: { project: 'demo-project-id', timeline: 'demo-timeline', clip: EDIT_CLIP, dragPx: DRAG_PX },
       runs: RUNS,
       records,

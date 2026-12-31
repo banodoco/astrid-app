@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, platform, release, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -504,6 +504,11 @@ export function commitRoutePath(timelineId = TIMELINE_SLUG) {
   return `/v1/projects/${PROJECT_ID}/timelines/${timelineId}/commit`;
 }
 
+/** The Runtime route the App reads the timeline's own committed history through (`generated.ts`: `listTimelineCommits`). */
+export function commitHistoryPath(timelineId = TIMELINE_SLUG) {
+  return `${commitRoutePath(timelineId)}s`;
+}
+
 /** The Runtime route the App reads a dropped file's own bytes through (`generated.ts`: `getProjectMediaSelection`). */
 export function mediaSelectionRoutePath() {
   return `/v1/projects/${PROJECT_ID}/media-selection?asset=tf2-probe&generation_id=tf2-probe&variant_id=tf2-probe`;
@@ -532,14 +537,29 @@ export async function probeRuntimeRoute(env, { method = 'GET', path, body = null
   return { method, path, status: response.status, detail };
 }
 
-/** The venue's answer on the App's timeline-write route (one edit committed). */
-export function probeCommitRoute(env) {
+/**
+ * The venue's answer on the App's timeline-write route (`generated.ts`: `commitTimeline`).
+ *
+ * The probe asks with the venue's own current head pair and `dry_run`, so the answer is the
+ * Runtime's own verdict on the route and on the base it was given — 2xx when it would accept, the
+ * Runtime's own 409 when the base is stale, a refusal when it serves no such route. A probe that
+ * actually committed would advance the very history the measurement is read back from, and would
+ * leave its own publication in the App's undo targets. A venue that serves no history is asked with
+ * a base it cannot have accepted, so its answer is still its own.
+ */
+export async function probeCommitRoute(env) {
+  const response = await fetch(`${env.fakeOrigin}${commitHistoryPath()}?limit=1`, {
+    headers: { Authorization: `Bearer ${env.token}` },
+  }).catch(() => null);
+  const history = response?.ok ? await response.json().catch(() => null) : null;
+  const head = history?.head?.revision_id && history?.head?.publication_id
+    ? history.head : { revision_id: 'tf2-probe', publication_id: 'tf2-probe' };
   return probeRuntimeRoute(env, {
     method: 'POST',
     path: commitRoutePath(),
     body: {
       api_version: 1, project_id: PROJECT_ID, timeline_id: TIMELINE_SLUG,
-      base_revision_id: 'tf2-probe', base_publication_id: 'tf2-probe', commands: [],
+      base_revision_id: head.revision_id, base_publication_id: head.publication_id, commands: [], dry_run: true,
     },
   });
 }
@@ -616,44 +636,41 @@ export async function writeManifest(name, manifest) {
   return path;
 }
 
+/**
+ * Where this run actually happened, for the manifest: the CI runner's own label when
+ * the file runs under GitHub Actions (`RUNNER_OS`/`RUNNER_ARCH`), else the machine and
+ * Node that ran it. A manifest that named a CI runner it did not run on would be a
+ * false record of the venue.
+ */
+export function venueLabel() {
+  if (process.env.RUNNER_OS) return `GitHub-hosted ${process.env.RUNNER_OS} ${process.env.RUNNER_ARCH ?? ''} (focused-proof.yml)`.trim();
+  return `${hostname()} ${platform()} ${release()} (node ${process.version})`;
+}
+
 /** A fresh artifacts directory for screenshots/captures on this run. */
 export function makeArtifactsDir(prefix) {
   return mkdtemp(`${tmpdir()}/${prefix}`);
 }
 
-/** The seeded timeline's current head revision id, as the fake Runtime's own list read reports it. */
-async function timelineHeadRevision(env) {
-  const response = await fetch(`${env.fakeOrigin}/v1/projects/${PROJECT_ID}/timelines`, {
-    headers: { Authorization: `Bearer ${env.token}` },
-  });
-  if (!response.ok) throw new Error(`fake Runtime timeline list returned HTTP ${response.status}`);
-  const { items } = await response.json();
-  const timeline = (items ?? []).find((item) => item.timeline_id === TIMELINE_SLUG || item.slug === TIMELINE_SLUG);
-  if (!timeline?.head_revision_id) throw new Error(`fake Runtime did not list ${TIMELINE_SLUG} with a head revision`);
-  return timeline.head_revision_id;
-}
-
 /**
- * Serve the two Runtime reads the fake Runtime's fixture omits but the App's local
- * save session asks for. Without them `withTimelineSaveReadiness`
+ * Serve the one Runtime read the fake Runtime's fixture omits but the App's local
+ * save session asks for. Without it `withTimelineSaveReadiness`
  * (`src/tools/video-editor/lib/timeline-editability.ts`) keeps every edit surface
  * read-only, so a drag is refused (`timeline_read_only`) and measures nothing.
  *
- * The responses are the Runtime's own contract, not product behaviour — the same
- * shapes the App's own save-session environment serves in
+ * The response is the Runtime's own contract, not product behaviour — the shape the
+ * App's own save-session environment serves in
  * `src/tools/video-editor/commands/__tests__/commitSessionEnvironment.ts`:
- *   - `GET .../timelines/:t/commits?limit=50` → an empty history page carrying the head;
- *   - `GET .../composition-revisions/:rev`    → the fixture revision plus the empty
- *                                                dependency manifest a verified head carries.
- * Every gesture, plan, commit and DOM read below is the App's own.
+ *   - `GET .../composition-revisions/:rev` → the fixture revision plus the empty
+ *                                            dependency manifest a verified head carries.
+ *
+ * The App's history read (`GET .../timelines/:t/commits`) is deliberately NOT
+ * shimmed: the venue answers it itself, from its own writer's record
+ * (`src/test/fakeWorkspaceRuntime.ts`), so a scenario that measures an undo reads
+ * the history its own commits produced rather than a fabricated page. Every
+ * gesture, plan, commit and DOM read below is the App's own.
  */
-export async function installRuntimeReadShims(page, env) {
-  const head = await timelineHeadRevision(env);
-  await page.route('**/api/runtime/v1/projects/*/timelines/*/commits*', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ items: [], next_cursor: null, head: { revision_id: head, publication_id: 'publication-current' } }),
-  }));
+export async function installRuntimeReadShims(page) {
   await page.route('**/api/runtime/v1/projects/*/timelines/*/composition-revisions/*', async (route) => {
     const response = await route.fetch();
     let body;
@@ -680,7 +697,7 @@ export async function openVenue({ viewport = { width: 1600, height: 1000 }, init
   const browser = await chromium.launch({ args: BROWSER_ARGS });
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
-  await installRuntimeReadShims(page, env);
+  await installRuntimeReadShims(page);
   // On the record before the App's first request: the venue's own refusals.
   const runtime = watchRuntimeResponses(page);
   if (init) await init(page);

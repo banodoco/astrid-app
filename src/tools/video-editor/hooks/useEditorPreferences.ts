@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useEditorSettings } from '@/tools/video-editor/settings/useEditorSettings.ts';
 
 export type ClipTab = 'effects' | 'timing' | 'position' | 'audio' | 'text';
@@ -117,7 +117,14 @@ export function useEditorPreferences(timelineId: string, viewportWidth: number, 
     ...patch,
   }), [initialDefaults]);
 
-  const normalizedPreferences = normalizePreferences(preferences, initialDefaults);
+  // Memoised on the stored record: this object is handed to the timeline store,
+  // and `normalizePreferences` rebuilds it (and its nested maps) on every call, so
+  // recomputing it per render replaced the whole `data` slice — and with it every
+  // editor consumer — on renders that changed nothing (Plan 86 TF-4.2).
+  const normalizedPreferences = useMemo(
+    () => normalizePreferences(preferences, initialDefaults),
+    [preferences, initialDefaults],
+  );
 
   const scale = 5;
   const scaleWidth = normalizedPreferences.scaleWidth;

@@ -674,17 +674,30 @@ export async function installRuntimeReadShims(page, env) {
  * scenario installs a page script that must exist before React mounts (the
  * redraw counter, say) — Playwright's `addInitScript` applies on the next
  * navigation.
+ *
+ * `editorPath` overrides the editor URL's path/query, so a scenario can select a
+ * route the App itself exposes (e.g. its DEV `localBrowserRender=1` WebCodecs
+ * proof flag) without changing the default venue for every other scenario.
+ *
+ * `PW_CHANNEL` selects an installed browser distribution by channel (e.g.
+ * `chrome` for Chrome-for-Testing, which carries proprietary codecs). Unset, the
+ * launch is exactly Playwright's bundled Chromium — the default is unchanged.
  */
-export async function openVenue({ viewport = { width: 1600, height: 1000 }, init } = {}) {
+export async function openVenue({
+  viewport = { width: 1600, height: 1000 },
+  init,
+  editorPath = EDITOR_PATH,
+} = {}) {
   const env = await boot();
-  const browser = await chromium.launch({ args: BROWSER_ARGS });
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || undefined, args: BROWSER_ARGS });
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   await installRuntimeReadShims(page, env);
   // On the record before the App's first request: the venue's own refusals.
   const runtime = watchRuntimeResponses(page);
   if (init) await init(page);
-  const opened = await openEditor(page, env.editorUrl);
+  const editorUrl = `${new URL(env.editorUrl).origin}${editorPath}`;
+  const opened = await openEditor(page, editorUrl);
   return {
     env, browser, context, page, runtime, ...opened,
     async close() {

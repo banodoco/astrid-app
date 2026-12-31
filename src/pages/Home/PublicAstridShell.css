@@ -842,9 +842,55 @@
   cursor: pointer;
 }
 .astrid-agent-launcher:focus-visible { outline: 3px solid #a94714; outline-offset: 3px; }
-/* On wide screens the field accepts drafts and explains the example on submit. */
+/* Show the same working request on every screen. Keep the draft field for
+   the scripted chapters and for embeds without a journey to navigate. */
 .astrid-composer { position: relative; margin: 0; }
-.astrid-next { display: none; }
+.astrid-composer:has(.astrid-next) > :is(.astrid-composer-field, .astrid-composer-note) { display: none; }
+.astrid-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  min-height: 40px;
+  padding: 4px 4px 4px 12px;
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--astrid-ink) 24%, var(--astrid-panel));
+  border-radius: 12px;
+  background: var(--astrid-panel);
+  color: var(--astrid-ink);
+  text-align: left;
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.26;
+  pointer-events: auto;
+  @media (pointer: coarse) { min-height: 44px; }
+}
+.astrid-next span:last-child {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--j-orange);
+  color: #24190e;
+}
+.astrid-next svg { width: 18px; height: 18px; }
+.astrid-next:is(:active, :focus-visible) { border-color: var(--j-orange); }
+.astrid-next:focus-visible { outline: 3px solid #a94714; outline-offset: 2px; }
+[data-theme="dark"] .astrid-next:focus-visible { outline-color: var(--j-orange); }
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-next { transition: border-color 220ms ease; }
+  .astrid-next span:last-child { transition: scale 200ms var(--j-rise); }
+  .astrid-next svg { transition: translate 270ms var(--j-rise); }
+  .astrid-next:active span:last-child { scale: .88; transition-duration: 85ms; }
+  .astrid-next:active svg { translate: 0 -3px; }
+  @media (hover: hover) {
+    .astrid-next:hover { border-color: var(--j-orange); }
+    .astrid-next:is(:focus-visible, :hover) svg { translate: 0 -2px; }
+  }
+}
 .astrid-composer-field {
   display: flex;
   align-items: center;
@@ -1959,52 +2005,14 @@
   .astrid-example-result img { width: 44px; height: 32px; flex-basis: 44px; }
   .astrid-example-result strong { font-size: 12px; }
   .astrid-example-result span { font-size: 11px; }
-  /* In the scaled phone example the whole request is a link. Compensate
-     for both scales so even the smallest card has a full 44px target. */
-  .astrid-composer:has(.astrid-next) > :is(.astrid-composer-field, .astrid-composer-note) { display: none; }
+  /* Keep a 44px target through both scales on the phone. */
   .astrid-next {
     --card-scale: calc(var(--astrid-phone-scale) * var(--astrid-phone-chat-scale));
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    position: relative;
     min-height: calc(44px / var(--card-scale));
     padding: 6px 6px 6px 12px;
-    gap: 5px;
-    border: 1px solid color-mix(in srgb, var(--astrid-ink) 24%, var(--astrid-panel));
-    border-radius: 12px;
-    background: var(--astrid-panel);
-    color: var(--astrid-ink);
-    text-align: left;
-    text-decoration: none;
-    font-weight: 500;
     font-size: clamp(14px, 13px / var(--card-scale), 17px);
-    line-height: 1.26;
-    pointer-events: auto;
   }
-  .astrid-next span:last-child {
-    display: grid;
-    flex: none;
-    width: 34px;
-    height: 34px;
-    place-items: center;
-    border-radius: 8px;
-    background: var(--j-orange);
-    color: #24190e;
-  }
-  .astrid-next svg { width: 18px; height: 18px; }
-  .astrid-next:is(:active, :focus-visible) { border-color: var(--j-orange); }
-  .astrid-next:focus-visible { outline: 3px solid #a94714; outline-offset: 2px; }
-  [data-theme="dark"] .astrid-next:focus-visible { outline-color: var(--j-orange); }
-  @media (prefers-reduced-motion: no-preference) {
-    .astrid-next span:last-child { transition: scale 200ms var(--j-rise); }
-    .astrid-next svg { transition: translate 270ms var(--j-rise); }
-    .astrid-next:active span:last-child { scale: .88; transition-duration: 85ms; }
-    .astrid-next:active svg { translate: 0 -3px; }
-    @media (hover: hover) {
-      .astrid-next:is(:focus-visible, :hover) svg { translate: 0 -2px; }
-    }
-  }
+  .astrid-next span:last-child { width: 34px; height: 34px; }
   /* The track's name cannot fit its narrow header here ("Li…"); the camera icon alone marks the row. */
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group > .truncate { display: none; }
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group { justify-content: center; }
@@ -2299,9 +2307,9 @@
     transition: none;
   }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-chat-surface {
-    /* As tall as the exchange needs, centred between the chips, and never taller than the room there is:
-       on a short screen the messages scroll inside it. */
-    inset: 0; width: 99%; height: fit-content; max-height: calc(100% / var(--astrid-phone-chat-scale)); margin: auto;
+    /* A size-contained thread needs a definite height. Fill the space
+       between the chips and let only the conversation scroll within it. */
+    inset: 0; width: 99%; height: calc(100% / var(--astrid-phone-chat-scale)); margin: auto;
     transform: none; scale: var(--astrid-phone-chat-scale);
     display: flex; flex-direction: column;
     border-color: color-mix(in srgb, var(--astrid-ink) 24%, var(--astrid-panel));

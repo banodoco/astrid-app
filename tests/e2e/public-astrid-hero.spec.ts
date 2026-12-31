@@ -1,0 +1,145 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { fixJourneyTime } from './support/journeyTime';
+
+const question = 'Animate this lake with Minimax H3.';
+
+// Use the rendered coordinates on this sticky page. Auto-scrolling a
+// target to the viewport center can also advance the chapter.
+async function pointAt(page: Page, target: Locator) {
+  await expect(target).toBeInViewport();
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+async function open(page: Page, url = '/home?experience=app') {
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await fixJourneyTime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test('the hero ignores retired comparison links and keeps the selected presentation', async ({ page }) => {
+  await open(page, '/home?experience=app&hero=experiments&mix=&type=compare');
+  await page.keyboard.press('h');
+  await page.keyboard.press('o');
+  await expect(page.locator('#astrid-type-tester, [data-hx], .hx-panel')).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Hero experiments' })).toHaveCount(0);
+  const clip = page.locator('.clip-action[data-clip-id="light-study-01"]');
+  await expect(clip.locator('img')).toHaveCount(1);
+  await expect(clip.locator('.truncate')).toBeHidden();
+  const app = page.locator('[data-card-audience="app"]');
+  await expect(app.locator('h2')).toHaveText([
+    'Agent-powered editing', 'Live-code visuals', 'Run models locally',
+  ]);
+  const heights = (side: string) => page.locator('[data-card-audience="' + side + '"] .astrid-callout-preview')
+    .evaluateAll(previews => previews.map(preview => preview.clientHeight));
+  const originals = await heights('app');
+  expect(Math.min(...originals)).toBeGreaterThan(70);
+  await page.locator('.astrid-audience-switch').getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect.poll(() => heights('agent')).toEqual(originals);
+});
+
+test('the hero keeps the single thumbnail through the Light study handoff', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page);
+  const first = page.locator('.clip-action[data-clip-id="light-study-01"]');
+  await expect(first.locator('.truncate')).toBeHidden();
+  await expect(first.locator('img')).toBeVisible();
+  // Sample the old row even after the URL and the chapter have changed.
+  const passage = await first.evaluate(async clip => {
+    const root = clip.closest('.astrid-public-site')!;
+    const track = root.querySelector('[data-track-label] .truncate')!;
+    const ink = () => getComputedStyle(track).webkitTextFillColor;
+    const original = ink();
+    let moving = false;
+    let continuous = true;
+    location.hash = 'generate';
+    const deadline = performance.now() + 6000;
+    while (clip.isConnected && performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      if (!clip.isConnected || root.getAttribute('data-journey') !== '2') continue;
+      moving = true;
+      continuous &&= getComputedStyle(clip, '::before').backgroundImage === 'none'
+        && getComputedStyle(clip.querySelector('.truncate')!).visibility === 'hidden'
+        && clip.querySelector('img')!.getBoundingClientRect().width > 0
+        && ink() === original;
+    }
+    return { moving, continuous, departed: !clip.isConnected };
+  });
+  expect(passage).toEqual({ moving: true, continuous: true, departed: true });
+  await expect(page.locator('[data-action-id="lake-01"]')).toHaveCount(1);
+  await page.evaluate(() => { location.hash = 'tour-start'; });
+  await expect(first.locator('img')).toBeVisible();
+  await expect(first.locator('.truncate')).toBeHidden();
+});
+
+test('the hero expands descriptions in place on hover and keyboard focus', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page);
+  const card = page.locator('article[data-callout="timeline"]');
+  const caption = card.locator('p');
+  await expect(page.locator('.astrid-callout-connectors [data-tip="landed"]')).toHaveCount(3);
+  await expect(caption).toBeHidden();
+  await pointAt(page, card.locator('h2'));
+  await expect(caption).toHaveCSS('opacity', '1');
+  expect(await caption.evaluate(el => parseFloat(getComputedStyle(el).transitionDuration))).toBeGreaterThan(.3);
+  await page.mouse.move(10, 10);
+  await expect(caption).toBeHidden();
+  await card.getByRole('link').focus();
+  await expect(caption).toHaveCSS('opacity', '1');
+});
+
+test('the hero chat restores the prompt, reply, heading and request as one reading surface', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, '/home?experience=agent');
+  const chat = page.locator('.astrid-chat-surface');
+  const heading = chat.locator('.j-chat-heading strong');
+  const prompt = chat.locator('.j-prompt');
+  const request = chat.getByRole('link', { name: question });
+  const ink = () => chat.locator('.j-prompt > span:last-child,.j-bubble > span:last-child,.astrid-next > span:first-child')
+    .evaluateAll(elements => elements.map(el => getComputedStyle(el).opacity));
+  const background = () => prompt.evaluate(el => getComputedStyle(el).backgroundColor);
+  const muted = await background();
+  await expect(heading).toHaveCSS('opacity', '0.8');
+  await expect.poll(ink).toEqual(['0.62', '0.62', '0.62']);
+  await pointAt(page, prompt);
+  await expect.poll(ink).toEqual(['1', '1', '1']);
+  await expect(heading).toHaveCSS('opacity', '1');
+  await expect.poll(background).not.toBe(muted);
+  await pointAt(page, request);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect.poll(ink).toEqual(['1', '1', '1']);
+  await page.mouse.move(10, 10);
+  await expect.poll(ink).toEqual(['0.62', '0.62', '0.62']);
+  await expect.poll(background).toBe(muted);
+  await chat.getByRole('button', { name: /final shot/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(request).toBeFocused();
+  await expect.poll(ink).toEqual(['1', '1', '1']);
+  await request.press('Enter');
+  const root = page.locator('.astrid-public-site');
+  await expect(root).toHaveAttribute('data-journey', '4');
+  await expect(page.locator('#example-0')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.j-exchange[data-current=true]')).toContainText(question);
+  await expect(page.locator('.j-composer .j-draft')).toHaveCount(0);
+  await page.goBack();
+  await expect(root).toHaveAttribute('data-journey', '1');
+  await expect(request).toBeInViewport();
+});
+
+test('the hero leaves the preview still with reduced motion and sends by click', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, '/home?experience=agent');
+  const chat = page.locator('.astrid-chat-surface');
+  await pointAt(page, chat.locator('.j-prompt'));
+  await expect(chat.locator('.j-chat-heading strong')).toHaveCSS('opacity', '1');
+  await expect(chat.getByRole('button', { name: 'Play final shot' })).toBeVisible();
+  await chat.getByRole('link', { name: question }).click();
+  await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-journey', '4');
+  await expect(page.locator('.j-exchange[data-current=true]')).toContainText(question);
+});

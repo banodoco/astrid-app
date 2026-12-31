@@ -1,0 +1,155 @@
+/* The route changes before the opening clips have rolled under the label.
+   Keep the quieter treatment until the editor replaces the actual row. */
+.astrid-public-site:is([data-journey='1'],
+  [data-journey-from='1']:has(.astrid-timeline-surface [data-action-id|='light-study'])) {
+  --hero-frame: color-mix(in srgb, var(--astrid-panel) 80%, transparent);
+  --hero-hairline: color-mix(in srgb, var(--astrid-ink) 13.6%, transparent);
+
+  & :is(.astrid-timeline-surface, .astrid-inspector-surface) :is(div,button,span,label,input) {
+    -webkit-text-fill-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-shadow: none;
+  }
+  & :is(.astrid-inspector-surface, .astrid-timeline-surface, .astrid-player-surface) {
+    border-color: var(--hero-hairline) !important;
+    background-color: var(--hero-frame) !important;
+    box-shadow: 0 8px 18px -8px color-mix(in srgb, #25170d 16%, transparent) !important;
+  }
+  & :is(.astrid-timeline-surface, .astrid-inspector-panel-frame) :is(div,button,span,fieldset) {
+    border-color: var(--hero-hairline) !important;
+    box-shadow: none !important;
+  }
+  & :is(.astrid-timeline-surface,.astrid-inspector-panel-frame) :is([class*="bg-card"],[class*="bg-background"],[data-active][role='tab'],.clip-action) {
+    background-color: var(--hero-frame) !important;
+  }
+  & :is(.astrid-timeline-surface, .astrid-inspector-surface) :is([role=tablist],[class*='bg-accent'],[class*='bg-muted']) {
+    background-color: color-mix(in srgb, var(--astrid-ink) 3.2%, transparent) !important;
+  }
+  & .astrid-timeline-surface .clip-action[data-selected=true],
+  & .astrid-inspector-surface [role=tabpanel]:has(> :only-child > [data-clip-inspector-read-only]) > div {
+    border-color: color-mix(in srgb, #49b3f3 80%, transparent) !important;
+  }
+  & .astrid-preview-transport-outlet,
+  & :is(.astrid-timeline-surface,.astrid-inspector-panel-frame) :is(svg,[data-clip-surface-tint],canvas,[data-resize-edge]) {
+    filter: opacity(80%);
+  }
+  /* Preserve the editor's one left-hand poster and its layout box. */
+  & .clip-action[data-clip-id^='light-study-'] .truncate { visibility: hidden; }
+}
+
+/* The project stays in the same log. Show its player only while the
+   opening conversation is in the editor or folding down to its icon. */
+.astrid-example-result .hero-output { display: none; }
+.astrid-public-site[data-journey='1'] .astrid-chat-surface,
+.astrid-public-site .j-chat-frame[data-launcher='dock'] {
+  & .j-chat-heading strong { opacity: var(--reading-opacity, .8); }
+  & [data-opening] :is(.j-prompt,.j-bubble) > span:not(.astrid-visually-hidden),
+  & .astrid-next > span:first-child { opacity: var(--reading-opacity, .62); }
+  & [data-opening] .j-prompt {
+    background: var(--reading-bubble, color-mix(in srgb, #ff8538 28%, var(--astrid-panel)));
+    color: var(--reading-ink, var(--astrid-ink));
+  }
+
+  & .j-thread { container: exchange / size; }
+  & .j-thread-roll, & .j-thread-flow { height: 100%; min-height: 0; }
+  & .j-thread-flow { width: 100%; padding-block: 8px; }
+  & .j-exchange[data-opening] { margin: 0; gap: 6px; flex: 1 0 auto; justify-content: center; }
+  & .j-prompt, & .j-bubble { flex: none; padding: 5px 10px; max-width: 95%; }
+  /* Keep the same project in the log while its preview opens and closes. */
+  & .astrid-example-result:has(.hero-output) {
+    position: relative;
+    align-self: center;
+    width: 72%;
+    flex: 1 0 62px;
+    max-height: 48cqh;
+    min-height: 62px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    & > :is(img, div) { display: none; }
+  }
+  & .hero-output {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    background: #e5ddd3;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--astrid-ink) 11%, transparent);
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  & .hero-output video { width: 100%; height: 100%; position: absolute; object-fit: cover; }
+  & .hero-player-button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #201911b8;
+    color: #fffaf0;
+    position: relative;
+    transition: opacity .16s;
+  }
+  & .hero-player-button svg { width: 15px; fill: currentColor; }
+  & .hero-output:not(:hover,:focus-visible) .hero-player-button[data-running=true] { opacity: 0; }
+  & .hero-player-track {
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    transform-origin: left;
+    transform: scaleX(0);
+    background: #ed6b23;
+  }
+  @container exchange (height < 265px) {
+    & .j-thread-flow { font-size: 13px; padding-block: 4px; }
+    & .j-prompt, & .j-bubble { padding: 3px 8px; }
+  }
+}
+
+/* Restore the whole exchange together. Pointer over the window and
+   keyboard focus inside it share the same colors. */
+.astrid-public-site[data-journey='1'] .astrid-chat-surface .j-chat-frame:not([data-launcher]) {
+  &:has(:focus-visible) {
+    --reading-opacity: 1;
+    --reading-bubble: var(--j-orange);
+    --reading-ink: #251706;
+  }
+  @media (hover: hover) {
+    &:hover {
+      --reading-opacity: 1;
+      --reading-bubble: var(--j-orange);
+      --reading-ink: #251706;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .j-chat-heading strong, & [data-opening] :is(.j-prompt,.j-bubble) > span,
+    & .astrid-next > span:first-child { transition: opacity 310ms ease; }
+    & [data-opening] .j-prompt { transition: background-color 330ms ease, color 280ms ease; }
+  }
+}
+
+/* Let the caption grow to its own line count. Keep the same bottom or top
+   edge pinned so the artwork and its cable follow the card on reversal. */
+.astrid-public-site .astrid-callout:not([data-compact]) {
+  & .astrid-callout-content > p {
+    display: grid;
+    grid-template-rows: 1fr;
+    & > span { min-height: 0; overflow: hidden; }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: grid-template-rows 370ms cubic-bezier(.22,.7,.24,1) 45ms,
+        margin-top 320ms ease 45ms, opacity 240ms ease 130ms;
+    }
+  }
+  &:not(:hover,:focus-within) .astrid-callout-content > p {
+    grid-template-rows: 0fr;
+    margin-top: 0;
+    opacity: 0;
+    @media (prefers-reduced-motion: no-preference) {
+      transition-delay: 45ms, 45ms, 0s;
+      transition-duration: 265ms, 265ms, 130ms;
+    }
+  }
+}

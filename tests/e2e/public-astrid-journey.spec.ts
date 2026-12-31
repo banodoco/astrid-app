@@ -290,8 +290,8 @@ test('the phone request opens the example it names even on a return visit', asyn
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await expect(root).toHaveAttribute('data-journey', '1');
-  await expect(send).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Message Astrid' })).toBeVisible();
+  await expect(send).toBeInViewport();
+  await expect(page.getByRole('textbox', { name: 'Message Astrid' })).toHaveCount(0);
 });
 
 test('a short phone hands off the visible request from the end of its opening scroll', async ({ page }) => {

@@ -14,11 +14,8 @@ test('the Agent conversation keeps one frame and one text layout on the return t
     await expect(avatar).toBeVisible();
     await expect(site.locator('.astrid-callouts > article')).toHaveCount(3);
     await page.evaluate(() => document.fonts.ready);
-    const composer = site.getByRole('textbox', { name: 'Message Astrid' });
-    if (!isMobile) {
-      await composer.fill('Keep the final shot still');
-      await composer.blur();
-    }
+    const request = site.getByRole('link', { name: 'Animate this lake with Minimax H3.' });
+    await expect(request).toBeInViewport();
 
     // Track DOM identity as well as geometry. Two similarly sized windows
     // can otherwise crossfade at the endpoint without failing this test.
@@ -166,7 +163,7 @@ test('the Agent conversation keeps one frame and one text layout on the return t
       expect(await site.getAttribute('data-test-flew-out')).toBe('true');
       expect(await site.getAttribute('data-test-flew-home')).toBe('true');
     }
-    if (!isMobile) await expect(composer).toHaveValue('Keep the final shot still');
+    await expect(request).toBeInViewport();
     await expect(site.locator('.astrid-callouts > article').last()).toBeInViewport();
     expect(await site.getAttribute('data-test-chat-gap')).toBeNull();
     expect(await site.getAttribute('data-test-lost-icon')).toBeNull();

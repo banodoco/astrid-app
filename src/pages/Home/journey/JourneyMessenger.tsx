@@ -134,8 +134,13 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
       : delivery(chapter, d.step + Number(early), d.playing && !d.reduced, waiting);
   const { request, reply, pending, waiting: placeholder } = message;
   const layer = chapter === EXTEND && !pocket && motion && !!usualDelay;
-  // The phone's explicit suggestion already flies into the conversation.
-  // Opening the chapter window midway through a request cannot replay a send.
+  // An explicit send is already written. Only skip the opening draft on
+  // that visit, so a later scroll or replay can still type the request.
+  const previousSends = useRef(d.sends);
+  useLayoutEffect(() => {
+    if (chapter !== EXTEND || d.step !== 0) previousSends.current = d.sends;
+  }, [chapter, d.step, d.sends]);
+  const sentSuggestion = chapter === EXTEND && d.step === 0 && d.sends !== previousSends.current;
   const open = useRef(expanded);
   useLayoutEffect(() => {
     open.current = expanded;
@@ -146,7 +151,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     !!pending &&
     !placeholder &&
     !(chapter === EDIT && d.step === 2 && !entry && !early) &&
-    !(pocket && chapter === EXTEND && d.step === 0 && d.sends);
+    !sentSuggestion;
   const opening = entry && compose && !early && chapter !== 1;
   const lead = opening ? openingDraft.lead : 0;
   const duration = opening

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
+import { HeroOutput } from './journey/HeroOutput';
 import { useConversationWindow } from './journey/ConversationWindow';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 import {
@@ -22,7 +23,7 @@ export function PublicAstridScriptedConversation({
   active?: boolean;
 }) {
   const example = usePublicAstridExample();
-  const { setOpening, preview } = useConversationWindow() ?? {};
+  const { setOpening } = useConversationWindow() ?? {};
   const presentation = useMemo(
     () => deriveScriptedReplayPresentation(example.script, createInitialScriptedReplayState()),
     [example.script],
@@ -63,12 +64,12 @@ export function PublicAstridScriptedConversation({
               </button>
             )}
           </div>
-          {!verifiedResultTarget && preview}
+          {!verifiedResultTarget && <HeroOutput active={active} />}
         </article>
       ),
       active,
     });
     return () => setOpening(undefined);
-  }, [setOpening, presentation, example, verifiedResultTarget, openVerifiedResult, active, preview]);
+  }, [setOpening, presentation, example, verifiedResultTarget, openVerifiedResult, active]);
   return null;
 }

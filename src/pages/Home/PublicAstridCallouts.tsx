@@ -1239,7 +1239,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           <div className="astrid-callout-content" data-card-audience={audience}>
             <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
             <ChapterLink title={callout.title} chapter={callout.chapter} />
-            <p>{callout.body}</p>
+            <p><span>{callout.body}</span></p>
           </div>
         </article>
       ))}

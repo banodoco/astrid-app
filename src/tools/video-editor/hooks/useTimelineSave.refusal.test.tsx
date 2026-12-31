@@ -949,6 +949,11 @@ describe('useTimelineSave refused authoring edits', () => {
     async function expectSettled(harness: Harness) {
       await vi.waitFor(() => expect(harness.hook.result.current.isTimelineSavePending()).toBe(false), { timeout: 4000 });
       await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+      // `saveStatus` and the bar are rendered values, and the acknowledgement that
+      // settles the refs and the recovery slot above is delivered from a promise (a
+      // session retry or a debounced save). Its React update can therefore still be
+      // uncommitted here: flush it, or an earlier render is read as the settled one.
+      await act(async () => {});
       const save = harness.hook.result.current;
       expect(save).toMatchObject({ saveStatus: 'saved', saveBar: null, recoveryDraft: null, isConflictExhausted: false });
       expect(save.savedSeqRef.current).toBe(save.editSeqRef.current);
@@ -1026,6 +1031,8 @@ describe('useTimelineSave refused authoring edits', () => {
       await act(async () => { await harness.hook.result.current.tryAgain(); });
       await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
       expect(harness.requests.map((request) => request.changes[0].value)).toEqual(['kept.mp4', 'kept.mp4']);
+      // The status this reads is rendered state, set from the acknowledgement above.
+      await act(async () => {});
       expect(harness.hook.result.current).toMatchObject({ saveStatus: 'saved', saveBar: null, isConflictExhausted: false });
       expect(harness.hook.result.current.isTimelineSavePending()).toBe(false);
     } finally { harness.hook.unmount(); }
@@ -1035,12 +1042,15 @@ describe('useTimelineSave refused authoring edits', () => {
   async function expectNothingLeft(harness: Harness, output: Record<string, unknown>) {
     await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
     await vi.waitFor(() => expect(harness.hook.result.current.isTimelineSavePending()).toBe(false));
+    // As in `expectSettled`: the status and bar are rendered values whose commit follows the promise that set them.
+    await act(async () => {});
     expect(harness.hook.result.current).toMatchObject({ saveStatus: 'saved', saveBar: null, recoveryDraft: null, isConflictExhausted: false });
     expect(harness.hook.result.current.dataRef.current?.config.output).toMatchObject(output);
     harness.hook.unmount();
     const reopened = await mount({ reopen: harness });
     try {
       await vi.waitFor(() => expect(reopened.hook.result.current.isTimelineSavePending()).toBe(false));
+      await act(async () => {});
       expect(reopened.hook.result.current).toMatchObject({ saveStatus: 'saved', saveBar: null, recoveryDraft: null });
       expect(reopened.hook.result.current.dataRef.current?.config.output).toMatchObject(output);
       expect(reopened.send).not.toHaveBeenCalled();

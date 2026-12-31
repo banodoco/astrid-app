@@ -30,7 +30,7 @@ import type { TimelineDraftRecord } from '@/tools/video-editor/data/timelineDraf
 import { canonicalJsonStringify, parseTimelineBundle, type TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { createTimelineLocalSaveHandoff, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
-import { createLocalSaveSession, isPermanentLocalSaveRejection, type LocalSaveSession, type LocalSaveState } from '../commands/localSaveSession.ts';
+import { createLocalSaveSession, isPermanentLocalSaveRejection, saveFailureOf, type LocalSaveSession, type LocalSaveState } from '../commands/localSaveSession.ts';
 import { downloadBlobAsFile } from '@/shared/runtime/browserDownloadRuntime.ts';
 import { toOutboxJson } from '../commands/commitOutbox.ts';
 import { emitTimelineSaveDiagnostic, markTimelineSaveRejection } from '../lib/timeline-diagnostics.ts';
@@ -66,6 +66,12 @@ function configWithoutCanonicalHeadStamp(config: TimelineConfig): TimelineConfig
   if (!app || !canonical || !('headRevisionId' in canonical)) return config;
   delete canonical.headRevisionId;
   return { ...config, app: { ...app, canonicalComposition: canonical } };
+}
+
+/** Two reads of one stored draft record are equal; a replaced slot is a different record. */
+function sameDraftRecord(a: TimelineDraftRecord | null | undefined, b: TimelineDraftRecord | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return canonicalJsonStringify(a) === canonicalJsonStringify(b);
 }
 
 /** The reason to show for a local save that was rejected or removed from the queue, or null. */
@@ -532,8 +538,13 @@ export function useTimelineSave(
         if (isCurrent()) { localOwner.initialization = 'error'; recordDraftReloadFailure(); }
         emitTimelineSaveDiagnostic('owner-error', () => ({ error, owner: localOwner, timelineId,
           closed: localOwner.closed, current: isCurrent(), generation, sessionPresent: Boolean(localOwner.session) }));
-        if (isCurrent()) setLocalSaveState({ status: 'error', recoverableOwners: [],
-          error: { message: error instanceof Error ? error.message : String(error) } });
+        if (isCurrent()) {
+          // The reason is kept typed alongside the Runtime's own words: the bar names
+          // each one in the person's terms instead of echoing a protocol sentence.
+          const failure = saveFailureOf(error);
+          setLocalSaveState({ status: 'error', recoverableOwners: [],
+            error: { message: error instanceof Error ? error.message : String(error), ...(failure ? { failure } : {}) } });
+        }
       });
     }
     return () => { cancelled = true;
@@ -885,6 +896,20 @@ export function useTimelineSave(
         persistence.resumeDeferredRecoverySave();
         return;
       }
+      // The slot is shared and this read is not the read that produced the offer:
+      // another tab (or a reload) can have replaced it in between, and that
+      // replacement is somebody else's unsaved work. Only the draft this view
+      // offered — or a successor its own retry wrote under this session's owner —
+      // may be sent; anything else is refused with both drafts left untouched.
+      const offered = offeredRecoverySnapshotRef.current;
+      if (offered && !sameDraftRecord(record, offered)) {
+        const owner = localOwner.session?.getState().ownerId;
+        if (!owner || record.outboxOwnerId !== owner) {
+          setRecoveryActionRefused(true);
+          return;
+        }
+        offeredRecoverySnapshotRef.current = record;
+      }
       const recoveredBase = recoveryBase(record);
       const recoveredSave = localOwner.recovered ? localOwner.session?.getState() : undefined;
       if (localDocumentSave && recoveredSave?.status === 'conflict') {
@@ -895,7 +920,7 @@ export function useTimelineSave(
         setRecoveryActionRefused(true);
         if (recoveredSave.ownerId && record.outboxOwnerId === recoveredSave.ownerId
           && !isPermanentLocalSaveRejection(recoveredSave)
-          && JSON.stringify(record) === JSON.stringify(offeredRecoverySnapshotRef.current)) {
+          && sameDraftRecord(record, offeredRecoverySnapshotRef.current)) {
           persistence.restoreRetainedConflict();
         }
         return;
@@ -939,6 +964,13 @@ export function useTimelineSave(
       // Recovery Retry is a user-triggered whole-timeline replacement; recheck
       // after the async build so a canonical-head transition cannot publish H0.
       if (timelineEditability?.checkTimeline && !timelineEditability.checkTimeline().allowed) {
+        setRecoveryActionRefused(true);
+        return;
+      }
+      // The build awaited above: the slot can have been replaced meanwhile. Publish
+      // only the record this candidate was built from, and leave a replacement for
+      // the tab that owns it.
+      if (!sameDraftRecord(await loadTimelineDraft(recoveryKey).catch(() => undefined), record)) {
         setRecoveryActionRefused(true);
         return;
       }

@@ -60,7 +60,7 @@ interface FakeLocalWorkspace {
   /** The launcher's config: the identity it declares. */
   readonly declared: { actorId: string; realmId: string; runtimeInstanceId: string };
   /** What the Runtime answers, switchable between readings. */
-  readonly served: { config: boolean; health: boolean; schemaDigest: string; realmId: string; instanceId: string };
+  readonly served: { config: boolean; health: boolean; schemaDigest: string; realmId: string; instanceId: string; packHost: 'running' | 'failed' | null };
   /** The identity the editor's clients bound to when the page booted: what the launcher declared then. */
   readonly pageIdentity: () => Promise<{ actorId: string; realmId: string; runtimeInstanceId: string } | undefined>;
   readonly fetchImpl: typeof fetch;
@@ -70,7 +70,7 @@ interface FakeLocalWorkspace {
 function fakeLocalWorkspace(): FakeLocalWorkspace {
   const calls: string[] = [];
   const declared = { actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' };
-  const served = { config: true, health: true, schemaDigest: RUNTIME_SCHEMA_DIGEST, realmId: 'realm-a', instanceId: 'instance-1' };
+  const served: FakeLocalWorkspace['served'] = { config: true, health: true, schemaDigest: RUNTIME_SCHEMA_DIGEST, realmId: 'realm-a', instanceId: 'instance-1', packHost: null };
   const booted = { ...declared };
   const json = (body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -86,7 +86,12 @@ function fakeLocalWorkspace(): FakeLocalWorkspace {
     if (url.endsWith('/v1/health')) {
       // A closed port: the CORS-less follow-up that tells a refusal from nothing listening fails too.
       if (!served.health) throw new TypeError('Failed to fetch');
-      return json({ status: 'ok', protocol: 'workspace.v1', schema_digest: served.schemaDigest, runtime_instance_id: served.instanceId });
+      return json({
+        status: 'ok', protocol: 'workspace.v1', schema_digest: served.schemaDigest, runtime_instance_id: served.instanceId,
+        ...(served.packHost === null ? {} : {
+          services: [{ name: 'pack-host', state: served.packHost, last_exit: null, restart_count: 2, reason: served.packHost === 'failed' ? 'cleanup_failed' : null }],
+        }),
+      });
     }
     if (url.endsWith('/v1/realm')) return json({ realm_id: served.realmId, display_name: 'Local workspace' });
     throw new Error(`unexpected request ${url}${init?.mode ?? ''}`);
@@ -344,6 +349,126 @@ describe('editor gate: a declared local workspace', () => {
     workspace.served.schemaDigest = RUNTIME_SCHEMA_DIGEST;
     await waitFor(() => expect(observed.value?.isConnected).toBe(true));
     expect(observed.losses).toEqual(['incompatible']);
+  });
+});
+
+describe('editor gate: a failed pack-host service on a declared local workspace', () => {
+  const warning = () => screen.queryByTestId('runtime-host-warning');
+  const countOf = (workspace: FakeLocalWorkspace, suffix: string) => workspace.calls.filter((url) => url.endsWith(suffix)).length;
+
+  it('warns in the connected editor without touching the draft, adds no poller, and clears on same-instance recovery', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.packHost = 'running';
+    const observed = observe();
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    await panelLeft();
+    const editor = editorNode();
+    fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'typed draft' } });
+    expect(warning()).toBeNull();
+    expect(observed.value?.packHostFailed).toBe(false);
+
+    // Top-level health stays ok; only the pack-host service failed (cleanup_failed).
+    workspace.served.packHost = 'failed';
+    expect(await screen.findByTestId('runtime-host-warning')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Local rendering is unavailable' })).toBeInTheDocument();
+    expect(screen.getByText(/Editing is still available/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+    expect(observed.value?.packHostFailed).toBe(true);
+    // The editor was not fenced, reset, remounted or reloaded, and no install instruction appeared.
+    expect(observed.value?.isConnected).toBe(true);
+    expect(observed.value?.gateLoss).toBeNull();
+    expect(observed.losses).toEqual([]);
+    expect(editorNode()).toBe(editor);
+    expect(draftValue()).toBe('typed draft');
+    expect(inertWrapper()).toBeNull();
+    expect(editorMounts).toBe(1);
+    expect(screen.queryByTestId('runtime-not-connected')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Astrid restarted' })).toBeNull();
+    expect(installCommand()).toBe(false);
+    expect(setupBlock()).toBeNull();
+    expect(isRecoveryCardShowing()).toBe(false);
+
+    // The warning rides the provider's own re-reading: one health read per launcher read, never a second poller.
+    await quiet(120);
+    const configReads = countOf(workspace, '/runtime-config/v1/workspace.json');
+    const healthReads = countOf(workspace, '/v1/health');
+    expect(configReads).toBeGreaterThan(2);
+    expect(Math.abs(healthReads - configReads)).toBeLessThanOrEqual(1);
+    expect(workspace.calls.every((url) => /\/(workspace\.json|v1\/health|v1\/realm)$/.test(url))).toBe(true);
+
+    // The same instance recovers: the warning clears in place.
+    workspace.served.packHost = 'running';
+    await waitFor(() => expect(warning()).toBeNull());
+    expect(observed.value?.packHostFailed).toBe(false);
+    expect(editorNode()).toBe(editor);
+    expect(draftValue()).toBe('typed draft');
+    expect(editorMounts).toBe(1);
+    expect(observed.losses).toEqual([]);
+  });
+
+  it('is shown from the first connection when the host is already failed', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.packHost = 'failed';
+    const observed = observe();
+    renderEditor(workspace, observed);
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    expect(await screen.findByTestId('runtime-host-warning')).toBeInTheDocument();
+    expect(editorNode()).toBeInTheDocument();
+  });
+
+  it('gives way to an outage, and returns on the same instance if the host is still failed', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.packHost = 'failed';
+    const observed = observe();
+    renderEditor(workspace, observed);
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    const editor = editorNode();
+    fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'kept' } });
+    await screen.findByTestId('runtime-host-warning');
+
+    workspace.served.health = false;
+    await waitFor(() => expect(observed.losses).toEqual(['unavailable']));
+    expect(await screen.findByRole('button', { name: 'Retry connection' })).toBeInTheDocument();
+    expect(warning()).toBeNull();
+    expect(observed.value?.packHostFailed).toBeFalsy();
+    expect(editorNode()).toBe(editor);
+
+    workspace.served.health = true;
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    expect(await screen.findByTestId('runtime-host-warning')).toBeInTheDocument();
+    expect(draftValue()).toBe('kept');
+    expect(editorMounts).toBe(1);
+  });
+
+  it('gives way to a real identity loss, which only a reload clears, and never shows beside it', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.packHost = 'failed';
+    const observed = observe();
+    renderEditor(workspace, observed);
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    const editor = editorNode();
+    fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'kept work' } });
+    await screen.findByTestId('runtime-host-warning');
+
+    workspace.declared.runtimeInstanceId = 'instance-2';
+    workspace.served.instanceId = 'instance-2';
+    await waitFor(() => expect(observed.losses).toEqual(['instance-changed']));
+    expect(await screen.findByRole('heading', { name: 'Astrid restarted' })).toBeInTheDocument();
+    expect(warning()).toBeNull();
+    expect(editorNode()).toBe(editor);
+    expect(draftValue()).toBe('kept work');
+
+    // Nothing rebinds to the new instance, and the warning does not come back beside the restart card.
+    workspace.served.packHost = 'failed';
+    await quiet(80);
+    expect(warning()).toBeNull();
+    expect(observed.losses).toEqual(['instance-changed']);
   });
 });
 

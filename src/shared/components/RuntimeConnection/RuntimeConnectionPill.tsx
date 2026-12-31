@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button.tsx';
 import type { RuntimeConnectionValue } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { runtimeOrigin } from '@/integrations/runtime/connection.ts';
@@ -53,7 +53,13 @@ export function RuntimeConnectionPill({
   const guarded = useGuardedReload(onReload);
   // A declared local workspace's identity is the launcher's, not this watch's: the connection gate fences it and presents
   // the guarded reload, so the page never reloads itself onto a Runtime it did not connect to.
-  const restart = useRuntimeRestartWatch(connection.isConnected && !connection.localWorkspace, { intervalMs: restartCheckIntervalMs, fetchImpl, confirmPermission: connection.confirmPermission });
+  // The pack-host service's state comes from the health readings that already run: the provider's own re-reading of a
+  // declared local workspace, or this watch for the hosted build. Nothing here makes a reading of its own.
+  const [watchedHostFailed, setWatchedHostFailed] = useState<boolean | null>(null);
+  const restart = useRuntimeRestartWatch(connection.isConnected && !connection.localWorkspace, {
+    intervalMs: restartCheckIntervalMs, fetchImpl, confirmPermission: connection.confirmPermission, onPackHostHealth: setWatchedHostFailed,
+  });
+  const hostFailed = connection.localWorkspace ? connection.packHostFailed === true : (watchedHostFailed ?? connection.packHostFailed === true);
   // A declared local workspace's gate owns its losses: while it holds one, its loss panel is the one thing to read, so the
   // editor's own technical messages stay quiet and a timeline read that failed is retried when the gate recovers.
   const localGateOwnsLoss = connection.localWorkspace && connection.gateLoss !== null;
@@ -82,7 +88,15 @@ export function RuntimeConnectionPill({
     return (
       <><div data-testid="runtime-connection-status" data-state="connected" className="sr-only">
         {COPY.connected.sentence}
-      </div><QuietUpdateNotice connection={connection} /></>
+      </div>
+      {/* Only while connected and answering: a lost, busy, stopped or restarted Astrid shows its own card instead. */}
+      {hostFailed && (
+        <div data-testid="runtime-host-warning" role="status" className={CARD_CLASS} style={CARD_STYLE}>
+          <CardText title={COPY.renderingUnavailable.title} sentence={COPY.renderingUnavailable.sentence} />
+          <DownloadDiagnosticsButton />
+        </div>
+      )}
+      <QuietUpdateNotice connection={connection} /></>
     );
   }
 

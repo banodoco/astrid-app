@@ -1,0 +1,135 @@
+# The Recorder's "Add to Astrid" and "Add to timeline" buttons in the real editor, on a hosted runner: a production build of
+# this App with the Agent's Recorder pack bundled in, served on a hosted-style HTTPS origin; a real Runtime daemon (throwaway
+# SQLite) behind its browser door; Chromium with its own simulated camera and microphone. Nothing here deploys or publishes
+# anything: read-only permissions, one artifact of screenshots and results.
+#
+# Re-run against other commits with one command:
+#
+#   gh workflow run recorder-add-live.yml --repo banodoco/astrid-app --ref task/156/RP-19-live \
+#     -f agent_ref=<full astrid-agent commit or ref> -f runtime_ref=<full astrid-runtime commit or ref>
+name: Recorder add live
+
+on:
+  push:
+    branches: ["task/156/RP-19-live"]
+  workflow_dispatch:
+    inputs:
+      agent_ref:
+        description: banodoco/astrid-agent commit or ref holding the Recorder pack
+        required: false
+        default: task/156/RP-19-live
+      runtime_ref:
+        description: banodoco/astrid-runtime commit or ref
+        required: false
+        default: 63bd750a4c9dd7624aef9f5b986366f552131c59
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recorder-add-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # The harness finds the Runtime at ../astrid-runtime and the Agent at ../astrid-agent: siblings of astrid-app.
+      - uses: actions/checkout@v4
+        with:
+          path: astrid-app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-runtime
+          ref: ${{ inputs.runtime_ref || '63bd750a4c9dd7624aef9f5b986366f552131c59' }}
+          path: astrid-runtime
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-agent
+          ref: ${{ inputs.agent_ref || 'task/156/RP-19-live' }}
+          path: astrid-agent
+          persist-credentials: false
+      - name: The exact commits under test
+        id: shas
+        run: |
+          for repo in astrid-app astrid-agent astrid-runtime; do
+            sha="$(git -C "$repo" rev-parse --verify HEAD)"
+            echo "$repo $sha"
+            echo "$(echo "$repo" | tr - _)_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+          {
+            echo "app_head=$(git -C astrid-app rev-parse HEAD)"
+            echo "agent_head=$(git -C astrid-agent rev-parse HEAD)"
+            echo "runtime_head=$(git -C astrid-runtime rev-parse HEAD)"
+          } > "$RUNNER_TEMP/shas.txt"
+          cat "$RUNNER_TEMP/shas.txt"
+          {
+            echo "APP_CHECKOUT_SHA=$(git -C astrid-app rev-parse HEAD)"
+            echo "RUNTIME_CHECKOUT_SHA=$(git -C astrid-runtime rev-parse HEAD)"
+            echo "AGENT_CHECKOUT_SHA=$(git -C astrid-agent rev-parse HEAD)"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build the Runtime venv
+        working-directory: astrid-runtime
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e .
+          .venv/bin/python -m runtime_protocol.cli --help > /dev/null
+      - name: Build the Astrid venv
+        working-directory: astrid-agent
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e .
+          # Astrid imports runtime_protocol but does not declare it: use the sibling Runtime under test.
+          .venv/bin/python -m pip install --no-deps -e ../astrid-runtime
+          .venv/bin/python -m astrid.core.dev.cross_client --help > /dev/null
+          test -x .venv/bin/astrid
+      - name: Install App dependencies, Chromium and ffmpeg
+        working-directory: astrid-app
+        run: |
+          npm ci --legacy-peer-deps
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Record, add to Astrid, place on the timeline
+        working-directory: astrid-app
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/recorder-add-live.json
+          PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/recorder-live-results
+          RECORDER_LIVE_OUT: ${{ runner.temp }}/recorder-add-live
+          NODE_OPTIONS: --max-old-space-size=4096
+          ASTRID_APP_DIRECT_DOOR_PORT: "17341"
+          ASTRID_CHECKOUT: ${{ github.workspace }}/astrid-agent
+          ASTRID_PYTHON: ${{ github.workspace }}/astrid-agent/.venv/bin/python
+          ASTRID_PACKS_AGENT: ${{ github.workspace }}/astrid-agent/.venv/bin/astrid
+          ASTRID_RUNTIME_CHECKOUT: ${{ github.workspace }}/astrid-runtime
+          ASTRID_REQUIRE_LANES: direct-journey
+        run: npx playwright test -c playwright.recorder-live.config.ts
+      - name: Collect the results
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/recorder-add-live"
+          cp "$RUNNER_TEMP/shas.txt" "$RUNNER_TEMP/recorder-add-live/shas.txt" || true
+          cp "$RUNNER_TEMP/recorder-add-live.json" "$RUNNER_TEMP/recorder-add-live/playwright.json" || true
+          cat "$RUNNER_TEMP/recorder-add-live/results.txt" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: recorder-add-live-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/recorder-add-live
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: recorder-add-live-traces-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/recorder-live-results
+          if-no-files-found: ignore
+          retention-days: 14

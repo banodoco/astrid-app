@@ -29,6 +29,7 @@ import type {
   PanelVideoAdapter,
 } from '@astrid/editor-sdk';
 import { useOptionalClipTypeRegistryContext } from '@/tools/video-editor/clip-types/ClipTypeRegistryContext.tsx';
+import { generateUUID } from '@/shared/lib/taskCreation/ids.ts';
 import { createPanelClipDragSource, panelClipAppSize, PANEL_CLIP_APP_MAX_CHARS } from '@/tools/video-editor/lib/panel-clip-drag.ts';
 import {
   placeVerifiedMedia,
@@ -172,6 +173,12 @@ async function placeStoredPanelMedia(
     trackId: undefined,
     time: timeline.time,
     removeClipId: undefined,
+    // A person can undo this placement and ask for the same media again, on this page or after a reload. The
+    // next free `clip-N`, the next free `V<n>` or `A<n>` for a track the placement makes, and the media's own key
+    // in the registry would then be the ids the first placement was born with, which the Agent refuses.
+    clipId: `clip-panel-${generateUUID().slice(0, 8)}`,
+    newTrackId: `track-panel-${generateUUID().slice(0, 8)}`,
+    newAssetKey: generateUUID().slice(0, 8),
     ...(app === undefined ? {} : { app }),
     applyEdit: timeline.applyEdit,
     onPlaced: (placement) => { outcome.placement = placement; },

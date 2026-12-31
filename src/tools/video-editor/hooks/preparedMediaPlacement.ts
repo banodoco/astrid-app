@@ -250,6 +250,21 @@ export interface PlaceVerifiedMediaArgs {
   trackId: string | undefined;
   time: number;
   removeClipId: string | undefined;
+  /**
+   * The id the new clip is born with. Omitted, the next free `clip-N` of the timeline is used. The Agent
+   * never lets an identity it has seen born be born again, even after the clip was removed or its add undone,
+   * so a caller whose clip can be undone and added again names an id no earlier edit used.
+   */
+  clipId?: string;
+  /** The id of the track this placement makes when no existing one is free, named for the same reason as `clipId`. */
+  newTrackId?: string;
+  /**
+   * The registry key the media is bound under when the timeline holds no entry for it yet, named for the same
+   * reason as `clipId`: the registry entry is a birth too, and an Undo takes it back out. An entry this placement
+   * (or an earlier one on this timeline) already made for the same media, under a key starting with the media's own
+   * key and `-placed-`, is reused instead.
+   */
+  newAssetKey?: string;
   /** The clip's `app` sidecar, already checked as the caller's own plain JSON namespace. */
   app?: Readonly<Record<string, unknown>>;
   applyEdit: TimelineApplyEdit;
@@ -273,6 +288,9 @@ export function placeVerifiedMedia({
   trackId,
   time,
   removeClipId,
+  clipId,
+  newTrackId,
+  newAssetKey,
   app,
   applyEdit,
   onPlaced,
@@ -350,6 +368,15 @@ export function placeVerifiedMedia({
     media = prepared.mediaSelection!;
     existing = current.registry.assets[key];
   }
+  if (!existing && newAssetKey !== undefined) {
+    const own = `${prepared.assetKey}-placed-`;
+    const reusable = Object.keys(current.registry.assets).find(key => key.startsWith(own) && exactBinding(current.registry.assets[key]));
+    const key = reusable ?? `${own}${newAssetKey}`;
+    // A row alias, as above: the Runtime selection of non-image media is left exactly as it was verified.
+    prepared = { ...prepared, assetKey: key, mediaSelection: nonImage ? media : { ...media, asset: key } };
+    media = prepared.mediaSelection!;
+    existing = current.registry.assets[key];
+  }
   // Reusing means placing with the entry the registry already holds, so the document write is the identity.
   const playableEntry = prepared.entry;
   if (existing) prepared = { ...prepared, entry: existing };
@@ -373,7 +400,7 @@ export function placeVerifiedMedia({
     rows: current.rows.map(row => ({ ...row, actions: row.actions.filter(action => action.id !== effectiveRemoveClipId) })) };
   const duration = nonImage ? prepared.durationSeconds! : 5;
   const target = planAssetDropTarget({ current: local, assetKind, trackId,
-    selectedTrackId, time, duration });
+    selectedTrackId, time, duration, ...(newTrackId !== undefined ? { newTrackId } : {}) });
   // A captured track pins the target. Without one the plan is the rule: it picks a compatible
   // track, and when none is free it appends the track and its row to this same edit.
   if (!target.ok || (captured && (target.trackId !== trackId || target.preparedCurrent !== local))) return decline('placement');
@@ -394,7 +421,7 @@ export function placeVerifiedMedia({
     clipSpanSeconds = frames / fps;
   }
   const edit = buildAssetDropEdit({ current: target.preparedCurrent, assetKey: prepared.assetKey, assetEntry: playableEntry,
-    trackId: target.trackId, time: start, clipSpanSeconds });
+    trackId: target.trackId, time: start, clipSpanSeconds, ...(clipId !== undefined ? { clipId } : {}) });
   if (!edit) return decline('placement');
   // A rows edit materializes from the caller's ref, so a track this placement planned has to be
   // published there before the edit: the clip and its new track then land as one edit. The

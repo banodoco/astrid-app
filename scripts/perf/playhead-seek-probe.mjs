@@ -10,17 +10,32 @@
  * `PLAYWRIGHT_PORT`/`FAKE_RUNTIME_PORT` at import time and refuses to load
  * outside its harness).
  *
- * Two deliberate differences from the source probe, both recorded in the run
+ * Three deliberate differences from the source probe, all recorded in the run
  * manifest so the figure is read for what it is:
- *   - the preview screenshot is matched against an independently decoded
- *     reference picture by ffmpeg + a pure-JS RMSE, never by ImageMagick
- *     `magick` (focused-proof.yml installs ffmpeg/ffprobe, not ImageMagick);
+ *   - every poll after the first compares the preview's own bitmap against an
+ *     independently decoded reference picture inside the page (`bitmapRmse`), so
+ *     a poll costs a canvas read rather than the full-page PNG capture, two
+ *     decoder spawns and a file on disk that this probe used to pay per poll.
+ *     That per-capture cost was what made a seek figure under ~0.6 s
+ *     unmeasurable on the CPU-only venue (Plan 86 TF-4.4's bounded probe-cost
+ *     reduction);
+ *   - both readers match the preview against an independently decoded reference
+ *     picture by ffmpeg + a pure-JS RMSE, never by ImageMagick `magick`
+ *     (focused-proof.yml installs ffmpeg/ffprobe, not ImageMagick). A match is
+ *     never accepted on the bitmap read alone: the capture this probe has always
+ *     taken must agree (the element screenshot, written as evidence, with its own
+ *     RMSE against the same reference), and a second bitmap read after that
+ *     capture must still match. A wrong, stale or merely undecoded picture
+ *     therefore cannot be reported as a match, so the reference-picture
+ *     falsifiability check is unchanged;
  *   - the caller can inject a deliberate delay between the pointer input and the
  *     pixel check, so "a seek delayed on purpose is seen as slower" is a real,
  *     falsifiable assertion rather than a claim.
  *
  * The figure `inputToPixelMatchMs` is an upper bound: the probe polls every
- * `pollMs` (100 ms by default), exactly as the source probe does.
+ * `pollMs` (100 ms by default), exactly as the source probe does. It is stamped
+ * on the page clock at the bitmap read that matched; `screenshotConfirmedMs`
+ * records the capture that agreed with it.
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -151,6 +166,88 @@ export async function rmse(ffmpegPath, screenshotPng, referenceImage, { backgrou
   return Math.sqrt(sum / n) / 255;
 }
 
+/** Where the page keeps the reference pictures the bitmap reader compares against. */
+const REFERENCE_STORE = '__astridProbeReferences';
+
+/**
+ * The media element's own picture size, in pixels: an image's `naturalWidth` /
+ * `naturalHeight`, a video's own frame, a canvas's backing store. The reference
+ * is decoded at exactly this size, so the comparison is picture pixel for
+ * picture pixel instead of across two independent resamplings.
+ */
+export async function bitmapSize(page, mediaSelector = MEDIA_SELECTOR) {
+  await page.locator(mediaSelector).first().waitFor({ state: 'visible', timeout: 5_000 });
+  const size = await page.locator(mediaSelector).first().evaluate((element) => ({
+    width: element.naturalWidth || element.videoWidth || element.width || 0,
+    height: element.naturalHeight || element.videoHeight || element.height || 0,
+  }));
+  if (!size.width || !size.height) throw new Error(`the media element has no decoded picture yet: ${JSON.stringify(size)}`);
+  return size;
+}
+
+/**
+ * Decode `referenceImage` once into raw 24-bit RGB at `width`x`height`, composed
+ * on the stage background exactly as `rmse` composes it, and install it in the page
+ * under `id`. Idempotent, so the bytes cross the CDP boundary once per page rather
+ * than once per poll.
+ */
+export async function installReference(page, { ffmpegPath = 'ffmpeg', referenceImage, id, width, height }) {
+  const installed = await page.evaluate(
+    ({ key, referenceId }) => Boolean(window[key]?.[referenceId]),
+    { key: REFERENCE_STORE, referenceId: id },
+  );
+  if (installed) return id;
+  const bytes = await ffmpegRaw(ffmpegPath, [
+    '-v', 'error', '-i', referenceImage, '-frames:v', '1',
+    '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${STAGE_BACKGROUND}`,
+    '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+  ], Math.max(64 << 20, width * height * 3 * 4));
+  const expected = width * height * 3;
+  if (bytes.length < expected) throw new Error(`reference decoded short: ${bytes.length} < ${expected} (${referenceImage})`);
+  await page.evaluate(({ key, referenceId, referenceWidth, referenceHeight, base64 }) => {
+    const binary = atob(base64);
+    const raw = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) raw[i] = binary.charCodeAt(i);
+    window[key] = window[key] ?? {};
+    window[key][referenceId] = { width: referenceWidth, height: referenceHeight, raw };
+  }, { key: REFERENCE_STORE, referenceId: id, referenceWidth: width, referenceHeight: height, base64: bytes.toString('base64') });
+  return id;
+}
+
+/**
+ * RMSE in [0,1] between the media element's own bitmap and the reference picture
+ * installed under `id`, computed inside the page: one `drawImage` into a canvas the
+ * page keeps, one `getImageData`, one integer loop, and only the resulting number
+ * crosses the boundary. An element whose picture has not decoded reads as 1, so an
+ * unloaded frame is a non-match rather than a throw.
+ */
+export async function bitmapRmse(page, { mediaSelector = MEDIA_SELECTOR, id }) {
+  return page.locator(mediaSelector).first().evaluate((element, { key, referenceId }) => {
+    const reference = window[key]?.[referenceId];
+    if (!reference) throw new Error(`reference ${referenceId} is not installed in the page`);
+    if (element instanceof HTMLImageElement && (!element.complete || element.naturalWidth === 0)) return 1;
+    if (element instanceof HTMLVideoElement && element.readyState < 2) return 1;
+    const { width, height, raw } = reference;
+    if (!reference.canvas) {
+      reference.canvas = new OffscreenCanvas(width, height);
+      reference.context = reference.canvas.getContext('2d', { willReadFrequently: true });
+    }
+    reference.context.drawImage(element, 0, 0, width, height);
+    const { data } = reference.context.getImageData(0, 0, width, height);
+    const pixels = width * height;
+    let sum = 0;
+    for (let i = 0; i < pixels; i += 1) {
+      const rgb = i * 3;
+      const rgba = i * 4;
+      const dr = data[rgba] - raw[rgb];
+      const dg = data[rgba + 1] - raw[rgb + 1];
+      const db = data[rgba + 2] - raw[rgb + 2];
+      sum += dr * dr + dg * dg + db * db;
+    }
+    return Math.sqrt(sum / (pixels * 3)) / 255;
+  }, { key: REFERENCE_STORE, referenceId: id });
+}
+
 async function captureAndCompare(page, { ffmpegPath, label, referencePath, mediaSelector, artifactsDir }) {
   const media = page.locator(mediaSelector).first();
   await media.waitFor({ state: 'visible', timeout: 5_000 });
@@ -164,20 +261,36 @@ async function captureAndCompare(page, { ffmpegPath, label, referencePath, media
  * Poll the preview every `pollMs` until its picture matches `referencePath`
  * under `threshold`, then read the wrong-timestamp negative control. Returns the
  * matched screenshot's RMSE and, when a wrong reference is supplied, its RMSE.
+ *
+ * The poll is `bitmapRmse`, so a poll costs a canvas read instead of a page
+ * capture. A bitmap match is not accepted on its own: `captureAndCompare` must
+ * agree, and a second bitmap read after that capture must still match, so the
+ * picture the probe reports is one the displayed pixels and the reference picture
+ * both carry.
  */
 export async function matchPixels(page, { ffmpegPath = 'ffmpeg', label, referencePath, wrongReferencePath, inputStartedAt, mediaSelector = MEDIA_SELECTOR, threshold = 0.25, timeoutMs = 8_000, pollMs = 100, artifactsDir }) {
+  const size = await bitmapSize(page, mediaSelector);
+  const referenceId = `${referencePath}@${size.width}x${size.height}`;
+  await installReference(page, { ffmpegPath, referenceImage: referencePath, id: referenceId, width: size.width, height: size.height });
   const deadline = Date.now() + timeoutMs;
-  let last = null;
+  let bitmapRmseValue = 1;
   while (Date.now() < deadline) {
-    last = await captureAndCompare(page, { ffmpegPath, label, referencePath, mediaSelector, artifactsDir });
-    if (last.rmse < threshold) {
+    bitmapRmseValue = await bitmapRmse(page, { mediaSelector, id: referenceId });
+    if (bitmapRmseValue < threshold) {
       const inputToPixelMatchMs = await page.evaluate((startedAt) => performance.now() - startedAt, inputStartedAt);
-      const wrongRmse = wrongReferencePath ? await rmse(ffmpegPath, last.screenshot, wrongReferencePath) : null;
-      return { ...last, wrongRmse, inputToPixelMatchMs, matched: true };
+      const capture = await captureAndCompare(page, { ffmpegPath, label, referencePath, mediaSelector, artifactsDir });
+      const afterCaptureRmse = await bitmapRmse(page, { mediaSelector, id: referenceId });
+      if (capture.rmse < threshold && afterCaptureRmse < threshold) {
+        const screenshotConfirmedMs = await page.evaluate((startedAt) => performance.now() - startedAt, inputStartedAt);
+        const wrongRmse = wrongReferencePath ? await rmse(ffmpegPath, capture.screenshot, wrongReferencePath) : null;
+        return { ...capture, bitmapRmseValue, afterCaptureRmse, wrongRmse, inputToPixelMatchMs, screenshotConfirmedMs, matched: true };
+      }
+      bitmapRmseValue = afterCaptureRmse;
     }
     await page.waitForTimeout(pollMs);
   }
-  return { ...last, wrongRmse: null, matched: false };
+  const last = await captureAndCompare(page, { ffmpegPath, label, referencePath, mediaSelector, artifactsDir });
+  return { ...last, bitmapRmseValue, afterCaptureRmse: null, wrongRmse: null, matched: false };
 }
 
 /**
@@ -186,7 +299,10 @@ export async function matchPixels(page, { ffmpegPath = 'ffmpeg', label, referenc
  *
  * Returns `{ inputStartedAt, observedTime, inputToPixelMatchMs }` (the contract
  * the run manifest records) plus the pixel evidence: the matched RMSE, the
- * wrong-reference RMSE, and whether the right frame was actually shown.
+ * wrong-reference RMSE, whether the right frame was actually shown, and — so the
+ * record shows what the figure was read from — the bitmap RMSE that matched, the
+ * bitmap RMSE after the confirming capture, and the page-clock instant that
+ * capture agreed at.
  */
 export async function probeSeek(page, options) {
   const {
@@ -205,6 +321,9 @@ export async function probeSeek(page, options) {
     inputStartedAt: seek.inputStartedAt,
     observedTime: seek.observedTime,
     inputToPixelMatchMs: match.matched ? match.inputToPixelMatchMs : null,
+    screenshotConfirmedMs: match.matched ? match.screenshotConfirmedMs : null,
+    bitmapRmseValue: match.bitmapRmseValue,
+    afterCaptureRmse: match.afterCaptureRmse,
     rmse: match.rmse,
     wrongRmse: match.wrongRmse,
     matched: match.matched,

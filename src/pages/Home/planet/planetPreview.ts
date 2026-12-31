@@ -99,7 +99,7 @@ export const previewSteps = 18;
 // The wait has no deadline. Once a sharp frame is available, both the
 // spatial refinement and the blend advance on one visible, bounded clock.
 export function previewProgress(progress: number, elapsed: number) {
-  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / 500);
+  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / 600);
 }
 
 function ease(t: number) {
@@ -108,12 +108,20 @@ function ease(t: number) {
 }
 
 export function previewFrame(progress: number) {
+  // Reveal the underlying detail throughout the refinement. By halfway
+  // the two surfaces contribute equally. The last few pixels settle gently.
   return {
-    step: Math.min(previewSteps, Math.floor(previewSteps * progress / .76)),
-    live: ease((progress - .44) / .22),
-    preview: 1 - ease((progress - .55) / .45),
-    grain: 1 - ease(progress / .48),
+    step: Math.min(previewSteps, Math.floor(previewSteps * progress / .9)),
+    live: ease(progress / .24),
+    preview: 1 - ease(progress),
+    grain: 1 - ease(progress / .76),
   };
+}
+
+// Add the same number of columns per step. As the cells get smaller,
+// each step takes up a little less space on screen.
+export function previewColumns(step: number) {
+  return Math.round(44 + (handoffCols - 44) * step / previewSteps);
 }
 
 /** One projection per pose. Sample that same texture as the grid resolves,
@@ -136,7 +144,7 @@ export function createPreview(view: PreviewView) {
       projectedHour = hour;
     }
     const progress = step / previewSteps;
-    canvas.width = Math.round(44 * (handoffCols / 44) ** progress);
+    canvas.width = previewColumns(step);
     canvas.height = gridRows(canvas.width);
     pen.drawImage(film, 0, 0, canvas.width, canvas.height);
     const image = pen.getImageData(0, 0, canvas.width, canvas.height);

@@ -268,6 +268,25 @@ test('the mobile globe stays in place from the Home transition through the first
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
+test('a timed Vision link keeps the artist on the planet without a popup', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.goto('/vision?sky=00:08', { waitUntil: 'domcontentloaded' });
+  await expectGlobePixels(page);
+  const globe = page.locator(mobileGlobe);
+  await expect(globe).toHaveAttribute('aria-valuetext', '00:08');
+  await expect(page.getByRole('group', { name: 'Sky time preview' })).toHaveCount(0);
+  // The open wall of the cottage faces the camera at this hour.
+  const box = (await globe.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width * .677, box.y + box.height * .48);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await globe.press('Enter');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await globe.press('ArrowRight');
+  await expect(globe).toHaveAttribute('aria-valuetext', '01:08');
+});
+
 async function swipeGlobe(page: Page, y: number, path: number[][]) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 265, y }] });

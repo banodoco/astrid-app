@@ -85,14 +85,14 @@ describe('the artist’s listening break', () => {
     expect(images[1].src).toBe('melih-1.webp?v=2');
   });
 
-  it('only offers the close-up on the open side of the cottage', () => {
+  it('only plays the scene when the open wall faces the visitor', () => {
     expect(studioOnPlanet(Math.PI, 2.4)).toBeNull();
     const room = studioOnPlanet(0, 2.4);
     expect(room?.x).toBeCloseTo(.677, 2);
     expect(room?.y).toBeCloseTo(.48, 2);
   });
 
-  it('keeps the optional close-up distinct from a scroll, turn or cancellation', () => {
+  it('never treats a tap or turn on the embedded planet as a request to open something', () => {
     const tap = vi.fn();
     const gesture = contacts({ embed: true, tap, orbit: vi.fn(), zoom: vi.fn() });
     const down = { pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 50 };
@@ -107,6 +107,6 @@ describe('the artist’s listening break', () => {
     expect(tap).not.toHaveBeenCalled();
     gesture.down(down);
     gesture.up(down);
-    expect(tap).toHaveBeenCalledTimes(1);
+    expect(tap).not.toHaveBeenCalled();
   });
 });

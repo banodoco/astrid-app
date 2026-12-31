@@ -149,7 +149,6 @@ export function initMobilePlanet(
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'slider');
   canvas.setAttribute('aria-label', 'Turn the planet through the day');
-  canvas.setAttribute('aria-description', 'Press Enter to watch the artist in the studio');
   canvas.setAttribute('aria-valuemin', '0');
   canvas.setAttribute('aria-valuemax', '24');
   // WebKit can clear the composited backing store between idle frames and
@@ -295,13 +294,6 @@ export function initMobilePlanet(
     if (animate && revealed || playing) schedule();
   }
 
-  function overStudio(event: PointerEvent) {
-    if (!studio) return false;
-    const rect = canvas.getBoundingClientRect();
-    const dx = event.clientX - rect.left - studio.x * rect.width;
-    const dy = event.clientY - rect.top - studio.y * rect.height;
-    return Math.hypot(dx, dy) < Math.max(22, rect.height * studio.radius);
-  }
   canvas.onpointerdown = event => {
     if (event.button !== 0 || drag || paused) return;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, active: false };
@@ -309,9 +301,6 @@ export function initMobilePlanet(
     canvas.setPointerCapture(event.pointerId);
   };
   canvas.onpointermove = event => {
-    if (!drag && event.pointerType === 'mouse') {
-      canvas.style.cursor = overStudio(event) ? 'pointer' : '';
-    }
     if (!drag || drag.id !== event.pointerId) return;
     const dx = event.clientX - drag.x;
     if (!drag.active) {
@@ -341,18 +330,11 @@ export function initMobilePlanet(
   }, { passive: true, signal: request.signal });
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
     if (!drag || event.pointerId !== drag.id) return;
-    const tapped = event.type === 'pointerup' && !drag.active && revealed &&
-      Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6 && overStudio(event);
     if (event.type !== 'pointerup' || event.timeStamp - drag.time > 85) speed = 0;
     drag = null;
-    if (tapped) callbacks.onStudio();
   };
   canvas.onkeydown = event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === 'Enter' && !event.repeat && !paused && revealed) {
-      callbacks.onStudio();
-      return;
-    }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') pending -= 1;
     else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') pending += 1;
     else if (event.key === 'Home') pending = -hours;

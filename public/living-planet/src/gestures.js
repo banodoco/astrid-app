@@ -47,7 +47,7 @@ export function contacts({orbit,zoom,tap,embed=false}){
   pointers.delete(e.pointerId)
   if(pointers.size)dragged=true
   press=null
-  if(shouldTap)tap(e)
+  if(shouldTap&&!embed)tap(e)
  }
  return {down,move,up,get count(){return pointers.size},clear(){pointers.clear();press=null;dragged=false}}
 }
@@ -71,7 +71,7 @@ export function attachGestures(canvas,{hover,leave,orbit,zoom,tap,embed=false}){
  }
  canvas.onpointermove=e=>{
   if(events.count===0){
-   if(e.pointerType!=='touch')hover(e)
+   if(!embed&&e.pointerType!=='touch')hover(e)
   }else events.move(e)
  }
  function finish(e,cancel){

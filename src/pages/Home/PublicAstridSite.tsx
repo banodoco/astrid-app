@@ -215,7 +215,8 @@ export function PublicAstridSite() {
         <PublicAstridPlanet session={skySession} live={!environment.reducedMotion}
           active={page === 'vision' && environment.visible && !planetObscured} />, planetHost,
       )}
-      {skyPreview && <PublicAstridSkyPreview session={skySession} request={skyPreview} />}
+      {skyPreview && <PublicAstridSkyPreview session={skySession} request={skyPreview}
+        showControls={page === 'home' || skyPreview.hours === null} />}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { gridRows, handoffCols, previewFrame, previewProgress, previewSteps, projectPlanet } from './planetPreview';
+import { gridRows, handoffCols, previewColumns, previewFrame, previewProgress, previewSteps, projectPlanet } from './planetPreview';
 import { afterFirstDraw } from '../../../../public/living-planet/src/firstFrame.js';
 
 function silhouette(hour: number, compact: boolean) {
@@ -31,6 +31,18 @@ describe('Vision loading surface', () => {
     expect(balloonCenter(16, false)).toBeGreaterThan(.7);
     expect(balloonCenter(4, true)).toBeGreaterThan(.7);
     expect(balloonCenter(4, true)).toBeCloseTo(balloonCenter(16, true), 2);
+  });
+
+  it('shares the detail across the whole reveal and eases off in the last quarter', () => {
+    const halfway = previewFrame(.5);
+    expect(halfway.preview).toBeCloseTo(.5);
+    expect(halfway.live).toBe(1);
+    expect(previewFrame(.75).preview).toBeLessThan(.2);
+    const widths = Array.from({ length: previewSteps + 1 }, (_, step) => previewColumns(step));
+    const advances = widths.slice(1).map((w, index) => w - widths[index]);
+    expect(Math.max(...advances) - Math.min(...advances)).toBeLessThanOrEqual(1);
+    expect(widths[0]).toBe(44);
+    expect(widths[previewSteps]).toBe(handoffCols);
   });
 
   it.each([16, 33, 100])('resolves once at %i ms per frame, even after a blocked frame', delta => {

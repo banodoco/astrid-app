@@ -6,7 +6,7 @@ describe('desktop Vision handoff', () => {
     const host = document.createElement('div');
     const onReady = vi.fn();
     const engine = initPlanetEngine(host, {
-      onReady, onLost: vi.fn(), onStudio: vi.fn(), onTimeChange: vi.fn(),
+      onReady, onLost: vi.fn(), onTimeChange: vi.fn(),
     }, { hours: 10, times: { sunrise: 6, sunset: 19 } });
     const frame = host.querySelector('iframe')!;
     const scene = document.implementation.createHTMLDocument();

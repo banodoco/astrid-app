@@ -313,6 +313,19 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what leaves the venue, so the
+    // figures and the path the run took are stated here too (the junit reporter keeps a
+    // diagnostic as a comment in the report it writes).
+    t.diagnostic([
+      `TF-4.8 ${ranAs}`,
+      `undo median ${summary.medianUndoMs} ms spread ${summary.undoSpreadMs} ms,`,
+      `redo median ${summary.medianRedoMs} ms spread ${summary.redoSpreadMs} ms,`,
+      `venue commit probe HTTP ${commitProbe?.status ?? 'none'},`,
+      `movedBy ${JSON.stringify(records.map((record) => record.movedBy))},`,
+      `undoReached ${JSON.stringify(records.map((record) => record.undoReached))},`,
+      `redoReached ${JSON.stringify(records.map((record) => record.redoReached))},`,
+      `pressOffered ${JSON.stringify(records.map((record) => record.undoReady))}`,
+    ].join(' '));
 
     assert.equal(records.length, RUNS, `expected ${RUNS} measured runs, got ${records.length}`);
     const badEdit = records.filter((record) => record.movedBy === null || Math.abs(record.movedBy) < DRAG_PX * 0.5);

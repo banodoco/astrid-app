@@ -634,6 +634,41 @@ describe('useTimelineSave recovered Retry/Discard with real persistence', () => 
     hook.unmount();
   });
 
+  it('advances a draft queued behind an acknowledgement onto the acknowledged pair, publication included', async () => {
+    let acknowledgeFirst!: (value: { configVersion: number; head: TimelineHeadRevision }) => void;
+    const saveTimelineAtHead = vi.fn(() => new Promise<{ configVersion: number; head: TimelineHeadRevision }>((resolve) => {
+      acknowledgeFirst = resolve;
+    }));
+    const { hook, provider } = await mountRecoveryEditor({
+      seedRecovery: false,
+      head: { projectId: 'project', timelineId, headRevisionId: 'r0', headPublicationId: 'p0' },
+      saveTimelineAtHead,
+    });
+    const authoredHead = { projectId: 'project', timelineId, headRevisionId: 'r0', headPublicationId: 'p0' };
+    const firstEdit = await buildTimelineData(timelineConfig('queued-first'), registry, provider.resolveAssetUrl, 12, undefined, authoredHead);
+    act(() => { hook.result.current.commitData(firstEdit, { save: true }); });
+    await waitFor(() => expect(saveTimelineAtHead).toHaveBeenCalledTimes(1));
+    expect(saveTimelineAtHead).toHaveBeenCalledWith(timelineId, expect.anything(), expect.objectContaining({
+      headRevisionId: 'r0', headPublicationId: 'p0' }), expect.anything(), undefined);
+    // A second edit is authored and queued while the first is unacknowledged.
+    const secondConfig = { ...timelineConfig('queued-first'), output: { ...timelineConfig('queued-first').output, fps: 24 } };
+    const secondEdit = await buildTimelineData(secondConfig, registry, provider.resolveAssetUrl, 12, undefined, authoredHead);
+    act(() => { hook.result.current.commitData(secondEdit, { save: true }); });
+    await waitFor(async () => expect(await loadTimelineDraft(recoveryKey)).toMatchObject({
+      baseHeadProjectId: 'project', baseHeadTimelineId: timelineId,
+      baseHeadRevisionId: 'r0', baseHeadPublicationId: 'p0' }));
+    expect(saveTimelineAtHead).toHaveBeenCalledTimes(1);
+
+    // The acknowledgement moves the queued draft onto the pair it accepted.
+    acknowledgeFirst({ configVersion: 13, head: { projectId: 'project', timelineId, headRevisionId: 'r1', headPublicationId: 'p1' } });
+    await waitFor(async () => expect(await loadTimelineDraft(recoveryKey)).toMatchObject({
+      baseHeadProjectId: 'project', baseHeadTimelineId: timelineId,
+      baseHeadRevisionId: 'r1', baseHeadPublicationId: 'p1' }));
+    expect(provider.saveTimelineAtHead).toHaveBeenCalledWith(timelineId, expect.anything(), expect.objectContaining({
+      headRevisionId: 'r1', headPublicationId: 'p1' }), expect.anything(), undefined);
+    hook.unmount();
+  });
+
   it('keeps an R13 snapshot after Restore meets a guarded head refusal and disables Restore', async () => {
     const recovered = timelineConfig('r13-refused-restore');
     await putRecoveryRecord({

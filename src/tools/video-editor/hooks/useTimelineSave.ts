@@ -167,6 +167,11 @@ export function useTimelineSave(
     handoff: undefined as TimelineLocalSaveHandoff | undefined,
     session: undefined as LocalSaveSession | undefined }), [provider, timelineId]);
   const usesLocalDocumentSave = Boolean(provider.loadTimelineCommandBasis && provider.commitTimeline && provider.getRecoverableIdentity);
+  // A provider that resolves a save against its exact recorded base — the
+  // Runtime's local document save, or an at-head publish — can only be handed
+  // a draft whose whole pin (project, timeline, revision, publication) is
+  // proven, so its recovery controls are gated on that pin.
+  const resolvesAgainstRecordedBase = Boolean(provider.saveTimelineAtHead || usesLocalDocumentSave);
   // The original read and a session's initial Saved notification both precede
   // the handoff. UI gestures must wait for the owner that can actually save them.
   const isTimelineEditingReady = useCallback(() => !usesLocalDocumentSave || (
@@ -650,6 +655,10 @@ export function useTimelineSave(
     retryAllowed: boolean;
     /** The draft was made on a head that is not the one the editor now has; it cannot be re-applied. */
     baseGone: boolean;
+    /** The draft never recorded the publication it was authored on; its exact base is unprovable. */
+    pinMissing?: true;
+    /** The draft recorded a publication this timeline no longer has at that revision. */
+    publicationMoved?: true;
   } | null>(null);
   const [recoveryActionRefused, setRecoveryActionRefused] = useState(false);
   const recoveryRestoreInFlightRef = useRef(false);
@@ -675,13 +684,38 @@ export function useTimelineSave(
     recoveryActiveRef.current = false;
     resumeDeferredRecoverySave();
   }, [invalidateRecoveryAction, localOwner, localSaveState?.status, resumeDeferredRecoverySave]);
-  const trustedRecoveryHead = useCallback((record: TimelineDraftRecord): TimelineHeadRevision | undefined => {
+  /**
+   * How a recovery draft's recorded base stands against the head this editor
+   * adopted. The publication is part of the pin: a draft that never recorded
+   * one is never handed the current head's publication, however exactly its
+   * revision matches, because nothing then proves which acceptance of that
+   * revision the draft was authored on.
+   */
+  const recoveryBase = useCallback((record: TimelineDraftRecord):
+  | { kind: 'exact'; head: TimelineHeadRevision }
+  | { kind: 'foreign' | 'unprovable' | 'publication-moved' } => {
     const scope = headRevisionRef.current ?? commit.dataRef.current?.head;
     if (!scope || record.timelineId !== timelineId
       || record.baseHeadProjectId !== scope.projectId
       || record.baseHeadTimelineId !== scope.timelineId
-      || !(record.baseHeadRevisionId === null || (typeof record.baseHeadRevisionId === 'string' && record.baseHeadRevisionId.length > 0))) return undefined;
-    return { projectId: scope.projectId, timelineId: scope.timelineId, headRevisionId: record.baseHeadRevisionId };
+      || !(record.baseHeadRevisionId === null || (typeof record.baseHeadRevisionId === 'string' && record.baseHeadRevisionId.length > 0))) {
+      return { kind: 'foreign' };
+    }
+    const publication = record.baseHeadPublicationId;
+    const scopePublication = scope.headPublicationId ?? null;
+    if (publication === undefined || publication === null) {
+      // A provider whose own heads carry no acceptance identity keeps working
+      // exactly as before; a scope that has one cannot be projected onto a
+      // draft that never recorded its own.
+      return scopePublication === null
+        ? { kind: 'exact', head: { projectId: scope.projectId, timelineId: scope.timelineId, headRevisionId: record.baseHeadRevisionId } }
+        : { kind: 'unprovable' };
+    }
+    // The draft's own pin is the only authority: restore exactly that pair.
+    return publication === scopePublication
+      ? { kind: 'exact', head: { projectId: scope.projectId, timelineId: scope.timelineId,
+          headRevisionId: record.baseHeadRevisionId, headPublicationId: publication } }
+      : { kind: 'publication-moved' };
   }, [commit.dataRef, timelineId]);
   const offerRecovery = useCallback((record: TimelineDraftRecord) => {
     setRecoveryActionRefused(false);
@@ -695,9 +729,12 @@ export function useTimelineSave(
     // (The local document save path refuses any other base at its head check; head-addressed providers send it as is.)
     const baseGone = Boolean(usesLocalDocumentSave && typeof record.baseHeadRevisionId === 'string'
       && current && record.baseHeadRevisionId !== current.headRevisionId);
+    const base = recoveryBase(record);
     setRecoveryDraft({ updatedAt: record.updatedAt, baseVersion: record.baseVersion, baseGone,
-      retryAllowed: !baseGone && (!provider.saveTimelineAtHead || Boolean(trustedRecoveryHead(record))) });
-  }, [commit.dataRef, headRevisionRef, provider, trustedRecoveryHead, usesLocalDocumentSave]);
+      ...(base.kind === 'unprovable' ? { pinMissing: true as const } : {}),
+      ...(base.kind === 'publication-moved' ? { publicationMoved: true as const } : {}),
+      retryAllowed: !baseGone && (!resolvesAgainstRecordedBase || base.kind === 'exact') });
+  }, [commit.dataRef, headRevisionRef, recoveryBase, resolvesAgainstRecordedBase, usesLocalDocumentSave]);
   useEffect(() => {
     // No durable persistence (a read-only example, the editor tour) means no draft was ever written to offer.
     if (!isDataProviderPersistenceEnabled(provider)) return;
@@ -732,7 +769,9 @@ export function useTimelineSave(
           && updatedAt >= checkStartedAt) return;
         const draft = record.draft as { config?: TimelineConfig; registry?: AssetRegistry; bundle?: TimelineBundleEnvelope | null };
         // Content equality cannot lend provenance to a legacy Runtime draft.
-        if (provider.saveTimelineAtHead && !trustedRecoveryHead(record)) {
+        if (resolvesAgainstRecordedBase && recoveryBase(record).kind !== 'exact') {
+          // An unprovable base is never silently discarded as "already saved":
+          // the draft is offered, with the reason it cannot be sent back.
           offerRecovery(record);
           return;
         }
@@ -793,7 +832,7 @@ export function useTimelineSave(
       // replacement must perform the read that releases the recovery gate.
       if (!completed && recoveryCheckedScopeRef.current === recoveryScope) recoveryCheckedScopeRef.current = null;
     };
-  }, [commit.dataRef, commit.editSeqRef, hasTimelineData, recoveryKey, recoveryScope, timelineId, offerRecovery, provider, trustedRecoveryHead]);
+  }, [commit.dataRef, commit.editSeqRef, hasTimelineData, recoveryKey, recoveryScope, recoveryBase, resolvesAgainstRecordedBase, timelineId, offerRecovery, provider]);
   useEffect(() => {
     return eventBusRef.current.on('saveSuccess', () => {
       const recoveryRetrySeq = recoveryRetrySeqRef.current;
@@ -846,16 +885,13 @@ export function useTimelineSave(
         persistence.resumeDeferredRecoverySave();
         return;
       }
-      const recoveredHead = trustedRecoveryHead(record);
-      if (provider.saveTimelineAtHead && !recoveredHead) {
-        offerRecovery(record);
-        setRecoveryActionRefused(true);
-        return;
-      }
+      const recoveredBase = recoveryBase(record);
       const recoveredSave = localOwner.recovered ? localOwner.session?.getState() : undefined;
       if (localDocumentSave && recoveredSave?.status === 'conflict') {
         // Reopen only the refusal that owns the offered snapshot. A different
-        // tab may have replaced the recovery slot since it was displayed.
+        // tab may have replaced the recovery slot since it was displayed. This
+        // path sends the owner's own retained request under its own basis, so it
+        // is judged by that owner's refusal — never by the pin this view holds.
         setRecoveryActionRefused(true);
         if (recoveredSave.ownerId && record.outboxOwnerId === recoveredSave.ownerId
           && !isPermanentLocalSaveRejection(recoveredSave)
@@ -864,6 +900,14 @@ export function useTimelineSave(
         }
         return;
       }
+      if (resolvesAgainstRecordedBase && recoveredBase.kind !== 'exact') {
+        // The draft cannot prove its base: keep it, say why, and never forge
+        // the missing pin out of the current head.
+        offerRecovery(record);
+        setRecoveryActionRefused(true);
+        return;
+      }
+      const recoveredHead = recoveredBase.kind === 'exact' ? recoveredBase.head : undefined;
       const draft = record.draft as { config?: TimelineConfig; registry?: AssetRegistry; bundle?: TimelineBundleEnvelope | null };
       if (!draft.config || !commit.data) {
         setRecoveryActionRefused(true);
@@ -920,7 +964,7 @@ export function useTimelineSave(
     } finally {
       recoveryRestoreInFlightRef.current = false;
     }
-  }, [canonicalReloadInProgressRef, commit, configVersionRef, persistence, provider, recoveryKey, resolveAssetUrl, timelineEditability, trustedRecoveryHead, offerRecovery, recoveryActiveRef, localDocumentSave, localOwner, savedSeqRef]);
+  }, [canonicalReloadInProgressRef, commit, configVersionRef, persistence, provider, recoveryBase, recoveryKey, resolveAssetUrl, timelineEditability, offerRecovery, recoveryActiveRef, localDocumentSave, localOwner, resolvesAgainstRecordedBase, savedSeqRef]);
 
   const rejectedSaveCopy = useRef<RejectedSaveCopy | undefined>(undefined);
   const cancelRejectedSaveCopy = useCallback(() => { rejectedSaveCopy.current = undefined; }, []);

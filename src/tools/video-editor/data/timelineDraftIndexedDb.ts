@@ -30,6 +30,12 @@ export interface TimelineDraftRecord {
   outboxOwnerId?: string;
   updatedAt: string;
   baseHeadRevisionId?: string | null;
+  /**
+   * Runtime acceptance identity of the adopted base head, recorded with the
+   * rest of the pin. A draft that never recorded one cannot be given the
+   * current head's publication: its exact base is unprovable.
+   */
+  baseHeadPublicationId?: string | null;
   /** Scope evidence for immutable-head recovery; legacy unscoped heads are untrusted. */
   baseHeadProjectId?: string;
   baseHeadTimelineId?: string;
@@ -45,6 +51,7 @@ export interface TimelineDraftRecoveryMetadata {
   /** Durable local save owner, when the draft mirrors an outbox. */
   outboxOwnerId?: string;
   baseHeadRevisionId?: string | null;
+  baseHeadPublicationId?: string | null;
   baseHeadProjectId?: string;
   baseHeadTimelineId?: string;
   baseCanonicalGraph?: Record<string, unknown>;
@@ -54,9 +61,10 @@ export interface TimelineDraftRecoveryMetadata {
 
 /**
  * Move a queued descendant draft onto the immutable head acknowledged by its
- * predecessor. The compare is deliberately scoped by owner and full head
- * identity: an older ACK must never rewrite a newer edit or a draft from
- * another project/timeline.
+ * predecessor. The compare is deliberately scoped by owner and the whole head
+ * pin (project, timeline, revision and publication): an older ACK must never
+ * rewrite a newer edit, a differently based draft, or a draft from another
+ * project/timeline.
  */
 export async function advanceTimelineDraftBaseAfterHeadAcknowledgement(
   recoveryKey: string,
@@ -77,13 +85,15 @@ export async function advanceTimelineDraftBaseAfterHeadAcknowledgement(
         || current.ownerId !== ownerId
         || current.baseHeadProjectId !== expectedHead.projectId
         || current.baseHeadTimelineId !== expectedHead.timelineId
-        || current.baseHeadRevisionId !== expectedHead.headRevisionId) return;
+        || current.baseHeadRevisionId !== expectedHead.headRevisionId
+        || (current.baseHeadPublicationId ?? null) !== (expectedHead.headPublicationId ?? null)) return;
 
       store.put({
         ...current,
         baseHeadProjectId: acknowledgedHead.projectId,
         baseHeadTimelineId: acknowledgedHead.timelineId,
         baseHeadRevisionId: acknowledgedHead.headRevisionId,
+        baseHeadPublicationId: acknowledgedHead.headPublicationId ?? null,
       });
       updated = true;
     });
@@ -142,6 +152,9 @@ function createDraftRecord(
       : {}),
     ...(recoveryMetadata.baseHeadProjectId !== undefined ? { baseHeadProjectId: recoveryMetadata.baseHeadProjectId } : {}),
     ...(recoveryMetadata.baseHeadTimelineId !== undefined ? { baseHeadTimelineId: recoveryMetadata.baseHeadTimelineId } : {}),
+    ...(recoveryMetadata.baseHeadPublicationId !== undefined
+      ? { baseHeadPublicationId: recoveryMetadata.baseHeadPublicationId }
+      : {}),
     ...(recoveryMetadata.baseCanonicalGraph
       ? { baseCanonicalGraph: recoveryMetadata.baseCanonicalGraph }
       : {}),

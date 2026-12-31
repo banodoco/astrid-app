@@ -132,6 +132,22 @@ function permanentRejectionMessage(kind: RuntimeCommitFailureKind, error: unknow
   if (kind === 'authorization') return 'The Runtime did not authorize this save. Your changes are kept here but have not been saved.';
   return undefined;
 }
+/** The one sentence for a `409 head_busy`: nothing was accepted and the exact request will be sent again. */
+export const HEAD_BUSY_COPY = 'Astrid was finishing another change when this save arrived, so it was not accepted yet. '
+  + 'Your changes are kept and will be sent again.';
+/**
+ * User-facing reason for a typed refusal that stays retryable. The Runtime's
+ * `head_busy` says its inputs moved while this request verified them and that
+ * nothing was accepted: the person has nothing to do but let it be sent again,
+ * so the Runtime's own site name is never what the bar shows.
+ */
+function retryableReasonMessage(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || error.status !== 409) return undefined;
+  const details = error.details;
+  return details && typeof details === 'object' && !Array.isArray(details) && details.reason === 'head_busy'
+    ? HEAD_BUSY_COPY
+    : undefined;
+}
 const dtoGap = { code: 'commit_contract_unavailable',
   message: 'Local edit retained. Saving this edit requires the generated v2 doc.patch contract.' };
 
@@ -381,8 +397,13 @@ export async function createLocalSaveSession(options: Options) {
             return { kind: 'accepted', head: result.accepted, value: toOutboxJson(result) };
           } catch (error) {
             const kind = error instanceof ApiError && error.status >= 500 ? 'unknown' : classifyRuntimeCommitFailure(error);
-            return { kind: kind === 'unknown' || kind === 'storage' ? 'retry' : 'rejected',
-              error: toOutboxJson({ kind, message: permanentRejectionMessage(kind, error) ?? errorMessage(error),
+            // A retryable refusal keeps the exact pending request and its key;
+            // only its reason is presented in the person's terms.
+            const retryable = kind === 'unknown' || kind === 'storage';
+            return { kind: retryable ? 'retry' : 'rejected',
+              error: toOutboxJson({ kind,
+                message: (retryable ? retryableReasonMessage(error) : undefined)
+                  ?? permanentRejectionMessage(kind, error) ?? errorMessage(error),
                 ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) }) };
           }
         });

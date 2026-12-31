@@ -1653,6 +1653,12 @@ export class RuntimeDataProvider implements DataProvider {
         expectedVersion,
         typeof actual === 'number' ? actual : undefined,
       );
+    } else if (error instanceof ApiError && error.status === 409 && asRecord(error.details)?.reason === 'head_busy') {
+      // The Runtime refused because its inputs moved while this request
+      // verified them: nothing was accepted and the exact bytes stay
+      // retryable. Keep the typed refusal, so it never becomes the terminal
+      // schema rejection the generic 4xx branch below would report.
+      providerError = error;
     } else if (error instanceof ApiError && classifyRuntimeCommitFailure(error) === 'refused') {
       const reason = asRecord(error.details)?.reason;
       providerError = new TimelineSchemaIncompatibleError(

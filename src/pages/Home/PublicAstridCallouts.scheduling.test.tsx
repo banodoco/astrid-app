@@ -867,6 +867,7 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
       expect(card.querySelectorAll('.astrid-callout-preview')).toHaveLength(1);
       if (card.dataset.callout === 'timeline') {
+        expect(card.querySelector('h2')).toHaveTextContent(phone ? 'Agentic editing' : 'Agent-powered editing');
         const shots = card.querySelectorAll<HTMLImageElement>('.astrid-edit-clips img[alt=""]');
         expect(new Set([...shots].map(shot => shot.src)).size).toBe(4);
         expect(card.querySelectorAll('.astrid-edit-clips img + .astrid-edit-pointer')).toHaveLength(2);

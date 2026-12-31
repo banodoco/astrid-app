@@ -153,7 +153,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     // the timeline's top edge, just inside its top right corner.
     phoneAt: [0.955, 0],
     side: 'top',
-    phoneTitle: 'Agent-powered editing',
+    phoneTitle: 'Agentic editing',
     phoneSide: 'bottom',
     phoneAnchor: 0.93,
   },

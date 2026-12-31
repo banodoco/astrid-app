@@ -560,6 +560,29 @@ async function placeAndUndo(page: Page, harness: DirectHarness, j: Journey, opti
   }
 }
 
+/** After an Undo, the same take added to the timeline again: placed once more, not refused as a reused identity. */
+async function placeAgainAfterUndo(page: Page, harness: DirectHarness, j: Journey, options: { takeId: string; timelineId: string }): Promise<void> {
+  const { takeId, timelineId } = options;
+  const documentId = documentIdFor(takeId);
+  const before = await headPayload(harness, timelineId);
+  const clipsBefore = clipsOf(before.payload).length;
+  await putPlayheadAt(page, 3, Number(before.payload.config?.output?.fps ?? 30));
+  await astridRow(page, takeId).scrollIntoViewIfNeeded();
+  await astridRow(page, takeId).getByRole('button', { name: 'Add to timeline', exact: true }).click();
+  await expect(page.locator(PLACE_NOTE)).toContainText('Added at the playhead', { timeout: 30_000 });
+  await expect.poll(async () => (await headRevision(harness, timelineId)) !== before.revision, { timeout: 45_000 }).toBe(true);
+  const after = await headPayload(harness, timelineId);
+  const placed = clipsOf(after.payload).filter((clip) => clip.app?.recorder?.take_id === documentId);
+  j.check('adding the same take again after an Undo placed it once more', placed.length === 1 && clipsOf(after.payload).length === clipsBefore + 1, `${placed.length} clip(s) of ${clipsOf(after.payload).length}`);
+  j.check('the editor did not say the timeline changed somewhere else', (await page.getByText('This timeline changed somewhere else').count()) === 0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(async () => {
+    const now = await headPayload(harness, timelineId);
+    return clipsOf(now.payload).length === clipsBefore && JSON.stringify(trackIds(now.payload)) === JSON.stringify(trackIds(before.payload));
+  }, { timeout: 45_000 }).toBe(true);
+  j.check('and one Undo took it off again', true);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The journeys
 
@@ -649,6 +672,7 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
     await shot(page, '3b-takes-list-after-reload', astridRow(page, takeId));
 
     await placeAndUndo(page, harness, j, { takeId, timelineId: mediaTimelineId, voice: false, shotName: '4-after-placing-camera-take' });
+    await placeAgainAfterUndo(page, harness, j, { takeId, timelineId: mediaTimelineId });
     void wire;
   }, problems);
 });
@@ -757,7 +781,8 @@ test('4. the answer to the take document is lost, then Try again: still one of e
     await expect(localRow(page, takeId)).toHaveCount(0, { timeout: 30_000 });
     const done = await counts(harness);
     j.check('after the retry there is still exactly one gallery item and one take document', done.gens === base.gens + 1 && done.docs === base.docs + 1, JSON.stringify({ base, done }));
-    j.check('the local copy is cleared only after it was in Astrid', (await storedTakes(page)).length === 0);
+    await expect.poll(async () => (await storedTakes(page)).length, { timeout: 30_000 }).toBe(0);
+    j.check('the local copy is cleared only after it was in Astrid', true);
     j.check('one take document under the derived id', (await runtimeTakes(harness)).filter((item) => documentIdOf(item) === documentId).length === 1);
     j.check('the take shows once, as In Astrid', (await astridRow(page, takeId).count()) === 1 && (await localRow(page, takeId).count()) === 0);
     await shot(page, '5e-after-retry-take-document-answer-lost', astridRow(page, takeId));

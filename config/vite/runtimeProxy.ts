@@ -1,6 +1,6 @@
 import type { Plugin, ProxyOptions } from 'vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { OPERATION_PREFIX, operationFailure, operationRequestAllowed, operationTarget } from '../../scripts/runtime-discovery-proxy.mjs';
+import { OPERATION_PREFIX, operationFailure, operationRequestAllowed, operationTarget, refuseUpload } from '../../scripts/runtime-discovery-proxy.mjs';
 import { objectCacheControl } from './objectCachePolicy.mjs';
 
 // Idle (socket inactivity) window: re-armed by every byte, so a flowing media stream is never capped.
@@ -22,6 +22,17 @@ function stripOperationRequestHeaders(request: IncomingMessage): boolean {
   return !removed.has('x-astrid-operation-handle');
 }
 
+// The Runtime may answer (typically 413) before it has read the whole request body. Keep that reply and discard the rest of
+// the upload so the sender is not reset; the EPIPE/ECONNRESET that follows a complete reply is not an upstream failure,
+// while an incomplete reply must not leave the browser waiting on a body that will never finish.
+function keepEarlyReply(proxyRes: IncomingMessage, request: IncomingMessage, response: ServerResponse): void {
+  if (proxyRes.req && refuseUpload(request, proxyRes.req, proxyRes, RUNTIME_REQUEST_TIMEOUT_MS)) {
+    delete proxyRes.headers.connection;
+    delete proxyRes.headers['keep-alive'];
+  }
+  proxyRes.once('close', () => { if (!proxyRes.complete && !response.writableEnded) response.destroy(); });
+}
+
 export function createWorkspaceRuntimeProxyOptions(
   target: string,
   token: string | null,
@@ -33,9 +44,10 @@ export function createWorkspaceRuntimeProxyOptions(
     proxyTimeout: RUNTIME_REQUEST_TIMEOUT_MS,
     configure: (proxy) => {
       // The Runtime marks every reply no-store; digest-addressed object bytes are immutable.
-      proxy.on('proxyRes', (proxyRes, req) => {
+      proxy.on('proxyRes', (proxyRes, req, res) => {
         const cacheControl = objectCacheControl(req.method, req.url, proxyRes.statusCode);
         if (cacheControl) proxyRes.headers['cache-control'] = cacheControl;
+        keepEarlyReply(proxyRes, req, res);
       });
     },
     rewrite: (incomingPath) => incomingPath.startsWith('/api/runtime/packs/')
@@ -53,8 +65,10 @@ export function createRuntimeOperationProxyOptions(target: string): ProxyOptions
     timeout: RUNTIME_REQUEST_TIMEOUT_MS,
     proxyTimeout: RUNTIME_REQUEST_TIMEOUT_MS,
     configure: (proxy) => {
+      const replies = new WeakMap<ServerResponse, IncomingMessage>();
       proxy.on('error', (_error, _request, response) => {
         if (!('writeHead' in response) || response.destroyed || response.writableEnded) return;
+        if (replies.get(response)?.complete) return;
         if (response.headersSent) { response.destroy(); return; }
         const failure = operationFailure(503, 'operation_unavailable');
         response.removeHeader('Access-Control-Allow-Origin');
@@ -64,7 +78,9 @@ export function createRuntimeOperationProxyOptions(target: string): ProxyOptions
       proxy.on('proxyReq', (request) => {
         for (const name of ['authorization', 'cookie', 'proxy-authorization']) request.removeHeader(name);
       });
-      proxy.on('proxyRes', (response, _request, downstream) => {
+      proxy.on('proxyRes', (response, request, downstream) => {
+        replies.set(downstream, response);
+        keepEarlyReply(response, request, downstream);
         downstream.removeHeader('Access-Control-Allow-Origin');
         response.headers['cache-control'] = 'no-store';
         delete response.headers['set-cookie'];

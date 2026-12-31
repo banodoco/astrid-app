@@ -158,7 +158,7 @@ function script(projectId: string) {
     points: [],
     direction: null,
     target_seconds: 6,
-    visual: { note: null, media: null, from: null, to: null },
+    visual: { note: 'Wide, from the door', media: null, from: null, to: null },
   });
   return {
     schema: 'recorder.script/v1',

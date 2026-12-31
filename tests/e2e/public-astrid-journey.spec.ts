@@ -2976,7 +2976,10 @@ test('the hero editing callout and cable leave the launcher clear on tablets', a
     [641, 600],
   ]) {
     await page.setViewportSize({ width, height });
-    await icon.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    // Wait for the responsive layout to settle before bringing the launcher
+    // into the short landscape viewport. WebKit can still have the old box
+    // on the first frame after setViewportSize.
+    await icon.scrollIntoViewIfNeeded();
     await expect(note).toBeVisible();
     await expect
       .poll(
@@ -2985,10 +2988,17 @@ test('the hero editing callout and cable leave the launcher clear on tablets', a
             const b = el.getBoundingClientRect();
             const c = document.querySelector('article[data-callout="timeline"]')!.getBoundingClientRect();
             const line = document.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
+            const models = document.querySelector('article[data-callout="models"]')!.getBoundingClientRect();
+            const pin = document.querySelector('.astrid-callout-dot-end[data-callout="models"]')!.getBoundingClientRect();
+            const gutter = document.querySelector('.astrid-timeline-surface [data-track-label]')!.parentElement!.getBoundingClientRect();
+            if (Math.abs(models.left - (gutter.left + gutter.width / 2)) > 2
+              || Math.abs(pin.left + pin.width / 2 - b.left) > 2
+              || Math.abs(pin.top + pin.height / 2 - (b.top + b.height / 2)) > 2)
+              return -1;
             if (!el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)))
               return -1;
             // In landscape the card docks beside the launcher instead of below it.
-            return Math.min(Math.max(c.left - b.right, c.top - b.bottom), line.getTotalLength());
+            return Math.min(c.left - models.right, Math.max(c.left - b.right, c.top - b.bottom), line.getTotalLength());
           }),
         { message: width + ' × ' + height },
       )

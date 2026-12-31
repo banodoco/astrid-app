@@ -1226,20 +1226,14 @@
 .astrid-callout { --astrid-callout-width: 210px; --astrid-callout-overhang: -42px; }
 .astrid-callout[data-callout="effects"] { right: var(--astrid-callout-overhang); top: 2.5%; }
 .astrid-callout[data-callout="models"] {
-  /* Halfway from the normal overhang to the timeline's inset edge. */
-  left: calc((var(--astrid-callout-overhang) + 24px) / 2);
+  /* Reserve the projected track-name gutter until the live row is ready. */
+  left: var(--astrid-track-midpoint, calc(8% + 66px));
   bottom: clamp(-5%, 98% - var(--astrid-player-height, 60%) - 248px, 3%);
 }
 .astrid-callout[data-callout="timeline"] {
   right: var(--astrid-callout-overhang);
   /* Keep the cable clear of the second clip on narrower editors. */
   bottom: max(29%, 98% - var(--astrid-player-height, 60%) - 43px);
-}
-@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
-  .astrid-callout[data-callout="models"] {
-    /* With perspective on, the timeline edge sits farther inside the stage. */
-    left: calc((var(--astrid-callout-overhang) + 8%) / 2);
-  }
 }
 .astrid-callout[data-callout="community"] { left: var(--astrid-callout-overhang); top: 12%; }
 .astrid-callout[data-callout="workflows"] { left: var(--astrid-callout-overhang); bottom: 14%; }
@@ -1720,7 +1714,11 @@
      hanging below the timeline. */
   .astrid-callout[data-callout="effects"] { top: 2%; }
   .astrid-callout[data-callout="models"] {
-    left: calc((var(--astrid-callout-overhang) + 7%) / 2);
+    left: var(--astrid-track-midpoint, calc(14% + 26px));
+    @media (width > 640px) {
+      /* Clear the 184px editing card, its 32px overhang and a 12px gap. */
+      max-width: calc(100% - var(--astrid-track-midpoint, calc(14% + 26px)) - 164px);
+    }
     top: calc(89.2% - 15px);
     bottom: auto;
     --astrid-callout-width: min(242px, 45%);

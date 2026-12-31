@@ -162,14 +162,10 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     chapter: GENERATE,
     title: 'Run models locally',
     body: 'Generate images and video on your machine.',
-    // Inherit the left slot's first-track pin. Phones keep their separate launcher layout.
-    target: '.astrid-timeline-surface',
-    at: [0.27, 0.2],
-    atTop: 57,
-    phoneTarget: '[data-astrid-agent-launcher]',
-    phoneAt: [0, 0.5],
+    target: '[data-astrid-agent-launcher]',
+    at: [0, 0.5],
     phoneTitle: 'Run models locally',
-    side: 'top',
+    side: 'right',
     phoneSide: 'right',
   },
 ];
@@ -427,15 +423,11 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
       end.x = Math.min(box.right - 12, Math.max(box.left + 12, clip.left + clip.width / 3));
       end.y = Math.min(box.bottom - 12, Math.max(box.top + 12, clip.top + clip.height / 2));
     }
-    if (tablet && card.left > box.right) return { side: 'left' as const, end };
   }
   // In the tablet side gutters the cable meets the facing edges.
   // Use the actual gap so this also holds during a browser resize.
   if (tablet && callout.id === 'effects' && card.left > box.right) {
     return { side: 'left' as const, end: { x: box.right, y: box.top + box.height / 2 } };
-  }
-  if (tablet && callout.id === 'models' && card.right < box.left) {
-    return { side: 'right' as const, end };
   }
   // Surface-relative fallback coordinates are already inside the panel, even if
   // an empty mobile conversation has not acquired its content height yet.
@@ -626,6 +618,18 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       }
 
       const launcher = stageElement.querySelector<HTMLElement>('[data-astrid-agent-launcher]');
+      // The label's parent is the full sticky gutter, including its padding.
+      // Read the same projection as the wires so tilt and compact track widths
+      // don't move the card away from the midpoint. Keep the last App position
+      // while the timeline is folded behind the conversation.
+      if (appView && !phone && elapsed >= CALLOUT_MOVE_MS) {
+        const models = cardRefs.current.get('models');
+        const gutter = stageElement.querySelector('.astrid-timeline-surface [data-track-label]')
+          ?.parentElement?.getBoundingClientRect();
+        if (models && gutter?.width) {
+          setStyle(models, '--astrid-track-midpoint', `${(gutter.left + gutter.width / 2 - originX).toFixed(1)}px`);
+        }
+      }
       const chat = stageElement.querySelector<HTMLElement>('.astrid-chat-surface');
       const launcherAnchor = phone ? stageElement.querySelector<HTMLElement>('.astrid-timeline-surface') : chat;
       if (appView && launcher && launcherAnchor) {
@@ -709,7 +713,11 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // endpoint as a temporary destination, then hold the retracted endpoint.
         const end = destination?.end ?? (oldEnd ? { x: oldEnd.x + originX, y: oldEnd.y + originY } : null);
         if (!end) continue;
-        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side, point, phone ? callout.phoneAnchor : undefined);
+        // On tablets both cards sit below the timeline. Route editing up
+        // the outside of the launcher so the two wires never cross.
+        const outerEdge = tablet && callout.id === 'timeline' ? launcher?.getBoundingClientRect().right : undefined;
+        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side,
+          outerEdge === undefined ? point : { x: outerEdge + 48, y: point.y }, phone ? callout.phoneAnchor : undefined);
         const start = anchor(cardBox, end);
         const sx = start.x - originX;
         const sy = start.y - originY;
@@ -824,7 +832,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         }
         const effectiveEnd = { x: ex, y: ey };
         const curveStart = { x: sx, y: sy };
-        const baseControls = connectorControls(curveStart, effectiveEnd, side, phone);
+        const baseControls = outerEdge === undefined
+          ? connectorControls(curveStart, effectiveEnd, side, phone)
+          : {
+              c1: { x: curveStart.x, y: effectiveEnd.y },
+              c2: { x: curveStart.x, y: effectiveEnd.y },
+            };
         const extensionAt = move?.extensionStartedAt[index] ?? slotExtendAt;
         const wave = move
           ? connectorSnakeWave(elapsed, retractUntil, extensionAt, extendDuration)

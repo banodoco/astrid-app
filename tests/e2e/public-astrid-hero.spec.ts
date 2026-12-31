@@ -65,7 +65,7 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   await expect(page.locator('[data-card-audience="agent"] h2')).toContainText(['Reusable workstreams']);
 });
 
-test('App cards connect to the first clip and 12s and morph by position', async ({ page }) => {
+test('App cards connect to the Astrid launcher and 12s and morph by position', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open(page);
   const slots = page.locator('article[data-callout]');
@@ -73,20 +73,24 @@ test('App cards connect to the first clip and 12s and morph by position', async 
   const nodes = await slots.elementHandles();
   const ids = () => Promise.all(nodes.map(node => node.getAttribute('data-callout')));
   expect(await ids()).toEqual(['models', 'effects', 'timeline']);
-  await expect.poll(() => page.evaluate(() => {
+  const checkPins = () => expect.poll(() => page.evaluate(() => {
     const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-    const first = rect('.clip-action[data-clip-id="light-study-01"]');
+    const gutter = document.querySelector('.astrid-timeline-surface [data-track-label]')!.parentElement!.getBoundingClientRect();
+    const launcher = rect('[data-astrid-agent-launcher]');
+    const card = rect('article[data-callout="models"]');
     const second = rect('.clip-action[data-clip-id="light-study-02"]');
     const models = rect('.astrid-callout-dot-end[data-callout="models"]');
     const edit = rect('.astrid-callout-dot-end[data-callout="timeline"]');
     return {
-      firstClip: models.left > first.left && models.right < first.right && models.top > first.top && models.bottom < first.bottom,
+      icon: Math.abs(models.left + models.width / 2 - launcher.left) < 2
+        && Math.abs(models.top + models.height / 2 - (launcher.top + launcher.height / 2)) < 2,
       editing: Math.abs(edit.left + edit.width / 2 - (second.left + second.width / 3)) < 2
         && Math.abs(edit.top + edit.height / 2 - (second.top + second.height / 2)) < 2,
-      positions: rect('article[data-callout="models"]').left < first.left
-        && rect('article[data-callout="timeline"]').bottom < second.top,
+      positions: Math.abs(card.left - (gutter.left + gutter.width / 2)) < 2
+        && card.right < launcher.left && rect('article[data-callout="timeline"]').bottom < second.top,
     };
-  })).toEqual({ firstClip: true, editing: true, positions: true });
+  })).toEqual({ icon: true, editing: true, positions: true });
+  await checkPins();
   const toggle = page.locator('.astrid-audience-switch');
   const outgoing = await toggle.getByRole('button', { name: 'Agent', exact: true }).evaluate(async button => {
     (button as HTMLButtonElement).click();
@@ -98,6 +102,7 @@ test('App cards connect to the first clip and 12s and morph by position', async 
   await expect.poll(ids).toEqual(['community', 'tools', 'workflows']);
   await toggle.getByRole('button', { name: 'App', exact: true }).click();
   await expect.poll(ids).toEqual(['models', 'effects', 'timeline']);
+  await checkPins();
 });
 
 test('the pinned wordmark leaves the sky clear while the headline passes', async ({ page }) => {

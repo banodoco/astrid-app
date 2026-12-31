@@ -33,16 +33,22 @@ import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 import {
   CLIP_COPY_PROXY_MEDIA_TYPES,
   clipCopyCarriedForward,
+  clipCopyDecodedDimensions,
   clipCopyFailure,
   clipCopyPlayback,
+  clipCopyPreviewCaption,
   clipCopyRequestKey,
   createClipCopyClient,
   type ClipCopyClient,
+  type ClipCopyDimensions,
   type ClipCopyResult,
   type ClipCopySelection,
 } from '../lib/clipCopyClient.ts';
 
 export const ClipCopyClientContext = createContext<ClipCopyClient | null>(null);
+
+/** The contact sheet is three frames wide; the still shows its middle frame, so one copy is a third. */
+const CLIP_COPY_CONTACT_SHEET_FRAMES = 3;
 
 type ClipCopyView = {
   selectionKey: string;
@@ -78,6 +84,10 @@ export const RenderedClipSequence: FC<{
   const empty = (): ClipCopyView => ({ selectionKey, result: carried(), busy: allowed, rendering: false, error: null, retrySameRequest: false });
   const [view, setView] = useState<ClipCopyView>(empty);
   const [mediaFailed, setMediaFailed] = useState(false);
+  // The copy's actual decoded size, read from the media element that played it. A preview copy is
+  // the half-resolution proxy EA-2f renders, so the Stage names the real decoded size, never the
+  // composition's nominal resolution.
+  const [decoded, setDecoded] = useState<ClipCopyDimensions | null>(null);
   const action = useRef<((render: boolean) => void) | null>(null);
 
   // Keep the request owner outside Sequence: scrubbing past the clip must not
@@ -85,6 +95,7 @@ export const RenderedClipSequence: FC<{
   useEffect(() => {
     setView(empty());
     setMediaFailed(false);
+    setDecoded(null);
     if (!allowed) { action.current = null; return; }
     const selected = JSON.parse(selectionKey) as ClipCopySelection;
     let active = true;
@@ -152,6 +163,8 @@ export const RenderedClipSequence: FC<{
     : current.error ?? (copy && !copy.current && current.busy ? 'Out of date' : stillOnly && message !== stillMessage ? stillMessage : null);
   const buttonLabel = current.busy ? undefined : current.retrySameRequest ? 'Check again'
     : current.error || mediaFailed || copy && !copy.current ? 'Render again' : !copy ? 'Render clip' : undefined;
+  // Make it clear that what plays is a preview: name its actual decoded dimensions beside the copy.
+  const dimensionsCaption = hasCopy ? clipCopyPreviewCaption(decoded) : null;
   // A current copy still needs the badge when this browser can only show its middle still.
   const badgeStatus = state !== 'current' || stillOnly
     ? clipCopyPreviewStatus(clip.id, state === 'current' ? 'preview-fallback' : state, message) : null;
@@ -161,15 +174,30 @@ export const RenderedClipSequence: FC<{
         {hasCopy && copy && (!stillOnly ? (
           <Video key={copy.outputs.clip_copy.object_id} data-testid="clip-copy-video"
             src={client.objectUrl(copy.outputs.clip_copy.object_id)} crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.clip_copy.object_id))}
-            muted onError={() => setMediaFailed(true)} style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
+            muted onError={() => setMediaFailed(true)}
+            onLoadedMetadata={event => setDecoded(clipCopyDecodedDimensions(event.currentTarget))}
+            style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
         ) : (
           <div data-testid="clip-copy-middle-still" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
             <img key={copy.outputs.contact_sheet.object_id} src={client.objectUrl(copy.outputs.contact_sheet.object_id)}
               crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.contact_sheet.object_id))} alt="Rendered clip, middle frame"
               onError={() => setMediaFailed(true)}
+              onLoad={event => {
+                // The sheet decodes at three frames wide; the copy it shows is one frame.
+                const sheet = clipCopyDecodedDimensions(event.currentTarget);
+                setDecoded(sheet && { width: Math.round(sheet.width / CLIP_COPY_CONTACT_SHEET_FRAMES), height: sheet.height });
+              }}
               style={{ position: 'absolute', width: '300%', maxWidth: 'none', height: '100%', left: '-100%', top: 0 }} />
           </div>
         ))}
+        {dimensionsCaption && decoded && (
+          <div data-testid="clip-copy-dimensions" data-preview-dimensions={`${decoded.width}x${decoded.height}`}
+            style={{ position: 'absolute', top: 6, left: 6, padding: '2px 6px', borderRadius: 4,
+              background: 'rgba(0, 0, 0, 0.6)', color: '#E2E8F0', pointerEvents: 'none',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, lineHeight: 1.4 }}>
+            {dimensionsCaption}
+          </div>
+        )}
         {badgeStatus && (
           <PendingMaterialPlaceholder clipId={clip.id} status={badgeStatus} overlay={hasCopy} detail={detail}
             action={buttonLabel ? { label: buttonLabel, onAction: () => action.current?.(true), disabled: !allowed } : null} />

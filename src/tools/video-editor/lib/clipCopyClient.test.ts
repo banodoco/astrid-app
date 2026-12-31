@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLIP_PREVIEW_QUALITY,
+  clipCopyDecodedDimensions,
   clipCopyFailure,
   clipCopyPlayback,
+  clipCopyPreviewCaption,
   clipCopyProxyFormat,
   clipCopySelection,
   clipCopyView,
@@ -210,5 +212,69 @@ describe('CR-5 clip copy client', () => {
     damage(data.copy as Record<string, unknown>);
     const { client } = fixture({ data, receipt: {} });
     await expect(client.lookup(selection, 'key', signal())).rejects.toThrow('no declared approved copy');
+  });
+});
+
+// ---- the manual preview (TH-2a): one lower-resolution copy job, no film job ----
+
+describe('manual clip preview', () => {
+  it('reads the copy\'s actual decoded dimensions from the media element that played it', () => {
+    // A native alpha video reports videoWidth/videoHeight; the middle still reports naturalWidth/naturalHeight.
+    expect(clipCopyDecodedDimensions({ videoWidth: 160, videoHeight: 90 })).toEqual({ width: 160, height: 90 });
+    expect(clipCopyDecodedDimensions({ naturalWidth: 320, naturalHeight: 180 })).toEqual({ width: 320, height: 180 });
+    // Nothing decoded yet, or an element that decoded no size, is not a dimension claim.
+    expect(clipCopyDecodedDimensions({ videoWidth: 0, videoHeight: 0 })).toBeNull();
+    expect(clipCopyDecodedDimensions({ naturalWidth: 320 })).toBeNull();
+    expect(clipCopyDecodedDimensions(null)).toBeNull();
+    expect(clipCopyDecodedDimensions(undefined)).toBeNull();
+  });
+
+  it('labels the copy with its decoded dimensions and marks a preview as a preview', () => {
+    expect(clipCopyPreviewCaption({ width: 160, height: 90 })).toBe('Preview 160×90');
+    expect(clipCopyPreviewCaption({ width: 160, height: 90 }, 'full')).toBe('Full quality 160×90');
+    expect(clipCopyPreviewCaption({ width: 0, height: 90 })).toBeNull();
+    expect(clipCopyPreviewCaption(null)).toBeNull();
+  });
+
+  it('renders the same saved input twice under one request key, at the preview quality, and never a film job', async () => {
+    const { client, fetcher } = fixture();
+    const abort = signal();
+    const first = await client.render(selection, 'one-operation', abort);
+    const second = await client.render(selection, 'one-operation', abort);
+    // One lower-resolution copy job: both requests name the same saved selector, key and quality.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/runtime/v1/clip-renders', '/api/runtime/v1/clip-renders']);
+    for (const [, init] of fetcher.mock.calls) {
+      expect(init.headers['Idempotency-Key']).toBe('one-operation');
+      expect(JSON.parse(init.body)).toEqual(selection);
+    }
+    expect(selection.quality).toBe(CLIP_PREVIEW_QUALITY);
+    // Alpha: the copy the Stage plays is the locked VP9-alpha proxy, not an opaque film frame.
+    expect(clipCopyProxyFormat(first.copy?.managed_copy.media_type)).toBe('vp9-alpha-webm');
+    expect(clipCopyProxyFormat(second.copy?.managed_copy.media_type)).toBe('vp9-alpha-webm');
+  });
+
+  it('counts lookups and checks separately and never asks for a film render', async () => {
+    const { client, fetcher, runtime } = fixture();
+    await client.lookup(selection, 'lookup-key', signal());
+    await client.render(selection, 'render-key', signal());
+    const route = (path: string) => fetcher.mock.calls.filter(([url]) => url === path).length;
+    expect(route('/api/runtime/v1/clip-renders/lookup')).toBe(1);
+    expect(route('/api/runtime/v1/clip-renders')).toBe(1);
+    // The manual preview only ever talks to the per-clip copy routes, never the film render path.
+    expect(fetcher.mock.calls.every(([url]) => url.startsWith('/api/runtime/v1/clip-renders'))).toBe(true);
+    // Timing: the session and instance are checked before each request, never after.
+    expect(runtime.readStatus.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[0]);
+    expect(runtime.readStatus.mock.invocationCallOrder[1]).toBeLessThan(fetcher.mock.invocationCallOrder[1]);
+  });
+
+  it('keeps the preview quality and request key across a retry and reports a stale copy as stale', async () => {
+    const { client, fetcher } = fixture({ data: clipCopyFixtureResult({ current: false, status: 'stale' }), receipt: {} });
+    const first = await client.render(selection, 'retry-key', signal());
+    const retry = await client.render(selection, 'retry-key', signal());
+    expect(clipCopyView(first).status).toBe('stale');
+    expect(clipCopyView(retry).status).toBe('stale');
+    expect(new Set(fetcher.mock.calls.map(([, init]) => init.headers['Idempotency-Key']))).toEqual(new Set(['retry-key']));
+    expect(fetcher.mock.calls.every(([, init]) => JSON.parse(init.body).quality === 'preview')).toBe(true);
   });
 });

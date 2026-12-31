@@ -161,13 +161,17 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     };
     if (reduced) { complete(); return; }
 
-    let previous: number | undefined;
+    // Measure from this ready, visible paint. Re-entering starts a fresh
+    // interval so time hidden behind a page transition never gets charged.
+    let previous = performance.now();
+    let previousElapsed = 0;
     let lastStep = previewFrame(progress.current).step;
     let frame = 0;
     const tick = (now: number) => {
-      const elapsed = previous === undefined ? 0 : now - previous;
+      const elapsed = Math.max(0, now - previous);
       previous = now;
-      progress.current = previewProgress(progress.current, elapsed);
+      progress.current = previewProgress(progress.current, elapsed, previousElapsed);
+      previousElapsed = elapsed;
       const { step, live, preview, grain } = previewFrame(progress.current);
       if (step !== lastStep) {
         paint(canvas, session.getSnapshot(), step);

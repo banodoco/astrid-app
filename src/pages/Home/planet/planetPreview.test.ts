@@ -52,6 +52,23 @@ describe('Vision loading surface', () => {
     expect(previewProgress(progress, 20)).toBeCloseTo(1);
   });
 
+  it('absorbs a single stall but still hands off at full detail on a slow display', () => {
+    expect(previewProgress(0, 400, 16)).toBeCloseTo(40 / 900);
+    // Even six widely spaced paints must be enough to hand off the scene.
+    let progress = 0;
+    let previous = 0;
+    const painted = new Set<number>();
+    for (const elapsed of [0, 600, 570, 670, 590, 650, 540]) {
+      progress = previewProgress(progress, elapsed, previous);
+      previous = elapsed;
+      if (progress === 1) break;
+      painted.add(previewFrame(progress).step);
+    }
+    expect(progress).toBe(1);
+    expect(painted.size).toBeGreaterThanOrEqual(5);
+    expect([...painted].at(-1)).toBe(previewSteps);
+  });
+
   it.each([16, 33, 100])('resolves once at %i ms per frame, even after a blocked frame', delta => {
     let progress = 0;
     const steps = new Set<number>();

@@ -95,11 +95,17 @@ export function gradePoster({ data: pixels, width }: ImageData, { hours, darknes
 
 export type PreviewView = 'compact' | 'desktop' | 'still';
 export const previewSteps = 18;
+const revealMs = 900;
+const fullDetail = .9;
 
-// The wait has no deadline. Once a sharp frame is available, both the
-// spatial refinement and the blend advance on one visible, bounded clock.
-export function previewProgress(progress: number, elapsed: number) {
-  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / 900);
+// Start only after the first sharp frame. Limit an isolated stall to 40 ms,
+// but when frames stay far apart count their shared interval, up to a quarter
+// of the reveal. A slow compositor still paints the last grid before removal.
+export function previewProgress(progress: number, elapsed: number, previousElapsed = 0) {
+  const budget = Math.min(revealMs / 4, Math.max(40, previousElapsed));
+  const next = progress + Math.max(0, Math.min(elapsed, budget)) / revealMs;
+  if (next >= 1 && progress < fullDetail) return fullDetail;
+  return Math.min(1, next);
 }
 
 function ease(t: number) {
@@ -111,7 +117,7 @@ export function previewFrame(progress: number) {
   // Reveal the underlying detail throughout the refinement. By halfway
   // the two surfaces contribute equally. The last few pixels settle gently.
   return {
-    step: Math.min(previewSteps, Math.floor(previewSteps * progress / .9)),
+    step: Math.min(previewSteps, Math.floor(previewSteps * progress / fullDetail)),
     live: ease(progress / .24),
     preview: 1 - ease(progress),
     grain: 1 - ease(progress / .76),

@@ -111,8 +111,11 @@ export interface ClaimedOutbox {
     build: OutboxRequestBuilder,
     transmit: (request: OutboxRequest) => Promise<OutboxOutcome>,
     assertCurrent?: () => void,
-    /** Refuses a request built just now, before anything is sent. Never asked about a stored request, whose outcome only the Runtime knows. */
-    refuse?: (request: OutboxRequest) => OutboxJson | undefined,
+    /**
+     * Refuses a request built just now from `intent` on `base`, before anything is sent. Never asked about a stored
+     * request, whose outcome only the Runtime knows.
+     */
+    refuse?: (request: OutboxRequest, intent: OutboxIntent, base: OutboxHead) => OutboxJson | undefined,
   ): Promise<OutboxRecord>;
 }
 
@@ -578,7 +581,7 @@ export function createCommitOutbox(options: {
                 intentId: intent.id,
                 request: { method: built.method, path: built.path, body: JSON.stringify(built.body), key: crypto.randomUUID() },
               };
-              const refusal = refuse?.(record.pending.request);
+              const refusal = refuse?.(record.pending.request, intent, intent.readyBase);
               if (refusal !== undefined) rejectPrefix(record, record.pending, detached(refusal));
               return detached(record.pending);
             });

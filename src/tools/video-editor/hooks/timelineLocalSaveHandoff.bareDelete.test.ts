@@ -9,7 +9,7 @@ import { ApiError } from '@/integrations/runtime/generated.ts';
 import { TIMELINE_BODY_BYTES } from '@/integrations/runtime/client.ts';
 import type { CanonicalDocument, CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { createCommitOutbox, toOutboxJson } from '../commands/commitOutbox.ts';
-import { createLocalSaveSession } from '../commands/localSaveSession.ts';
+import { CHANGED_CLIP_COPY, createLocalSaveSession } from '../commands/localSaveSession.ts';
 import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
 import { withDefaultTimelineOutput } from '../lib/defaults.ts';
 import { buildTimelineData } from '../lib/timeline-data.ts';
@@ -57,15 +57,16 @@ function accepted(document: CanonicalDocument, head = h1): TimelineCommitResult 
   return { response, accepted: head, canonicalDocument: response.data.canonical_document, graph: {}, receipt: response.receipt } as TimelineCommitResult;
 }
 
-async function mount(stored: Stored = {}) {
+const scope = { realmId: 'realm', actorId: 'actor', projectId: 'project-commit', timelineId: 'timeline-commit' };
+const storage = () => createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_name, work) => work() });
+
+async function mount(stored: Stored = {}, outboxes = storage()) {
   const document = documentOf(stored);
   const initial: TimelineCommandBasis = { head: h0, canonicalDocument: document };
   const { config, registry } = structuredClone(document.parent_revision.payload) as unknown as { config: TimelineConfig; registry: AssetRegistry };
   const built = await buildTimelineData({ ...config, ...withDefaultTimelineOutput(config) } as TimelineConfig, registry);
   const source: TimelineSaveSource = { config: built.config, registry: built.registry,
     head: { projectId: 'project-commit', timelineId: 'timeline-commit', headRevisionId: 'r0', headPublicationId: 'p0' } };
-  const scope = { realmId: 'realm', actorId: 'actor', projectId: 'project-commit', timelineId: 'timeline-commit' };
-  const outboxes = createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_name, work) => work() });
   const send = vi.fn<(request: CommitRequest, key: string) => Promise<TimelineCommitResult>>();
   const loadLatest = vi.fn(async () => initial);
   const session = await createLocalSaveSession({ scope, initial, document: toOutboxJson(document), outboxes, send, loadLatest, changed: () => {},
@@ -80,7 +81,7 @@ async function mount(stored: Stored = {}) {
     await session.flush();
     return { request: send.mock.calls.at(-1)![0], bytes: new TextEncoder().encode(JSON.stringify(send.mock.calls.at(-1)![0])).byteLength };
   };
-  return { built, source, document, session, handoff, without, intents, sent, send, loadLatest };
+  return { built, source, document, session, handoff, without, intents, sent, send, loadLatest, outboxes };
 }
 const bareDelete = (id: string) => ({ schema_version: 1, op: 'clip.delete', version: '1', select: `parent/clip:${id}`, args: {} });
 
@@ -237,5 +238,129 @@ describe('Keep on a delete the Runtime refused', () => {
     expect(env.send.mock.calls[1][0]).toMatchObject({ base_revision_id: 'r1', base_publication_id: 'p1', commands: [bareDelete('world')] });
     expect(env.session.getState().status).toBe('saved');
     await env.session.dispose();
+  });
+});
+
+describe('a delete queued behind an earlier save', () => {
+  const h2 = { revisionId: 'r2', publicationId: 'p2' };
+  type Env = Awaited<ReturnType<typeof mount>>;
+  const withClips = (document: CanonicalDocument, edit: (clips: Clip[]) => Clip[]): CanonicalDocument => {
+    const next = structuredClone(document);
+    const payload = next.parent_revision.payload as { clips: Clip[]; config: { clips: Clip[] } };
+    payload.config.clips = edit(payload.config.clips);
+    payload.clips = structuredClone(payload.config.clips);
+    return next;
+  };
+  const set = (id: string, patch: Clip) => (clips: Clip[]) => clips.map(clip => clip.id === id ? { ...clip, ...patch } : clip);
+  const documentAfter = async (env: Env, index: number) => (await env.intents())[index].payload!['after' as never] as CanonicalDocument;
+  const atHead = (document: CanonicalDocument, head: typeof h1): TimelineCommandBasis => {
+    const canonicalDocument = structuredClone(document);
+    canonicalDocument.parent_revision.revision_id = head.revisionId;
+    return { head, canonicalDocument };
+  };
+  /** Edit `sibling`, then delete `world`, both authored on H0 and neither sent. */
+  async function queued(outboxes?: Env['outboxes']) {
+    const env = await mount({}, outboxes);
+    const moved = structuredClone(env.source);
+    moved.config.clips.find(clip => clip.id === 'sibling')!.at = 8;
+    await env.handoff.capture(moved);
+    const removed = { ...moved, config: { ...moved.config, clips: moved.config.clips.filter(clip => clip.id !== 'world') } };
+    await env.handoff.capture(removed);
+    return { env, removed };
+  }
+
+  it.each<[string, (clips: Clip[]) => Clip[]]>([
+    ['was changed', set('world', { at: 2 })],
+    ['is already gone', clips => clips.filter(clip => clip.id !== 'world')],
+  ])('is not sent when the accepted head shows its clip %s, and it and its suffix are kept across reload and Keep', async (_name, elsewhere) => {
+    const { env, removed } = await queued();
+    const retitled = structuredClone(removed);
+    retitled.config.clips.find(clip => clip.id === 'title')!.at = 3;
+    await env.handoff.capture(retitled);
+    const [, , suffix] = await env.intents();
+    // The Runtime merges the first save with the other editor's change to the clip the second one deletes.
+    const merged = withClips(await documentAfter(env, 0), elsewhere);
+    env.send.mockImplementationOnce(async () => accepted(merged));
+    env.loadLatest.mockResolvedValue(atHead(merged, h1));
+    await expect(env.session.flush()).rejects.toThrow();
+
+    const conflicted = { status: 'conflict', error: { kind: 'conflict', message: CHANGED_CLIP_COPY, details: { clips: ['world'] } } };
+    expect(env.send).toHaveBeenCalledTimes(1);
+    expect(env.session.getState()).toMatchObject(conflicted);
+    expect(env.session.getDocument()).toEqual(toOutboxJson(atHead(merged, h1).canonicalDocument));
+    const kept = await env.intents();
+    expect(kept.map(intent => intent.payload)).toHaveLength(2);
+    expect(kept[1].payload).toEqual(suffix.payload);
+    await env.session.discharge('keep');
+    expect(env.send).toHaveBeenCalledTimes(1);
+    await env.session.dispose();
+
+    const reloaded = await mount({}, env.outboxes);
+    reloaded.loadLatest.mockResolvedValue(atHead(merged, h1));
+    await reloaded.session.recover(reloaded.session.getState().recoverableOwners[0]);
+    expect(reloaded.session.getState()).toMatchObject(conflicted);
+    await reloaded.session.discharge('keep');
+    expect(reloaded.session.getState()).toMatchObject(conflicted);
+    expect(reloaded.send).not.toHaveBeenCalled();
+    expect((await reloaded.intents()).map(intent => [intent.id, intent.payload])).toEqual(kept.map(intent => [intent.id, intent.payload]));
+
+    // Once the timeline holds the deleted version again, Keep sends it, and then the suffix.
+    const restored = await documentAfter(reloaded, 0).then(document => withClips(document, clips => [world, ...clips]));
+    reloaded.loadLatest.mockResolvedValue(atHead(restored, h2));
+    const [first, second] = [await documentAfter(reloaded, 0), await documentAfter(reloaded, 1)];
+    reloaded.send.mockImplementationOnce(async () => accepted(first, { revisionId: 'r3', publicationId: 'p3' }))
+      .mockImplementationOnce(async () => accepted(second, { revisionId: 'r4', publicationId: 'p4' }));
+    await reloaded.session.discharge('keep');
+    expect(reloaded.send.mock.calls.map(([request]) => [request.base_revision_id, request.commands[0].op])).toEqual([
+      ['r2', 'clip.delete'], ['r3', 'doc.patch']]);
+    expect(reloaded.session.getState().status).toBe('saved');
+    await reloaded.session.dispose();
+  });
+
+  it('is sent on the accepted head when only another clip changed there', async () => {
+    const { env } = await queued();
+    const merged = withClips(await documentAfter(env, 0), set('title', { at: 4 }));
+    env.send.mockImplementationOnce(async () => accepted(merged))
+      .mockImplementationOnce(async () => accepted(withClips(merged, clips => clips.filter(clip => clip.id !== 'world')), h2));
+    await env.session.flush();
+    expect(env.send.mock.calls[1][0]).toMatchObject({ base_revision_id: 'r1', base_publication_id: 'p1', commands: [bareDelete('world')] });
+    await env.session.dispose();
+  });
+
+  it.each([['only by this person', {}, 2], ['and by another editor in a part they did not see', { hold: 9 }, 1]])(
+    'compares a clip edited first with the version on the person’s screen: edited %s', async (_name, elsewhere, sends) => {
+      const env = await mount();
+      const moved = structuredClone(env.source);
+      moved.config.clips.find(clip => clip.id === 'title')!.at = 3;
+      await env.handoff.capture(moved);
+      await env.handoff.capture({ ...moved, config: { ...moved.config, clips: moved.config.clips.filter(clip => clip.id !== 'title') } });
+      const merged = withClips(await documentAfter(env, 0), set('title', elsewhere));
+      env.loadLatest.mockResolvedValue(atHead(merged, h1));
+      env.send.mockImplementationOnce(async () => accepted(merged)).mockImplementationOnce(async () => accepted(merged, h2));
+      await env.session.flush().catch(() => {});
+      expect(env.send).toHaveBeenCalledTimes(sends);
+      expect(env.session.getState().status).toBe(sends === 2 ? 'saved' : 'conflict');
+      await env.session.dispose();
+    });
+
+  it('is resent exactly as it was when it may already have been accepted, whatever its base holds', async () => {
+    const { env } = await queued();
+    const merged = withClips(await documentAfter(env, 0), set('world', { at: 2 }));
+    await env.session.dispose();
+    // An older build advanced the delete to the accepted head and sent it without comparing; no answer came back.
+    const [{ ownerId }] = await env.outboxes.list(scope);
+    const path = '/v1/projects/project-commit/timelines/timeline-commit/commit';
+    const uncertain = await env.outboxes.recover(scope, ownerId, async claimed => {
+      await claimed.dispatch(() => ({ method: 'POST', path, body: {} }),
+        async () => ({ kind: 'accepted', head: h1, value: toOutboxJson(accepted(merged)) }));
+      return (await claimed.dispatch(() => ({ method: 'POST', path, body: { commands: [bareDelete('world')] } }),
+        async () => ({ kind: 'retry', error: null }))).pending!.request;
+    });
+    const reloaded = await mount({}, env.outboxes);
+    reloaded.send.mockImplementationOnce(async () => accepted(merged, h2));
+    await reloaded.session.recover(ownerId);
+    expect(reloaded.send.mock.calls).toEqual([[JSON.parse(uncertain.body), uncertain.key]]);
+    expect(reloaded.session.getState().status).toBe('saved');
+    await reloaded.session.dispose();
   });
 });

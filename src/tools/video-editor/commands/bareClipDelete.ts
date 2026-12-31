@@ -41,6 +41,14 @@ function childTransition(value: unknown): boolean {
     && [value.durationFrames, value.duration].every((item) => item === undefined || item === null || (typeof item === 'number' && item > 0));
 }
 
+const PARENT_CLIP = 'parent/clip:';
+
+/** The parent clips these commands delete by name alone, as `bareClipDeletes` writes them. */
+export function bareDeletedClips(commands: CommitRequest['commands'] | undefined): string[] {
+  return (commands ?? []).flatMap(({ op, select }) => op === 'clip.delete' && select?.startsWith(PARENT_CLIP)
+    ? [select.slice(PARENT_CLIP.length)] : []);
+}
+
 /** One stored parent clip, from whichever list this document authors. */
 export function parentClipRow(document: CanonicalDocument, id: string): Row | undefined {
   const { config, clips } = document.parent_revision.payload;
@@ -74,7 +82,7 @@ export function bareClipDeletes(document: CanonicalDocument, ids: string[]): Com
     const row = byId.get(id);
     return row && row.clipType !== 'shot' && row.clip_type !== 'shot'
       && (row.clips === undefined || row.clips === null) && (row.children === undefined || row.children === null)
-      ? { schema_version: 1 as const, op: 'clip.delete', version: '1' as const, select: `parent/clip:${id}`, args: {} } : undefined;
+      ? { schema_version: 1 as const, op: 'clip.delete', version: '1' as const, select: `${PARENT_CLIP}${id}`, args: {} } : undefined;
   });
   const commands = [first, ...rest];
   return first && commands.every((command) => command !== undefined) ? commands as CommitRequest['commands'] : undefined;

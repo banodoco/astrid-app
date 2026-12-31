@@ -1,10 +1,10 @@
-import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { CanonicalDocument, CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
 import { classifyRuntimeCommitFailure, oversizedTimelineBody, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
 import { isTimelineVersionConflictError, TimelineSaveError, type TimelineCommandBasis, type TimelineCommitResult, type TimelineSaveFailure } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
-import { parentClipRow } from './bareClipDelete.ts';
+import { bareDeletedClips, parentClipRow } from './bareClipDelete.ts';
 import { documentPatchIntent } from './documentPatchIntent.ts';
 import {
   createCommitOutbox,
@@ -252,23 +252,32 @@ function commitRequest(scope: OutboxScope, original: StoredSave, intentId: strin
 }
 
 /**
- * A bare clip.delete names its clip and carries no copy of it: only its pinned base protects that clip. Moving the
- * delete to `latest` is safe only while the clip is still the one it was authored against.
+ * Whether `base` still holds the version of clip `id` this save was authored on: the one on the person's screen, with
+ * every earlier local edit in it, stored with the intent. An unknown base proves nothing.
+ *
+ * A bare clip.delete names its clip and carries no copy of it, so the Agent deletes whatever version its pinned base
+ * holds. That base moves by itself when an earlier save is accepted, and the accepted head can include another
+ * editor's change to the clip.
+ */
+function holdsAuthoredClip(save: StoredSave, base: CanonicalDocument | undefined, id: string): boolean {
+  const authored = parentClipRow(save.before as unknown as CanonicalDocument, id);
+  const now = base && parentClipRow(base, id);
+  return authored !== undefined && now !== undefined && same(authored as OutboxJson, now as OutboxJson);
+}
+
+/**
+ * Whether resending this chain on `latest` would delete a version of a clip its author never saw. Only clips the chain
+ * started from can be compared yet: one it creates is checked when its own delete is dispatched.
  */
 function deletesChangedClip(record: OutboxRecord, latest: TimelineCommandBasis): boolean {
-  const first = record.intents[0];
-  const authored = 'after' in first.basis && record.accepted?.intentId === first.basis.after
-    ? (record.accepted.value as unknown as TimelineCommitResult).canonicalDocument
-    : saveOf(first.payload).displayBasis.canonicalDocument;
-  return record.intents.some((intent) => saveOf(intent.payload).commands?.some((command) => {
-    if (command.op !== 'clip.delete' || !command.select?.startsWith('parent/clip:')) return false;
-    const id = command.select.slice('parent/clip:'.length);
-    const before = parentClipRow(authored, id);
-    const now = parentClipRow(latest.canonicalDocument, id);
-    // A clip this chain itself created has no authored version to compare.
-    return before !== undefined && (now === undefined || !same(toOutboxJson(before), toOutboxJson(now)));
-  }) ?? false);
+  const first = saveOf(record.intents[0].payload);
+  return record.intents.some((intent) => bareDeletedClips(saveOf(intent.payload).commands)
+    .some((id) => parentClipRow(first.before as unknown as CanonicalDocument, id) !== undefined
+      && !holdsAuthoredClip(first, latest.canonicalDocument, id)));
 }
+
+/** Shown when a delete was not sent because its clip is no longer the one the person deleted. */
+export const CHANGED_CLIP_COPY = 'A clip you deleted was changed somewhere else, so it was not deleted. Your change is kept here but has not been saved.';
 
 /** One existing durable owner; commands and guards are never recaptured after an ACK. */
 export async function createLocalSaveSession(options: Options) {
@@ -276,6 +285,8 @@ export async function createLocalSaveSession(options: Options) {
     isRecoveryOwner: hasOutboxRecoveryDraft,
   });
   let basis = clone(options.initial);
+  // The head an explicit Keep moved the rejected chain to; it is not adopted, so `basis` does not name it.
+  let rebased: TimelineCommandBasis | undefined;
   let displayBasis = clone(options.initial);
   let document = toOutboxJson(options.document);
   let box: ClaimedOutbox | undefined;
@@ -382,6 +393,7 @@ export async function createLocalSaveSession(options: Options) {
     if (closed) throw new Error('Local save session is closed');
     if (deletesChangedClip(record!, latest)) return false;
     record = await box!.rebaseRejected(record!.intents.map((intent) => intent.id), latest.head, () => !closed);
+    rebased = latest;
     return true;
   }
 
@@ -491,10 +503,16 @@ export async function createLocalSaveSession(options: Options) {
               error: failureError(kind, (retryable ? retryableReasonMessage(error) : undefined)
                 ?? permanentRejectionMessage(kind, error) ?? errorMessage(error), error) };
           }
-        }, undefined, (request) => {
+        }, undefined, (request, intent, base) => {
           // An intent stored by an older build, or one whose base grew: it was never sent, so its size decides.
           const tooLarge = oversizedTimelineBody(request.body);
-          return tooLarge && failureError('too_large', permanentRejectionMessage('too_large', tooLarge)!, tooLarge);
+          if (tooLarge) return failureError('too_large', permanentRejectionMessage('too_large', tooLarge)!, tooLarge);
+          const authored = saveOf(intent.payload);
+          const known = [basis, rebased, options.initial, authored.displayBasis].find((item) =>
+            item?.head.revisionId === base.revisionId && item.head.publicationId === base.publicationId);
+          const clips = bareDeletedClips(authored.commands).filter((id) => !holdsAuthoredClip(authored, known?.canonicalDocument, id));
+          return clips.length ? { kind: 'conflict', code: 'conflict', message: CHANGED_CLIP_COPY,
+            details: { status: 'conflict', reason: 'deleted_clip_changed', clips } } : undefined;
         });
         if (closed) return;
         if (record.accepted && record.accepted.intentId !== acceptedId) {

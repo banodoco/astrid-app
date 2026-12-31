@@ -8,6 +8,7 @@ import {
 } from './ContributionErrorBoundary';
 import { PanelFullscreenFrame } from './PanelFullscreenFrame';
 import { placePanelNode } from './placePanelNode';
+import { useBareFullscreen } from './useBareFullscreen';
 
 /** Stable contribution identity for selection/preferences within a host. */
 export function getPanelKey(panel: Pick<VideoEditorPanelDescriptor, 'extensionId' | 'id'>): string {
@@ -104,6 +105,8 @@ export function ExtensionPanelHost({ panels, visiblePanelKeys, video, bindVideo,
     if (!activeKey && shownKey) setShownKey(null);
   }, [activeKey, shownKey]);
   const shown = shownKey === null ? undefined : panels.find((panel) => getPanelKey(panel) === shownKey);
+  const { bareKey, enterBare, leaveBare, dropBare } = useBareFullscreen(activeKey, (key) => onFullscreenPanelKeyChange?.(key));
+  const shownBare = shown !== undefined && bareKey === getPanelKey(shown);
   return (
     <>
       {shown && onFullscreenPanelKeyChange && (
@@ -111,12 +114,14 @@ export function ExtensionPanelHost({ panels, visiblePanelKeys, video, bindVideo,
           key={getPanelKey(shown)}
           ref={frameRef}
           title={shown.label || shown.id}
-          onExit={() => onFullscreenPanelKeyChange(null)}
+          bare={shownBare}
+          onExit={() => (shownBare ? leaveBare() : onFullscreenPanelKeyChange(null))}
         />
       )}
       {panels.map((panel) => {
         const key = getPanelKey(panel);
         const active = key === activeKey;
+        const bare = active && key === bareKey;
         return (
           <PanelSlot
             key={key}
@@ -132,8 +137,20 @@ export function ExtensionPanelHost({ panels, visiblePanelKeys, video, bindVideo,
             scope={scope}
             fullscreen={onFullscreenPanelKeyChange ? {
               active,
-              enter: () => onFullscreenPanelKeyChange(key),
-              exit: () => { if (active) onFullscreenPanelKeyChange(null); },
+              bare,
+              enter: (options) => {
+                if (options?.bare === true) {
+                  if (!bare) enterBare(key, active ? 'fullscreen' : 'sidebar');
+                } else {
+                  dropBare();
+                }
+                onFullscreenPanelKeyChange(key);
+              },
+              exit: () => {
+                if (!active) return;
+                if (bare) leaveBare();
+                else onFullscreenPanelKeyChange(null);
+              },
             } : undefined}
             onError={onError}
           />

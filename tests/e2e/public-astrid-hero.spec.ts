@@ -52,6 +52,12 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   const clip = page.locator('.clip-action[data-clip-id="light-study-01"]');
   await expect(clip.locator('img')).toHaveCount(1);
   await expect(clip.locator('.truncate')).toBeHidden();
+  const inspector = page.locator('.astrid-inspector-surface [data-clip-inspector-read-only]');
+  await expect(inspector).toContainText('First light');
+  await expect(inspector.getByText('Read only', { exact: true })).toBeHidden();
+  await page.locator('.clip-action[data-clip-id="light-study-02"]').click();
+  await expect(inspector).toContainText('Passing shapes');
+  await expect(inspector.getByText('Read only', { exact: true })).toBeHidden();
   const app = page.locator('[data-card-audience="app"]');
   await expect(app.locator('h2')).toHaveText([
     'Run models locally', 'Live-code visuals', 'Agentic editing',
@@ -119,6 +125,18 @@ test('App cards connect to the Astrid launcher and the top of the second clip an
   });
   expect(outgoing).toEqual(['Live-code visuals', 'Agentic editing', 'Run models locally']);
   await expect.poll(ids).toEqual(['community', 'tools', 'workflows']);
+  const workstreams = page.locator('article[data-callout="workflows"]');
+  const checkWorkstreams = () => expect.poll(() => workstreams.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const wire = document.querySelector<SVGPathElement>('path[data-callout="workflows"]')!;
+    const start = wire.getPointAtLength(0).matrixTransform(wire.getScreenCTM()!);
+    return Math.hypot(start.x - box.right, start.y - box.top - box.height / 2);
+  })).toBeLessThan(1);
+  await expect(page.locator('.astrid-callout-connectors [data-tip="landed"]')).toHaveCount(3);
+  await checkWorkstreams();
+  await pointAt(page, workstreams.locator('h2'));
+  await expect(workstreams.locator('p')).toHaveCSS('opacity', '1');
+  await checkWorkstreams();
   await toggle.getByRole('button', { name: 'App', exact: true }).click();
   await expect.poll(ids).toEqual(['models', 'effects', 'timeline']);
   await checkPins();

@@ -407,7 +407,6 @@
   align-items: center;
   justify-content: center;
   gap: 9px;
-  padding-inline: 14px;
   min-height: 44px;
   font: 13px/1.35 'Departure Mono Cue', var(--j-mono);
   letter-spacing: .0588em;
@@ -428,7 +427,10 @@
   color: var(--j-accent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .j-discover { transition: opacity 180ms ease, color 180ms ease; }
+  .j-discover {
+    transition: opacity 180ms ease, color 180ms ease,
+      left 460ms var(--j-ease), translate 460ms var(--j-ease);
+  }
 }
 @media (forced-colors: active) {
   .j-discover { opacity: 1; }

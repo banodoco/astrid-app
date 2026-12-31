@@ -6,8 +6,13 @@
   --hero-hairline: color-mix(in srgb, var(--astrid-ink) 13.6%, transparent);
 
   & :is(.astrid-timeline-surface, .astrid-inspector-surface) :is(div,button,span,label,input) {
-    -webkit-text-fill-color: color-mix(in srgb, currentColor 45%, transparent);
+    -webkit-text-fill-color: color-mix(in srgb, currentColor 36%, transparent);
     text-shadow: none;
+  }
+  /* Hide the inspector's status pill only in the homepage illustration.
+     The editor still enforces the read-only example. */
+  & .astrid-inspector-surface [data-clip-inspector-read-only] > :first-child .rounded-full {
+    display: none;
   }
   & :is(.astrid-inspector-surface, .astrid-timeline-surface, .astrid-player-surface) {
     border-color: var(--hero-hairline) !important;

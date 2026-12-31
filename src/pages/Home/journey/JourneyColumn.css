@@ -12,6 +12,9 @@
     --j-editor-edge: clamp(8px, 100svh - 572px, 20px);
     --j-editor-top: max(var(--j-editor-edge), 50svh - 328px);
     --j-editor-height: clamp(510px, 100svh - 104px, 592px);
+    /* A short screen can leave equal gutters in the editor column.
+       Both the stage and its scroll cue follow the same frame. */
+    --j-editor-width: min(100%, (var(--j-editor-height) - 188px) * 16 / 9 / 0.7);
     --j-scene: min(680px, 82svh);
     --j-fold-shift: calc(var(--j-scene) * var(--j-chat-overhang) / 2);
     --j-margin: calc((100svh - var(--j-scene)) / 2);
@@ -59,6 +62,17 @@
   }
 
   .astrid-public-site[data-journey] .astrid-landing-grid {
+    /* Reserve the track midpoint on both sides until the real row mounts.
+       The tilted App uses a 90% scale. Reduced motion keeps the full
+       label width and the flat 24px stage inset plus panel borders. */
+    --j-half-label: 72px;
+    --astrid-track-midpoint: calc(.08 * var(--j-editor-width) + .9 * var(--j-half-label) + 1px);
+    @media (pointer: coarse) {
+      --j-half-label: 28px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      --astrid-track-midpoint: calc(27px + var(--j-half-label));
+    }
     position: relative;
     z-index: auto;
     grid-area: 1 / 1 / 3;
@@ -107,7 +121,7 @@
   /* The 16:9 player occupies 70% of the inner width. Reserve room for
      a complete track and its ruler even on a shallow window. */
   .astrid-public-site[data-journey] .astrid-editor-stage {
-    width: min(100%, (var(--j-editor-height) - 188px) * 16 / 9 / 0.7);
+    width: var(--j-editor-width);
     justify-self: center;
   }
 
@@ -181,6 +195,12 @@
     /* Scroll with the introduction, slipping behind the pinned editor. */
     grid-area: 1 / 2;
     top: calc(var(--j-editor-top) + var(--j-editor-height) + 12px);
+  }
+
+  .astrid-public-site[data-audience='app'] .j-discover {
+    /* Mirror the left edge of Run models locally. */
+    left: calc(50% + var(--j-editor-width) / 2 - var(--astrid-track-midpoint));
+    translate: -100% 0;
   }
 }
 

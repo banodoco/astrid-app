@@ -223,7 +223,9 @@
   max-width: 296px;
   margin: 0 0 24px;
   font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(56px, 4.17vw, 64px);
+  /* The desktop column stops at 296px. Leave room for "to its creative"
+     on line two even as the viewport continues to grow. */
+  font-size: clamp(56px, 4.17vw, 60px);
   font-weight: 400;
   letter-spacing: -.065em;
   line-height: .99;

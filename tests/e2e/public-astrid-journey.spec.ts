@@ -97,26 +97,35 @@ for (const desktop of [true, false]) {
   });
 }
 
-test('the desktop scroll cue stays centred below the editor and reaches Generate', async ({ page }) => {
+test('the desktop scroll cue mirrors the models card, centers in Agent and reaches Generate', async ({ page }) => {
   await page.setViewportSize({ width: 1728, height: 975 });
   await page.goto('/home?experience=app');
   const stage = page.locator('.astrid-editor-stage');
   await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60_000 });
   const cue = page.getByRole('link', { name: 'Scroll to explore' });
-  for (const [width, height] of [[1728, 975], [1728, 1117], [1440, 800], [1280, 720], [1440, 580]]) {
+  for (const [width, height] of [[1728, 975], [1728, 1117], [1920, 1080], [1440, 800], [1280, 720], [1440, 580]]) {
     await page.setViewportSize({ width, height });
     await expect(cue).toBeInViewport({ ratio: 1 });
     await expect.poll(() => cue.evaluate((node) => {
       const link = node.getBoundingClientRect();
       const frame = document.querySelector('.astrid-editor-stage')!.getBoundingClientRect();
+      const card = document.querySelector('article[data-callout="models"]')!.getBoundingClientRect();
+      const title = document.querySelector('#astrid-hero-title')!;
       const x = link.x + link.width / 2;
       return {
         below: link.top >= frame.bottom && link.top - frame.bottom <= 16,
-        centred: Math.abs(x - frame.x - frame.width / 2) <= 1,
+        mirrored: Math.abs((frame.right - link.right) - (card.left - frame.left)) <= 1,
+        lines: Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)),
         usable: node.contains(document.elementFromPoint(x, link.y + link.height / 2)),
       };
-    })).toEqual({ below: true, centred: true, usable: true });
+    })).toEqual({ below: true, mirrored: true, lines: 3, usable: true });
   }
+  await page.locator('.astrid-audience-switch [data-audience="agent"]').click();
+  await expect.poll(() => cue.evaluate(node => {
+    const link = node.getBoundingClientRect();
+    const frame = document.querySelector('.astrid-editor-stage')!.getBoundingClientRect();
+    return Math.abs((link.left + link.right - frame.left - frame.right) / 2);
+  })).toBeLessThan(1);
   await cue.click();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '2');
   await expect(page.locator('#generate-title')).toBeInViewport({ ratio: 1 });

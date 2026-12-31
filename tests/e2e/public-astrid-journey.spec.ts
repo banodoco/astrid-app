@@ -2989,9 +2989,13 @@ test('the hero editing callout and cable leave the launcher clear on tablets', a
             const c = document.querySelector('article[data-callout="timeline"]')!.getBoundingClientRect();
             const line = document.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
             const models = document.querySelector('article[data-callout="models"]')!.getBoundingClientRect();
+            const cable = document.querySelector<SVGPathElement>('path[data-callout="models"]')!;
+            const origin = cable.getPointAtLength(0).matrixTransform(cable.getScreenCTM()!);
             const pin = document.querySelector('.astrid-callout-dot-end[data-callout="models"]')!.getBoundingClientRect();
             const gutter = document.querySelector('.astrid-timeline-surface [data-track-label]')!.parentElement!.getBoundingClientRect();
             if (Math.abs(models.left - (gutter.left + gutter.width / 2)) > 2
+              || Math.abs(origin.x - models.right) > 1
+              || Math.abs(origin.y - models.top - models.height / 2) > 1
               || Math.abs(pin.left + pin.width / 2 - b.left) > 2
               || Math.abs(pin.top + pin.height / 2 - (b.top + b.height / 2)) > 2)
               return -1;

@@ -80,6 +80,8 @@ test('App cards connect to the Astrid launcher and the top of the second clip an
     const card = rect('article[data-callout="models"]');
     const second = rect('.clip-action[data-clip-id="light-study-02"]');
     const models = rect('.astrid-callout-dot-end[data-callout="models"]');
+    const cable = document.querySelector<SVGPathElement>('path[data-callout="models"]')!;
+    const origin = cable.getPointAtLength(0).matrixTransform(cable.getScreenCTM()!);
     const edit = rect('.astrid-callout-dot-end[data-callout="timeline"]');
     const editingCard = rect('article[data-callout="timeline"]');
     const line = document.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
@@ -88,6 +90,7 @@ test('App cards connect to the Astrid launcher and the top of the second clip an
     const leaving = point(6);
     const arriving = point(line.getTotalLength() - 6);
     return {
+      centered: Math.abs(origin.x - card.right) < 1 && Math.abs(origin.y - card.top - card.height / 2) < 1,
       icon: Math.abs(models.left + models.width / 2 - launcher.left) < 2
         && Math.abs(models.top + models.height / 2 - (launcher.top + launcher.height / 2)) < 2,
       editing: Math.abs(edit.left + edit.width / 2 - (second.left + second.width / 2)) < 2
@@ -98,7 +101,14 @@ test('App cards connect to the Astrid launcher and the top of the second clip an
       positions: Math.abs(card.left - (gutter.left + gutter.width / 2)) < 2
         && card.right < launcher.left && editingCard.bottom < second.top,
     };
-  })).toEqual({ icon: true, editing: true, routing: true, positions: true });
+  })).toEqual({ centered: true, icon: true, editing: true, routing: true, positions: true });
+  await checkPins();
+  const modelsCard = page.locator('article[data-callout="models"]');
+  await pointAt(page, modelsCard.locator('h2'));
+  await expect(modelsCard.locator('p')).toHaveCSS('opacity', '1');
+  await checkPins();
+  await page.mouse.move(10, 10);
+  await expect(modelsCard.locator('p')).toBeHidden();
   await checkPins();
   const toggle = page.locator('.astrid-audience-switch');
   const outgoing = await toggle.getByRole('button', { name: 'Agent', exact: true }).evaluate(async button => {

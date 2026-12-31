@@ -166,7 +166,6 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     phoneTitle: 'Run models locally',
     side: 'right',
     phoneSide: 'right',
-    phoneAnchor: 0.5,
     phoneAt: [diagonalInset, 1 - diagonalInset],
   },
 ];
@@ -742,7 +741,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const end = destination?.end ?? (oldEnd ? { x: oldEnd.x + originX, y: oldEnd.y + originY } : null);
         if (!end) continue;
         const editing = !phone && callout.id === 'timeline';
-        const fraction = phone ? callout.phoneAnchor : editing && !tablet ? 0.5 : undefined;
+        const centered = callout.id === 'models' || (editing && !tablet);
+        const fraction = centered ? 0.5 : phone ? callout.phoneAnchor : undefined;
         const anchor = (box: DOMRect, point: Point) => cardAnchor(
           box, side, editing && tablet ? { x: point.x, y: point.y - 24 } : point, fraction,
         );

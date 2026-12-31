@@ -114,7 +114,8 @@ const sameConfig = (a: TimelineConfig, b: TimelineConfig) => same(authoredJson(c
 /**
  * Whether a recovery draft holds exactly what `document`, the last edit an outbox owner kept, was authored to say. Once
  * that document is accepted such a draft has nothing left to recover. Both sides are read the way the editor displays
- * a stored timeline, so the defaults it fills in are not a difference; anything else is.
+ * a stored timeline, so the defaults it fills in are not a difference. The data bundle is compared whole, minus the
+ * transcript rows the editor derives on demand; anything else is.
  */
 export function isDraftOfDocument(draft: Record<string, unknown>, document: CanonicalDocument): boolean {
   const displayed = (stored: TimelineConfig, media: AssetRegistry, bundle?: TimelineBundleEnvelope | null) => {
@@ -122,8 +123,10 @@ export function isDraftOfDocument(draft: Record<string, unknown>, document: Cano
     const config = projectTimelineTracksForDisplay(pair.config);
     return authoredJson({ config: { ...config, clips: byRowId(config.clips) },
       registry: { ...pair.registry, assets: pair.registry.assets ?? {} },
-      items: bundle ? persistedTranscriptItems(bundle.itemsBySchemaRef) : null,
-      references: bundle?.transcriptReferences ?? null });
+      // The draft's identity is the whole bundle it was authored with. The transcript rows inside it are projections
+      // the editor re-derives, so they are normalized; every other field, including the forward-compatible ones a
+      // newer writer left behind, has to match exactly or the draft still holds something this save never kept.
+      bundle: bundle ? { ...bundle, itemsBySchemaRef: persistedTranscriptItems(bundle.itemsBySchemaRef) } : null });
   };
   const saved = draft as unknown as TimelineSaveSource;
   const stored = document.parent_revision.payload as unknown as Pick<TimelineSaveSource, 'registry'>

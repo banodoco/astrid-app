@@ -18,6 +18,7 @@ import { HEAD_BUSY_COPY } from '../commands/localSaveSession';
 import { BOOTSTRAP_HEAD_BUSY_COPY, BOOTSTRAP_MISSING_PIN_COPY, BOOTSTRAP_PUBLICATION_MOVED_COPY,
   BOOTSTRAP_TIMED_OUT_COPY, RECOVERY_PIN_MISSING_COPY, RECOVERY_PUBLICATION_MOVED_COPY } from './saveBar';
 import type { DataProvider } from '../data/DataProvider';
+import type { TimelineBundleEnvelope } from '../data/typed/timelineBundle';
 import type { TimelineConfig } from '../types/index.ts';
 
 vi.stubGlobal('indexedDB', createFakeIndexedDB());
@@ -55,6 +56,9 @@ vi.mock('./useTimelinePersistence', async (importOriginal) => {
   } };
 });
 
+/** A bundle a newer writer stored: the envelope schema is loose on purpose, so unknown top-level fields survive. */
+type ForwardCompatibleBundle = TimelineBundleEnvelope & { writerNote: string };
+
 const TIMELINE = 'timeline-1';
 const head = { projectId: 'project-commit', timelineId: TIMELINE, headRevisionId: 'r0', headPublicationId: 'p0' };
 
@@ -86,21 +90,30 @@ async function mount(options: { /** Reopen the timeline as this earlier editor's
   /** The head the Runtime's verified basis reports; a missing publication is a basis with no pin. */
   basisHead?: { revisionId: string; publicationId?: string };
   /** The head the mounted editor displays; a missing publication is a displayed head with no pin. */
-  displayedHead?: { revisionId: string; publicationId?: string } } = {}) {
+  displayedHead?: { revisionId: string; publicationId?: string };
+  /** The data bundle the reopened timeline was stored with; its source items mount, exactly as a canonical reload does. */
+  storedBundle?: TimelineBundleEnvelope } = {}) {
   const config = createDefaultTimelineConfig();
   const reopened = options.reopen?.server();
   const document = reopened?.document ?? acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' },
     { timelineId: TIMELINE, projectId: 'project-commit' }).data.canonical_document;
+  if (options.storedBundle !== undefined) {
+    (document.parent_revision.payload.config as Record<string, unknown>).bundle = options.storedBundle;
+  }
   const stored = { revisionId: document.parent_revision.revision_id, publicationId: reopened?.publicationId ?? 'p0' };
   const displayed = options.displayedHead === undefined
     ? { ...head, headRevisionId: stored.revisionId, headPublicationId: stored.publicationId } : { projectId: head.projectId, timelineId: TIMELINE,
     headRevisionId: options.displayedHead.revisionId,
     ...(options.displayedHead.publicationId === undefined ? {} : { headPublicationId: options.displayedHead.publicationId }) };
-  const data = await buildTimelineData(reopened ? structuredClone(document.parent_revision.payload.config) as unknown as TimelineConfig
+  // A stored timeline keeps its data bundle beside the config and mounts it as source items, as the reload does.
+  const storedTimeline = structuredClone(document.parent_revision.payload.config) as unknown as TimelineConfig & { bundle?: TimelineBundleEnvelope };
+  const { bundle: mountedBundle, ...storedConfig } = storedTimeline;
+  const data = await buildTimelineData(reopened ? storedConfig
     : { ...config, clips: [{ id: 'clip-a', at: 0, track: 'V1', clipType: 'hold', hold: 1 }] },
-    { assets: {} }, undefined, 1, undefined, displayed);
+    { assets: {} }, undefined, 1, mountedBundle?.itemsBySchemaRef, displayed, mountedBundle?.transcriptReferences);
   if (!reopened) {
-    document.parent_revision.payload = JSON.parse(JSON.stringify({ config: data.config, clips: data.config.clips, registry: data.registry, occurrences: [] }));
+    const payloadConfig = mountedBundle === undefined ? data.config : { ...data.config, bundle: mountedBundle };
+    document.parent_revision.payload = JSON.parse(JSON.stringify({ config: payloadConfig, clips: payloadConfig.clips, registry: data.registry, occurrences: [] }));
     document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
   }
   let current = document;
@@ -1095,8 +1108,8 @@ describe('useTimelineSave refused authoring edits', () => {
 
   describe('a save recovered after a crash, with no further edit', () => {
     /** Leave an unconfirmed edit behind in both browser stores, after one that was accepted. */
-    async function crash() {
-      const options = { failSends: false };
+    async function crash(mountOptions: Parameters<typeof mount>[0] = {}) {
+      const options = { failSends: false, ...mountOptions };
       const harness = await mount(options);
       await author(harness, (config) => ({ ...config, output: { ...config.output, fps: 24 } }));
       await act(async () => { await harness.hook.result.current.flushPendingSave(); });
@@ -1154,6 +1167,29 @@ describe('useTimelineSave refused authoring edits', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(harness.requests).toHaveLength(1);
         expect(await loadTimelineDraft(TIMELINE)).toEqual(kept);
+      } finally { harness.hook.unmount(); }
+      const reopened = await mount({ reopen: harness });
+      try { await vi.waitFor(() => expect(reopened.hook.result.current.recoveryDraft).not.toBeNull()); }
+      finally { reopened.hook.unmount(); }
+    });
+
+    it('keeps a draft whose bundle carries forward-compatible metadata the saved document never had', async () => {
+      const storedBundle: TimelineBundleEnvelope = { schema_version: 1, itemsBySchemaRef: {} };
+      const crashed = await crash({ storedBundle });
+      // One outbox, one set of items and one set of transcripts: only a field a newer writer added to the
+      // bundle separates this draft from the document the outbox kept, and it is not this save's to drop.
+      const bundle: ForwardCompatibleBundle = { ...storedBundle, writerNote: 'newer-writer' };
+      await replaceTimelineDraftIfUnchanged(crashed.draft, { ...crashed.draft,
+        draft: { ...crashed.draft.draft, bundle } });
+      const kept = (await loadTimelineDraft(TIMELINE))!;
+      expect(kept.draft.bundle).toEqual(bundle);
+      const harness = await mount({ reopen: crashed.harness, storedBundle });
+      try {
+        await vi.waitFor(() => expect(harness.hook.result.current)
+          .toMatchObject({ localSaveState: { status: 'saved' }, timelineEditingReady: true }), { timeout: 4000 });
+        await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toEqual(kept));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(harness.requests).toHaveLength(1);
       } finally { harness.hook.unmount(); }
       const reopened = await mount({ reopen: harness });
       try { await vi.waitFor(() => expect(reopened.hook.result.current.recoveryDraft).not.toBeNull()); }

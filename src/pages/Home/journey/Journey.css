@@ -400,9 +400,7 @@
   }
 }
 .j-discover {
-  position: absolute;
-  left: 50%;
-  translate: -50% 0;
+  align-self: center;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -417,6 +415,11 @@
   color: var(--j-ink);
   border-radius: 12px;
 }
+/* Reserve the link's space when leaving the introduction so the first
+   scroll stop and the positions of the other controls never change. */
+.astrid-public-site:not([data-journey='1']) .j-discover {
+  visibility: hidden;
+}
 .j-discover svg {
   width: 19px;
   height: 23px;
@@ -427,10 +430,7 @@
   color: var(--j-accent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .j-discover {
-    transition: opacity 180ms ease, color 180ms ease,
-      left 460ms var(--j-ease), translate 460ms var(--j-ease);
-  }
+  .j-discover { transition: opacity 180ms ease, color 180ms ease; }
 }
 @media (forced-colors: active) {
   .j-discover { opacity: 1; }

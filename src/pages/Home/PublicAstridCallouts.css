@@ -440,9 +440,8 @@
     height: 100%;
     background: linear-gradient(110deg, #393359, #201e36);
   }
-  .astrid-beat-user { transform-box: fill-box; transform-origin: center; }
   .astrid-beat-delivery { --travel: 200ms; }
-  .astrid-beat-delivery:last-child { --travel: 345ms; }
+  .astrid-beat-delivery[data-joining] { --travel: 345ms; }
   .astrid-callout-workflow {
     background:
       radial-gradient(circle, #9fb6bf38 .8px, transparent 1px) center / 8px 8px,
@@ -566,6 +565,10 @@
   from { opacity: 0; transform: translateY(-8px); }
   65% { transform: translateY(1.5px); }
 }
+@keyframes astrid-preview-join {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @keyframes astrid-preview-patch {
   from { stroke-dashoffset: .25; opacity: 1; }
   80%, to { stroke-dashoffset: -1; opacity: 1; }
@@ -675,12 +678,17 @@
     & .astrid-beat-pin {
       animation: astrid-preview-cue 220ms ease-out calc(var(--preview-at) + var(--beat) * 840ms) backwards;
     }
-    & .astrid-beat-share {
-      stroke-dasharray: 1;
-      animation: astrid-preview-thread var(--travel) ease-out calc(var(--preview-at) + 815ms) backwards;
-    }
-    & .astrid-beat-user {
-      animation: astrid-preview-pop 370ms ease-out calc(var(--preview-at) + 750ms + var(--travel)) backwards;
+    /* One person already has the markers. Fill the second slot in place
+       when the new connection reaches it, without moving either avatar. */
+    & .astrid-beat-delivery[data-joining] {
+      --share-at: calc(var(--preview-at) + 815ms);
+      & .astrid-beat-share {
+        stroke-dasharray: 1;
+        animation: astrid-preview-thread var(--travel) ease-out var(--share-at) backwards;
+      }
+      & .astrid-beat-user {
+        animation: astrid-preview-join 300ms ease-out calc(var(--share-at) + var(--travel)) backwards;
+      }
     }
     /* The sunrise is the saved result. Follow the two branches in turn
        and add only the new forest print when the second signal arrives. */
@@ -714,7 +722,7 @@
   65% { translate: 0 1px; }
 }
 @keyframes astrid-inspect-receive {
-  38% { scale: 1.16; fill: #fff8df; stroke: #ffad69; }
+  38% { scale: 1.045; fill: #ffebcb; }
 }
 @keyframes astrid-inspect-route {
   from { stroke-dashoffset: .17; opacity: 1; }

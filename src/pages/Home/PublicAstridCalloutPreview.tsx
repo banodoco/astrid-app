@@ -159,7 +159,7 @@ function Edit() {
 
 const recipients = [
   { x: 133, y: 14, color: '#ffb57d', ink: '#63321c', d: 'M109 25C118 25 116 14 123 14' },
-  { x: 150, y: 33, color: '#d4cdff', ink: '#373572', d: 'M109 25C121 25 119 35 140 33' },
+  { x: 150, y: 33, color: '#d4cdff', ink: '#373572', d: 'M109 25C121 25 119 35 140 33', joining: true },
 ];
 
 function SharedBeats() {
@@ -176,8 +176,14 @@ function SharedBeats() {
           </g>
         ))}
       </g>
-      {recipients.map(({ x, y, color, ink, d }) => (
-        <g className="astrid-beat-delivery" key={color}>
+      {recipients.map(({ x, y, color, ink, d, joining }) => (
+        <g className="astrid-beat-delivery" key={color} data-joining={joining}>
+          {joining && (
+            <g className="astrid-beat-slot" stroke={color} strokeWidth="1.25">
+              <path d={d} fill="none" strokeOpacity=".24" />
+              <circle cx={x} cy={y} r="10.5" fill={color} fillOpacity=".08" strokeOpacity=".58" />
+            </g>
+          )}
           <path d={d} className="astrid-beat-share" stroke={color} strokeWidth="1.6" pathLength="1" fill="none" />
           <path d={d} className="astrid-beat-signal" stroke="#fff5c3" strokeWidth="4"
             strokeLinecap="round" strokeDasharray=".04 1.2" pathLength="1" opacity="0" fill="none" />

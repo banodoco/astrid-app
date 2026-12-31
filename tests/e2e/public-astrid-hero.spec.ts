@@ -214,6 +214,29 @@ test('the hero keeps the verb with open models across both modes', async ({ page
   }
 });
 
+test('Shared knowledge shows one person first and fills the second outline in place', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page);
+  const pause = await page.addStyleTag({ content: '.astrid-beat-delivery * { animation-play-state: paused !important; }' });
+  await page.locator('.astrid-audience-switch [data-audience="agent"]').click();
+  const card = page.locator('article[data-callout="community"]');
+  const users = card.locator('.astrid-beat-user');
+  await expect(users).toHaveCount(2);
+  await expect(users.first()).toHaveCSS('opacity', '1');
+  await expect(card.locator('.astrid-beat-slot circle')).toBeVisible();
+  await expect(users.last()).toHaveCSS('opacity', '0');
+  const joining = card.locator('.astrid-beat-delivery[data-joining]');
+  const timing = await joining.evaluate(el => {
+    const [wire] = el.querySelector('.astrid-beat-share')!.getAnimations();
+    const [person] = el.querySelector('.astrid-beat-user')!.getAnimations();
+    return [wire.effect!.getComputedTiming().endTime, person.effect!.getTiming().delay];
+  });
+  expect(Number(timing[1])).toBeCloseTo(Number(timing[0]));
+  await pause.evaluate(el => el.remove());
+  await expect(users.last()).toHaveCSS('opacity', '1');
+  await expect(users.last()).toHaveCSS('transform', 'none');
+});
+
 test('the pinned wordmark leaves the sky clear while the headline passes', async ({ page }) => {
   await open(page);
   const home = page.locator('.j-home-link');

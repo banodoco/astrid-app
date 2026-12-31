@@ -540,7 +540,6 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     const stageElement: HTMLDivElement = stage;
     const page = stageElement.closest<HTMLElement>('.astrid-public-site');
     const panel = page?.querySelector<HTMLElement>('.j-messenger');
-    const discover = page?.querySelector<HTMLElement>('.j-discover');
     const svgElement: SVGSVGElement = svg;
     let frame = 0;
     let alive = true;
@@ -655,13 +654,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const gutter = stageElement.querySelector('.astrid-timeline-surface [data-track-label]')
           ?.parentElement?.getBoundingClientRect();
         if (models && gutter?.width) {
-          const midpoint = gutter.left + gutter.width / 2;
-          setStyle(models, '--astrid-track-midpoint', `${(midpoint - originX).toFixed(1)}px`);
-          // The cue mirrors the card from the outer edge of the frame.
-          // Reuse the projection without measuring the animated card again.
-          if (discover && !tablet) {
-            setStyle(discover, '--astrid-track-midpoint', `${(midpoint - stageRect.left).toFixed(1)}px`);
-          }
+          setStyle(models, '--astrid-track-midpoint', `${(gutter.left + gutter.width / 2 - originX).toFixed(1)}px`);
         }
       }
       const chat = stageElement.querySelector<HTMLElement>('.astrid-chat-surface');

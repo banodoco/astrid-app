@@ -848,6 +848,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 <div className="astrid-hero-actions">
                   {/* Opening a background tab should resume the editor without replaying the button entrance. */}
                   <PublicAstridHeroCta active={lifecycle === 'active'} />
+                  <a className="j-discover" href={'#' + chapterIds[0]} {...discoverLink}>
+                    Scroll to explore <PixelDownIcon />
+                  </a>
                 </div>
               </div>
             </div>
@@ -1012,15 +1015,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             {!journeyReady && journey.section !== 1 && <PendingEditor section={journey.section} />}
           </JourneyStage>
         </section>
-        {atHero && (
-          <a
-            className="j-discover"
-            href={'#' + chapterIds[0]}
-            {...discoverLink}
-          >
-            Scroll to explore <PixelDownIcon />
-          </a>
-        )}
       </section>
       <JourneyStory
         director={journey}

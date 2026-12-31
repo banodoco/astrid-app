@@ -2,8 +2,9 @@
  * The Recorder's "Add to Astrid" and "Add to timeline" buttons, in a real Chromium, in the real editor,
  * against a real Runtime.
  *
- *   production build of this App (with the Agent checkout's Recorder pack bundled in, as it ships)
- *     -> hosted-style HTTPS origin -> the Runtime's browser door -> a real Runtime daemon on throwaway SQLite
+ *   production build of this App (the Recorder is not bundled into it)
+ *     -> the Agent's own `packs add` installs the Recorder from banodoco/poms_packs
+ *       -> hosted-style HTTPS origin -> the Runtime's browser door -> a real Runtime daemon on throwaway SQLite
  *
  * Chromium supplies a simulated camera and microphone (`--use-fake-device-for-media-stream`) and says yes to the
  * permission prompt for them. Everything else is the product: the pack's own recording engine, IndexedDB, Web Locks and
@@ -14,14 +15,16 @@
  * dark-theme screenshots of the takes list before adding, while adding, after adding, after placing, and a refusal.
  *
  *   ASTRID_CHECKOUT=/path/to/astrid-agent ASTRID_RUNTIME_CHECKOUT=/path/to/astrid-runtime \
+ *   ASTRID_POMS_CHECKOUT=/path/to/poms_packs [ASTRID_POMS_REF=<commit>] \
  *   npx playwright test -c playwright.recorder-live.config.ts
  */
 import { chromium, expect, test as base, type Browser, type BrowserContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DirectHarness, REPO_ROOT, startDirectHarness } from './support/harness.ts';
+import { DirectHarness, DIST_DIR, REPO_ROOT, startDirectHarness } from './support/harness.ts';
 import { APP_ENTRY_ROUTE, expectConnected, firstTrackName } from './support/app.ts';
 import { clickRulerAndReadTime, currentPreviewTime } from '../support/previewRuler.ts';
 
@@ -584,6 +587,113 @@ async function placeAgainAfterUndo(page: Page, harness: DirectHarness, j: Journe
 }
 
 // ---------------------------------------------------------------------------------------------
+// Where the Recorder comes from: banodoco/poms_packs, installed through the Agent's own `packs add`
+
+/**
+ * The public pack repository this journey installs from. The workflow checks it out beside the App and names the exact
+ * commit in `ASTRID_POMS_REF`, so `packs add --revision` is handed a commit, never a moving ref.
+ */
+const POMS_CHECKOUT = path.resolve(process.env.ASTRID_POMS_CHECKOUT?.trim() || path.join(REPO_ROOT, '..', 'poms_packs'));
+const POMS_REF = process.env.ASTRID_POMS_REF?.trim() || '';
+const RECORDER_PACK_ID = 'recorder';
+/** The editor panel's own test id: the pack sets it, so finding it in the App's build would mean the build bundles the pack. */
+const PANEL_MARKER = 'astrid-recorder-panel';
+
+interface PacksCli { command: string; prefix: string[]; form: string; env: NodeJS.ProcessEnv }
+
+/**
+ * The Agent the journey installs through (`ASTRID_PACKS_AGENT`, the Agent environment's `astrid` binary), always against
+ * the harness's temporary packs root and a temporary HOME. The verbs are `astrid packs <verb>`; an Agent whose console
+ * does not route `packs` falls back to the same verbs as `python -m astrid.core.pack.cli` from that environment, and the
+ * case records which form ran.
+ */
+function packsCli(harness: DirectHarness): PacksCli {
+  const agent = process.env.ASTRID_PACKS_AGENT;
+  if (!agent) throw new Error('Set ASTRID_PACKS_AGENT to the Agent environment\'s astrid binary');
+  mkdirSync(harness.agentHome, { recursive: true });
+  // An exact environment: no ASTRID_PACKS_PATH, no real HOME, nothing from the runner beyond PATH, locale and TMPDIR.
+  const env: NodeJS.ProcessEnv = { HOME: harness.agentHome, PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'C.UTF-8', TMPDIR: process.env.TMPDIR ?? '/tmp', NO_COLOR: '1' };
+  const probe = spawnSync(agent, ['packs', '--help'], { cwd: harness.tmp, env, encoding: 'utf8', timeout: 120_000 });
+  if (probe.status === 0 && /\badd\b/.test(probe.stdout) && /\bremove\b/.test(probe.stdout)) return { command: agent, prefix: ['packs'], form: `${agent} packs`, env };
+  const python = path.join(path.dirname(agent), 'python');
+  return { command: python, prefix: ['-m', 'astrid.core.pack.cli'], form: `${python} -m astrid.core.pack.cli`, env };
+}
+
+function runPacks(harness: DirectHarness, cli: PacksCli, args: string[], input = '') {
+  const result = spawnSync(cli.command, [...cli.prefix, ...args], { cwd: harness.tmp, env: cli.env, input, encoding: 'utf8', timeout: 300_000 });
+  const transcript = `$ ${cli.form} ${args.join(' ')}\nexit ${result.status}\n--- stdout\n${result.stdout}\n--- stderr\n${result.stderr}`;
+  test.info().annotations.push({ type: 'packs-cli', description: transcript.slice(0, 4000) });
+  return { status: result.status, transcript };
+}
+
+/**
+ * The release-pinned browser build toolchain the Agent builds the pack's editor panel with (`packs add --toolchain`, the
+ * same lock format the direct journey's pack case writes): this Node, the App's own esbuild 0.27.7 and the App build's
+ * shared-module lock, which is what makes the panel's `react-dom` import resolve to the host's own React.
+ */
+function recorderToolchain(harness: DirectHarness): string {
+  const sha256File = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const esbuild = path.join(REPO_ROOT, 'node_modules', 'esbuild', 'bin', 'esbuild');
+  const esbuildVersion = JSON.parse(readFileSync(path.join(REPO_ROOT, 'node_modules', 'esbuild', 'package.json'), 'utf8')).version as string;
+  const sharedModulesLock = path.join(DIST_DIR, 'extension-shared-modules.json');
+  if (!existsSync(sharedModulesLock)) throw new Error(`no App shared-module lock at ${sharedModulesLock}: build the App first`);
+  const lock = {
+    version: 1,
+    node_path: process.execPath,
+    node_version: process.version.replace(/^v/, ''),
+    node_sha256: sha256File(process.execPath),
+    esbuild_path: esbuild,
+    esbuild_version: esbuildVersion,
+    esbuild_sha256: sha256File(esbuild),
+    shared_modules_lock: sharedModulesLock,
+  };
+  const file = path.join(harness.tmp, 'recorder-toolchain.json');
+  writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);
+  test.info().annotations.push({ type: 'packs-toolchain', description: JSON.stringify(lock) });
+  return file;
+}
+
+/** The checkout's own commit, so a run says exactly which pack revision it installed. */
+function pomsCommit(): string {
+  try {
+    return execFileSync('git', ['-C', POMS_CHECKOUT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch {
+    return 'unknown (not a git checkout)';
+  }
+}
+
+/** Install the Recorder the way anyone else would: the pack repository, the pack's subpath, and no bundling. */
+function installRecorder(harness: DirectHarness) {
+  const cli = packsCli(harness);
+  test.info().annotations.push({ type: 'packs-agent', description: cli.form });
+  test.info().annotations.push({ type: 'poms-source', description: `${POMS_CHECKOUT} @ ${pomsCommit()}${POMS_REF === '' ? ' (no --revision)' : ` --revision ${POMS_REF}`}` });
+  return runPacks(harness, cli, [
+    'add', POMS_CHECKOUT, '--pack-id', RECORDER_PACK_ID, '--subpath', RECORDER_PACK_ID,
+    ...(POMS_REF === '' ? [] : ['--revision', POMS_REF]),
+    '--toolchain', recorderToolchain(harness), '--yes',
+  ]);
+}
+
+let appBundle: string | undefined;
+
+/** Every JavaScript file of the App's own production build, as one string. */
+function builtAppBundle(): string {
+  if (appBundle !== undefined) return appBundle;
+  const assets = path.join(DIST_DIR, 'assets');
+  if (!existsSync(assets)) throw new Error(`no production build at ${DIST_DIR} (run npm run build, or npm run test:e2e:direct)`);
+  appBundle = readdirSync(assets).filter((name) => name.endsWith('.js')).map((name) => readFileSync(path.join(assets, name), 'utf8')).join('\n');
+  return appBundle;
+}
+
+/** What the Agent left of the install, as the Runtime reads it. */
+function recorderAdmission(harness: DirectHarness): string {
+  const build = path.join(harness.packsRoot, RECORDER_PACK_ID, '.build');
+  if (!existsSync(path.join(harness.packsRoot, RECORDER_PACK_ID))) return 'pack folder absent';
+  if (!existsSync(build)) return 'no .build/ (the transaction built nothing, so the Runtime has nothing to admit)';
+  return `.build/: ${readdirSync(build).sort().join(', ')}`;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The journeys
 
 let mediaTimelineId = '';
@@ -595,6 +705,11 @@ test.beforeAll(async ({ harness }) => {
     document_id: SCRIPT_ID, kind: SCRIPT_KIND, content: script(harness.seed.projectId),
   });
   if (created.status !== 201 && created.status !== 200) throw new Error(`seed the script: ${created.status} ${JSON.stringify(created.body)}`);
+  // The Recorder is not bundled into this build: it is installed from banodoco/poms_packs through the Agent's own
+  // `packs add`, into the harness's temporary pack collection, and reaches the page the way any other pack does.
+  const installed = installRecorder(harness);
+  expect(installed.status, `astrid packs add refused the Recorder from ${POMS_CHECKOUT}\n${installed.transcript}`).toBe(0);
+  expect.soft(recorderAdmission(harness), 'the install committed a Runtime admission for the pack\'s editor panel').toMatch(/admission\.json/);
 });
 
 function watch(page: Page): string[] {
@@ -611,6 +726,10 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
     await openEditor(page, harness, mediaTimelineId);
     await openRecorder(page);
     j.check('the App is drawn in its dark theme', await page.evaluate(() => document.documentElement.classList.contains('dark')));
+    // The panel on screen is the pack's: the App's own build carries no Recorder panel at all, so this one was
+    // installed from the pack repository.
+    j.check('this build does not bundle the Recorder, so the panel came from the installed pack', !builtAppBundle().includes(PANEL_MARKER));
+    j.check('the installed pack is in the harness\'s own pack collection', existsSync(path.join(harness.packsRoot, RECORDER_PACK_ID, 'pack.yaml')));
     await recordTake(page, { voice: false });
     const take = await onlyLocalTake(page, j);
     const takeId: string = take.id;

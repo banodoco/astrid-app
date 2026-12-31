@@ -123,18 +123,6 @@ describe('portable schema writes', () => {
   }
 });
 
-describe('bundled Recorder documents', () => {
-  it('accepts every sample with the bundled script schema', () => {
-    const pack = path.join('astrid', 'packs', 'recorder');
-    const checker = createDocumentSchemaChecker(readJson(CHECKOUT, pack, 'schemas', 'script.v1.json'));
-    const samples = fs.readdirSync(path.join(CHECKOUT, pack, 'samples')).filter((name) => name.endsWith('.json'));
-    expect(samples).not.toHaveLength(0);
-    for (const sample of samples) {
-      expect(checker.check(readJson(CHECKOUT, pack, 'samples', sample)), sample).toEqual([]);
-    }
-  });
-});
-
 describe('data vectors', () => {
   for (const vector of VECTORS.data) {
     it(vector.name, () => {

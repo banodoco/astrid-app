@@ -54,19 +54,6 @@
         ".ts",
         ".tsx"
       ]
-    },
-    {
-      "path": "astrid/packs/recorder/ui",
-      "extensions": [
-        ".ts",
-        ".tsx"
-      ]
-    },
-    {
-      "path": "astrid/packs/recorder/schemas",
-      "extensions": [
-        ".json"
-      ]
     }
   ],
   "files": [

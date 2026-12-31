@@ -577,9 +577,25 @@ export function useJourneyDirector(
     // On iPad a resumed tab can update its dynamic height and visible
     // bounds before the layout viewport rotates. Never resize for a pinch.
     const viewport = window.visualViewport;
+    // Some mobile web views report the home indicator on the first
+    // paint, then drop it without exposing safe-area-max-inset-bottom.
+    // Keep only the actual inset for this width, not the sheet height.
+    let insetWidth = 0;
+    let heldInset = 0;
+    function rememberBottomInset(width: number) {
+      if (width > 640 && !heldInset) return;
+      const live = parseFloat(getComputedStyle(page).getPropertyValue('--j-live-inset')) || 0;
+      const next = width === insetWidth ? Math.max(live, heldInset) : live;
+      insetWidth = width;
+      if (next === heldInset) return;
+      heldInset = next;
+      page.style.setProperty('--j-held-inset', next ? next + 'px' : '');
+    }
+
     function syncVisibleFrame() {
       if (!deck || (viewport && Math.abs(viewport.scale - 1) > 0.01)) return;
       const layoutWidth = document.documentElement.clientWidth;
+      rememberBottomInset(layoutWidth);
       const visibleWidth = Math.min(viewport?.width || layoutWidth, window.innerWidth);
       const short = Math.min(screen.width, screen.height);
       const long = Math.max(screen.width, screen.height);
@@ -1026,6 +1042,7 @@ export function useJourneyDirector(
       // Only the other layers use the result, so the sheet can shrink too.
       const paper = entries.find(({ target }) => target === sheet);
       if (paper && sheet && track) {
+        if (deck) rememberBottomInset(document.documentElement.clientWidth);
         const sheetHeight = paper.borderBoxSize?.[0]?.blockSize ?? sheet.offsetHeight;
         track.style.setProperty('--j-sheet-height', sheetHeight ? sheetHeight + 'px' : '');
         if (entries.length === 1) return;
@@ -1079,6 +1096,7 @@ export function useJourneyDirector(
       window.removeEventListener('resize', measure);
       viewport?.removeEventListener('resize', syncVisibleFrame);
       window.removeEventListener('pageshow', syncVisibleFrame);
+      page.style.removeProperty('--j-held-inset');
       page.style.removeProperty('--j-visible-width');
       page.style.removeProperty('--j-visible-height');
       window.removeEventListener('hashchange', navigate);

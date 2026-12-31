@@ -63,9 +63,11 @@
       --j-toolbar-gap: max(0px, 50dvh - 50svh);
       /* Older WebKit lacks the maximum inset. Reserve the home indicator
          only when the browser has retractable bars, up to 34 CSS pixels. */
+      --j-live-inset: env(safe-area-inset-bottom, 0px);
       --j-base: max(
         var(--j-bottom-gap),
-        env(safe-area-inset-bottom, 0px),
+        var(--j-live-inset),
+        var(--j-held-inset, 0px),
         env(safe-area-max-inset-bottom, min(34px, 100lvh - 100svh))
       );
     }
@@ -905,30 +907,22 @@
   }
 }
 @media (width < 540px) and (height >= 540px) {
-  /* Reserve three lines for the tour summary. Share the height with
-     the progress line, arrows and editor so none jump on a chapter turn. */
+  /* One continuous size curve for phones. A toolbar can carry the
+     viewport across 700px while the page is loading. Keep the gutters,
+     title, three lines of copy and action row on the same measurements. */
   .astrid-public-site[data-journey]:not([data-reading]) {
-    --j-intro-heading: min(var(--j-title), 9.2vw, 4.5svh);
+    --j-intro-heading: min(var(--j-title), 9.2vw, 4.35svh);
     --j-intro-body: clamp(13px, min(3.8vw, 2svh), 16px);
-    --j-intro-gap: 10px;
-    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + var(--j-intro-gap) + var(--j-cap) + var(--j-base));
+    --j-gutter: clamp(2px, 5vw - 14px, 10px);
+    --j-bottom-gap: clamp(10px, 1.5svh, 13px);
+    --j-cap: clamp(50px, 6.1svh, 52px);
+    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
   }
-  /* Size the shared action row to the demo button. Centre the shorter
-     chapter copy a little lower without moving the rule between pages. */
-  @media (height > 700px) {
-    .astrid-public-site[data-journey]:not([data-reading]) {
-      --j-bottom-gap: clamp(8px, 1.25svh, 13px);
-      --j-cap: clamp(46px, 6.1svh, 52px);
-      --j-intro-gap: 7px;
-    }
-    .astrid-public-site:not([data-reading]) .j-copy .j-note {
-      padding-top: calc(var(--j-pad) + 4px);
-    }
+  .astrid-public-site:not([data-reading]) .j-copy .j-note {
+    padding-top: calc(var(--j-pad) + 4px);
   }
-  @media (height <= 700px) {
-    .astrid-public-site[data-journey]:not([data-reading]) {
-      --j-intro-heading: min(8vw, 4.2svh, 29px);
-    }
+  .j-sheet .astrid-hero-detail > :first-child {
+    margin-top: var(--j-copy-gap);
   }
   .astrid-hero-copy .j-sheet h1 {
     font-size: var(--j-intro-heading, var(--j-title));

@@ -79,22 +79,17 @@ function captureConversation(page: HTMLElement) {
 // Keep paths in panel-to-icon order so an interruption
 // can reverse the active path without changing the visible silhouette.
 const growth = 'cubic-bezier(.68, 0, .7, .94)';
-// Move nearly all the way to the corner while contracting. The final
-// tenth of the distance carries the disc in at the same velocity.
-const docking = { offset: .73, easing: 'cubic-bezier(.35, .03, .43, .72)' };
+// The frame must reach icon size and the corner together. Keep the crop
+// and position on one curve all the way to the resting launcher.
+const docking = 'cubic-bezier(.35, .03, .35, 1)';
 function launcherPath(route: Route, panel: Box, icon: Box, pose: (box: Box) => Keyframe) {
-  if (route === 'expand') return [{ ...pose(panel), easing: growth }, pose(icon)];
+  if (route !== 'fold') return [{ ...pose(panel), easing: route === 'dock' ? docking : growth }, pose(icon)];
   const dot = (x: number, y: number) => pose({
     width: icon.width,
     height: icon.height,
     left: panel.left + (icon.left - panel.left) * x,
     top: panel.top + (icon.top - panel.top) * y,
   });
-  if (route === 'dock') return [
-    { ...pose(panel), offset: 0, easing: docking.easing },
-    { ...dot(.9, .9), offset: docking.offset, easing: 'cubic-bezier(.33, .54, .56, 1)' },
-    { ...pose(icon), offset: 1 },
-  ];
   return [
     { ...pose(panel), offset: 0, easing: 'cubic-bezier(.36, 0, .35, 1)' },
     { ...dot(.035, .018), offset: .32, easing: 'cubic-bezier(.38, .04, .72, .53)' },
@@ -143,9 +138,12 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
     };
     const dotX = icon.width / 2 * sx - x;
     const dotY = icon.height / 2 * sy - y;
+    const scale = home ? source.iconScale * icon.width / rect.width : parseFloat(getComputedStyle(image).scale) || 1;
     const dot = {
       translate: `${dotX}px ${dotY}px`,
-      scale: home ? source.iconScale * icon.width / rect.width : (parseFloat(getComputedStyle(image).scale) || 1) / fitX,
+      // Short screens can compress the transcript more in one direction.
+      // Undo both axes before the resting portrait takes over.
+      scale: layout ? `${scale / fitX} ${scale / fitY}` : scale,
     };
     let frames: Keyframe[];
     if (dock) {
@@ -154,10 +152,9 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
       const cx = dotX + (panel.width - icon.width) * sx * .05;
       const cy = dotY + (panel.height - icon.height) * sy * .05;
       frames = [
-        { ...portrait, easing: docking.easing },
+        { ...portrait, easing: docking },
         { translate: portrait.translate, offset: .3, easing: 'ease-in-out' },
-        { translate: `${cx}px ${cy}px`, offset: .61 },
-        { ...dot, offset: docking.offset },
+        { translate: `${cx}px ${cy}px`, offset: .68, easing: 'cubic-bezier(.3, .7, .6, 1)' },
         dot,
       ];
     } else {
@@ -172,14 +169,12 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
     // Keep the header full size. Grow the log and composer about a common
     // point just beneath it. The composer follows the lower rim instead of
     // waiting for an expanding mask to uncover it at the very end.
-    const end = dock ? docking.offset : 1;
     const top = rows[0]?.offsetTop ?? 0;
     for (const row of rows) {
       const left = dock ? icon.width / 2 * sx - row.offsetLeft : 0;
       const folded = { transform: `translate(${left}px, ${top - row.offsetTop}px) scale(0)` };
       animations.push(row.animate([
-        { transform: 'translate(0px, 0px) scale(1)', easing: dock ? docking.easing : growth },
-        ...(dock ? [{ ...folded, offset: end }] : []),
+        { transform: 'translate(0px, 0px) scale(1)', easing: dock ? docking : growth },
         folded,
       ], timing));
       animations.push(row.animate([
@@ -194,7 +189,7 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
       }
     }
     animations.push(script.animate([
-      { visibility: 'visible' }, { visibility: 'hidden', offset: dock ? end : .9 }, { visibility: 'hidden' },
+      { visibility: 'visible' }, { visibility: 'hidden', offset: .9 }, { visibility: 'hidden' },
     ], timing));
     return animations;
   }

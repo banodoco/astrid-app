@@ -1,3 +1,6 @@
+// Both the ruler's CSS transition and the moving cells use this clock.
+export const OPENING_RETURN = { scoreMs: 200, pictureMs: 510 } as const;
+
 export const SHOT_SECONDS = 5;
 export const OPENING_SECONDS = 3;
 export const ROUGH_SECONDS = 5 * SHOT_SECONDS;

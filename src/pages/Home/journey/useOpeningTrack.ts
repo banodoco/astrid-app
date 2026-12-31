@@ -3,7 +3,7 @@ import { SCALE_SECONDS } from '@/tools/video-editor/lib/coordinate-utils.ts';
 import { MAX_TIMELINE_SCALE_WIDTH } from '@/tools/video-editor/lib/timeline-scale.ts';
 import { isStackedLayout } from '../publicAstridLayout';
 import { GENERATE, type Section } from './JourneyContext';
-import { ROUGH_SECONDS, SCORE_SECONDS, SHOT_SECONDS } from './journeyTiming';
+import { OPENING_RETURN, ROUGH_SECONDS, SCORE_SECONDS, SHOT_SECONDS } from './journeyTiming';
 
 // Size the guides and the editor on the same grid. A phone can briefly
 // have the desktop gutter, so allow a closer fit than the toolbar does.
@@ -33,7 +33,7 @@ function showGuides(row: HTMLElement, origin: number, scale: number) {
   return () => guides.remove();
 }
 
-function roll(row: HTMLElement, entering: boolean) {
+function roll(row: HTMLElement, entering: boolean, pictureAt?: number) {
   const bounds = laneBounds(row);
   if (!bounds) return;
   const clips = Array.from(row.querySelectorAll<HTMLElement>('[data-action-id|="light-study"]'));
@@ -43,12 +43,21 @@ function roll(row: HTMLElement, entering: boolean) {
   const removeGuides = showGuides(row, bounds.origin, bounds.scale);
   const frames = [{ translate: '0px' }, { translate: '-' + (travel + 2) + 'px' }];
   const stacked = isStackedLayout();
+  const timing = !stacked
+    ? { duration: 580, easing: 'cubic-bezier(.44, 0, .24, 1)' }
+    : entering
+      ? { duration: OPENING_RETURN.pictureMs, easing: 'cubic-bezier(.42, 0, .68, 1)' }
+      : { duration: 820, easing: 'cubic-bezier(.4, 0, .48, 1)' };
   const moves = clips.map((clip) => clip.animate(frames, {
-    duration: stacked ? 820 : 580,
-    easing: stacked ? 'cubic-bezier(.4, 0, .48, 1)' : 'cubic-bezier(.44, 0, .24, 1)',
+    ...timing,
     direction: entering ? 'reverse' : 'normal',
     fill: 'both',
   }));
+  // The timeline provider can publish the clips several paints after
+  // the music cleared. Join the ruler in flight instead of starting over.
+  if (stacked && entering && pictureAt !== undefined) {
+    for (const move of moves) move.startTime = pictureAt;
+  }
   return {
     finish(callback: () => void) {
       moves[0].onfinish = callback;
@@ -75,7 +84,7 @@ export function useOpeningTrack(
   const [strip, setStrip] = useState(section);
   const previous = useRef(section);
   const flight = useRef<ReturnType<typeof roll>>();
-  const returning = useRef(false);
+  const returning = useRef<{ pictureAt?: number }>();
   const sound = useRef<Animation>();
   const motion = !reduced && version !== undefined;
   const hold = motion && strip === 1 && section === GENERATE;
@@ -103,7 +112,7 @@ export function useOpeningTrack(
     if (!motion || !row || section > GENERATE) {
       clear();
       clearSound();
-      returning.current = false;
+      returning.current = undefined;
       setStrip(section);
       return;
     }
@@ -112,7 +121,7 @@ export function useOpeningTrack(
         sound.current.reverse();
         sound.current.onfinish = clearSound;
       }
-      returning.current = false;
+      returning.current = undefined;
       if (!hold) {
         // Keep the exhausted strip parked behind the label until the
         // provider has actually mounted the replacement cells.
@@ -126,7 +135,8 @@ export function useOpeningTrack(
       else setStrip(GENERATE);
       return;
     }
-    if (from === GENERATE) returning.current = true;
+    const now = document.timeline?.currentTime;
+    if (from === GENERATE) returning.current = { pictureAt: now == null ? undefined : Number(now) };
     if (rewind) {
       // Use the real music cell, including its downbeats. Its percentage
       // travel stays relative to the lane as the whole editor shrinks.
@@ -136,13 +146,18 @@ export function useOpeningTrack(
         const music = marker.current?.parentElement?.querySelector<HTMLElement>('[data-action-id="music"]');
         if (music?.animate) {
           sound.current = music.animate([{ translate: getComputedStyle(music).translate || 'none' }, { translate: 'calc(-100% - 2px)' }], {
-            duration: 540,
+            duration: OPENING_RETURN.scoreMs,
             easing: 'cubic-bezier(.36, 0, .32, 1)',
             fill: 'both',
           });
+          if (now != null) sound.current.startTime = now;
         }
       }
       if (sound.current) {
+        if (from === GENERATE && returning.current && now != null) {
+          const left = OPENING_RETURN.scoreMs - Number(sound.current.currentTime ?? 0);
+          returning.current.pictureAt = Number(now) + Math.max(0, left);
+        }
         sound.current.onfinish = () => setStrip(1);
         return;
       }
@@ -160,9 +175,13 @@ export function useOpeningTrack(
     // A turn interrupted mid-roll uses exactly the same playhead. After
     // a completed turn wait for the real hero cells to be mounted.
     if (flight.current) flight.current.reverse();
-    else flight.current = roll(row, true);
+    else if (isStackedLayout() && returning.current.pictureAt !== undefined && now != null &&
+      Number(now) >= returning.current.pictureAt + OPENING_RETURN.pictureMs) {
+      // A suspended tab may resume after the entire trip has finished.
+      returning.current = undefined;
+    } else flight.current = roll(row, true, returning.current.pictureAt);
     if (flight.current) {
-      returning.current = false;
+      returning.current = undefined;
       flight.current.finish(clear);
     }
   }, [hold, marker, motion, rewind, section, version]);

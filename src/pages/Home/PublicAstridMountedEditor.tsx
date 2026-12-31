@@ -4,7 +4,7 @@ import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/composition
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { generationTrackHeights } from './journey/useJourneyPose.ts';
-import { mixAt } from './journey/journeyTiming.ts';
+import { mixAt, OPENING_RETURN } from './journey/journeyTiming.ts';
 import { EDIT, EXTEND, GENERATE, useJourney } from './journey/JourneyContext.ts';
 import { ConversationContents } from './journey/ConversationWindow';
 import { PaneSkeleton, PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
@@ -177,7 +177,10 @@ export function PublicAstridMountedEditor({
             '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
             '--j-picture-height': section === GENERATE ? `${generationTrackHeights.V1}px` : undefined,
             '--j-row-height': `${timelineRowHeight}px`,
-          } as CSSProperties : undefined}
+          } as CSSProperties : {
+            '--j-return-hold': `${OPENING_RETURN.scoreMs}ms`,
+            '--j-return-slide': `${OPENING_RETURN.pictureMs}ms`,
+          } as CSSProperties}
           aria-label="Timeline"
           aria-hidden={!appView}
         >

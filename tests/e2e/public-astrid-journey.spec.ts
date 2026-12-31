@@ -1004,6 +1004,11 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await expect(page.locator('#vision')).toBeInViewport({ ratio: 0.8 });
   await expect(page.locator(main)).toHaveAttribute('data-journey', '5');
   await expect(page.getByRole('link', { name: /Read the full vision/ })).toBeFocused();
+  // On wide screens the demo precedes the vision link in reading order.
+  if ((page.viewportSize()?.width ?? 0) > 640) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByRole('link', { name: 'Check out the live demo' })).toBeFocused();
+  }
   await page.keyboard.press('Shift+Tab');
   const previous = page.locator((page.viewportSize()?.width ?? 0) < 1100 ? conversationButton : '.j-thread');
   await expect(previous).toBeFocused();
@@ -1012,7 +1017,8 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expect(sources).toHaveCount(0);
-  await expect(footer).toBeVisible();
+  await expect(footer).toBeHidden();
+  await expect(root.locator('[data-action-id="light-study-01"]')).toHaveCount(1);
   await expect(page.locator('.astrid-timeline-surface [data-action-id="music"]')).toHaveCount(0);
   expect(await editor?.evaluate((el) => el.isConnected)).toBe(true);
   await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
@@ -1789,6 +1795,25 @@ test.describe('desktop scroll and editor geometry', () => {
   // to paint nearly twelve million pixels per frame. Measure CSS pixels at
   // desktop density here. The touch tests exercise the device scale.
   test.use({ deviceScaleFactor: 1, hasTouch: false, isMobile: false });
+
+  test('short desktop windows leave the whole first track visible below the ruler', async ({ page }) => {
+    await page.setViewportSize({ width: 1728, height: 650 });
+    await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+    const panel = page.locator('.astrid-timeline-surface');
+    await expect(panel.locator('[data-action-id="light-study-01"]')).toBeVisible({ timeout: 60_000 });
+    for (const [width, height] of [[1728, 650], [1280, 520], [1512, 850]]) {
+      await page.setViewportSize({ width, height });
+      await expect(panel.getByTestId('timeline-footer-row')).toBeHidden();
+      await expect.poll(() => panel.evaluate(surface => {
+        // The whole row is wider than its viewport. Its perspective
+        // bounds include a distant corner outside the visible edit.
+        const lane = surface.querySelector('.timeline-scroll')!;
+        const box = lane.getBoundingClientRect();
+        const clip = lane.querySelector('[data-action-id="light-study-01"]')!.getBoundingClientRect();
+        return Math.max(lane.scrollHeight - lane.clientHeight, box.top - clip.top, clip.bottom - box.bottom);
+      })).toBeLessThan(2);
+    }
+  });
 
   test('the release number stays beside the pinned mark and returns to the same edit', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -4088,6 +4113,51 @@ test.describe('phone toolbar', () => {
     await check();
     await page.reload({ waitUntil: 'domcontentloaded' });
     await check();
+  });
+
+  test('a one-pixel toolbar resize cannot switch the opening to a different footer', async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 700 });
+    await page.goto('/home?experience=app&type=compare&panel=closed', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await page.evaluate(() => document.fonts.ready);
+    const positions = () => page.evaluate(() => [
+      '.j-page-rule', '.j-sheet h1', '.j-sheet .astrid-hero-subtitle', '.j-sheet .astrid-button', '.j-page-links a:last-of-type',
+    ].map(selector => {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      return [box.left, innerHeight - box.top, box.height];
+    }).flat());
+    const before = await positions();
+    for (const height of [701, 700]) {
+      await page.setViewportSize({ width: 393, height });
+      await expect.poll(async () => Math.max(...(await positions()).map((n, i) => Math.abs(n - before[i])))).toBeLessThan(1.5);
+    }
+    await expect(page.locator('.j-sheet .astrid-hero-subtitle')).toHaveCSS('filter', 'none');
+  });
+
+  test('a transient home indicator inset cannot drop the sheet during first load', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Only Chromium exposes a safe area emulation override.');
+    const cdp = await page.context().newCDPSession(page);
+    const inset = (bottom: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom, bottomMax: 0 } });
+    await page.setViewportSize({ width: 393, height: 654 });
+    await inset(34);
+    await page.goto('/home?experience=agent&type=compare&panel=closed', { waitUntil: 'domcontentloaded' });
+    const sheet = page.locator('.j-sheet');
+    await expect(sheet).toHaveCSS('padding-bottom', '34px');
+    await page.evaluate(() => document.fonts.ready);
+    const y = () => sheet.evaluate(el => el.getBoundingClientRect().top);
+    const before = await y();
+    await inset(0);
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await expect(sheet).toHaveCSS('padding-bottom', '34px');
+    expect(Math.abs(await y() - before)).toBeLessThan(1);
+    // A genuinely different layout must not keep the old phone's inset.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.setViewportSize({ width: 390, height: 670 });
+    await expect.poll(() => sheet.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom))).toBeLessThan(15);
   });
 
   test('the phone editor and chapter sheet keep their size as the toolbar retracts', async ({ page, browserName }) => {

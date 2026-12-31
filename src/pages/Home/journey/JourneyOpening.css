@@ -76,13 +76,20 @@
       visibility 0s var(--astrid-surface-duration);
   }
 
-  .astrid-public-site[data-journey='1'][data-audience='app']
-    .astrid-chat-surface
+  .astrid-public-site[data-journey='1'][data-audience='app'] .astrid-chat-surface {
+    /* Keep the portrait solid through the fold. Hide the editor surface on
+       the same paint that ConversationContents moves the frame into the inbox. */
+    transition-property: left, top, width, height, transform, border-radius, box-shadow;
+    &:has(> .j-chat-frame) {
+      opacity: 1;
+      visibility: visible;
+    }
     > .j-chat-frame {
-    transition:
-      opacity 0ms linear 185ms,
-      content-visibility 0s linear 185ms;
-    transition-behavior: allow-discrete;
+      transition:
+        opacity 0ms linear 185ms,
+        content-visibility 0s linear 185ms;
+      transition-behavior: allow-discrete;
+    }
   }
   .astrid-public-site[data-journey='1'][data-audience='agent']:not([data-astrid-direct-entry])
     .astrid-chat-surface

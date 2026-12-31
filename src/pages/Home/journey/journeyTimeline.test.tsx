@@ -168,14 +168,44 @@ describe('public timeline journey', () => {
     expect(surface.querySelector('.j-roll-guides')).toBeNull();
     // Hold the empty slots across a delayed read. The new clips take
     // over the guides without a gap or a second set of placeholders.
-    clips.forEach((clip, i) => { clip.dataset.actionId = 'lake-0' + (i + 1); });
-    go(1, false, 2);
-    expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
-    clips.forEach((clip, i) => { clip.dataset.actionId = 'light-study-0' + (i + 1); });
-    go(1, false, 3);
-    expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
-    expect(clips[0].animate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'reverse' }));
-    unmount();
+    vi.stubGlobal('innerWidth', 390);
+    const clock = { currentTime: 1000 };
+    const previousClock = Object.getOwnPropertyDescriptor(document, 'timeline');
+    Object.defineProperty(document, 'timeline', { configurable: true, value: clock });
+    try {
+      clips.forEach((clip, i) => { clip.dataset.actionId = 'lake-0' + (i + 1); });
+      go(1, false, 2);
+      expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
+      clips.forEach((clip, i) => { clip.dataset.actionId = 'light-study-0' + (i + 1); });
+      clock.currentTime += 150;
+      go(1, false, 3);
+      // The read consumed 150ms of the move. Keep the original start.
+      moves.forEach(move => expect(move).toHaveProperty('startTime', 1000));
+      expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
+      // The incoming picture moves with the phone row's 510ms resize.
+      clips.forEach((clip) => expect(clip.animate).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ direction: 'reverse', duration: 510 }),
+      ));
+
+      // A stalled provider can miss the whole return. The finished
+      // row should already contain its clips without replaying the slide.
+      go(GENERATE, true, 4);
+      clips.forEach((clip, i) => { clip.dataset.actionId = 'lake-0' + (i + 1); });
+      go(1, false, 5);
+      expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
+      const calls = vi.mocked(clips[0].animate).mock.calls.length;
+      clock.currentTime += 800;
+      clips.forEach((clip, i) => { clip.dataset.actionId = 'light-study-0' + (i + 1); });
+      go(1, false, 6);
+      expect(clips[0].animate).toHaveBeenCalledTimes(calls);
+      expect(surface.querySelector('.j-roll-guides')).toBeNull();
+    } finally {
+      if (previousClock) Object.defineProperty(document, 'timeline', previousClock);
+      else Reflect.deleteProperty(document, 'timeline');
+      unmount();
+      vi.unstubAllGlobals();
+    }
     expect(surface.querySelector('.j-roll-guides')).toBeNull();
   });
 
@@ -201,7 +231,8 @@ describe('public timeline journey', () => {
       expect(result.current).toBe(true);
       expect(music.animate).toHaveBeenCalledWith(
         [expect.anything(), { translate: 'calc(-100% - 2px)' }],
-        expect.objectContaining({ fill: 'both' }),
+        // Clear the score during the 200ms hold before the row shrinks.
+        expect.objectContaining({ fill: 'both', duration: 200 }),
       );
       go(GENERATE);
       expect(result.current).toBe(false);

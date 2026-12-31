@@ -67,16 +67,11 @@ test('the Agent conversation keeps one frame and one text layout on the return t
           if (!root.hasAttribute(direction)) {
             const keys = frame.getAnimations().flatMap(animation =>
               (animation.effect as KeyframeEffect).getKeyframes().filter(key => key.clipPath));
-            const flight = keys.filter(key => key.computedOffset > 0);
-            if (!away && keys.length === 2 && keys[0].clipPath !== keys[1].clipPath) {
-              // The return grows continuously, without any intermediate
-              // launcher-sized stops at or near the destination.
-              root.setAttribute(direction, 'true');
-            } else if (away && flight.length > 1 && flight[0].computedOffset > .6) {
-              // Keep contracting for most of the trip. Only the short
-              // final approach to the corner should be a fully closed disc.
-              for (const key of flight) {
-                const mask = String(key.clipPath);
+            // Both directions use one continuous trip. Reaching the
+            // closed mask before the final key makes the icon slide again.
+            if (keys.length === 2 && keys[0].clipPath !== keys[1].clipPath) {
+              if (away) {
+                const mask = String(keys[1].clipPath);
                 const inset = mask.match(/inset\(0px ([\d.]+)px ([\d.]+)px 0px round ([\d.]+)px/);
                 const width = frame.clientWidth - Number(inset?.[1]);
                 const height = frame.clientHeight - Number(inset?.[2]);
@@ -213,4 +208,43 @@ test('the phone launcher stays where the Agent window lands', async ({ isMobile,
     return Math.max(...points.map(([a, b]) => Math.hypot(a - x, b - y)));
   });
   expect(drift).toBeLessThan(2);
+});
+
+test('the desktop Agent portrait stays solid until the launcher takes over', async ({ isMobile, page }) => {
+  test.skip(isMobile, 'The touch layout folds the frame directly into the launcher.');
+  await page.setViewportSize({ width: 1440, height: 760 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent', { waitUntil: 'domcontentloaded' });
+  const site = page.locator('.astrid-public-site');
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const result = await site.evaluate(async (root) => {
+    const host = root.querySelector('.astrid-chat-surface')!;
+    const frame = host.querySelector('.j-chat-frame')!;
+    const start = performance.now();
+    let folded = false;
+    root.querySelector<HTMLButtonElement>('.astrid-minimize')!.click();
+    while (performance.now() - start < 4000) {
+      await new Promise(requestAnimationFrame);
+      if (root.getAttribute('data-audience') !== 'app') continue;
+      if (!host.contains(frame)) {
+        const messenger = frame.closest('.j-messenger');
+        return { folded, visible: !!messenger && getComputedStyle(messenger).visibility === 'visible' &&
+          Number(getComputedStyle(messenger).opacity) === 1 };
+      }
+      // A slow frame can skip the last 16% of the transition. Check
+      // for a pending fade on the owner as well as its current paint.
+      const style = getComputedStyle(host);
+      const portrait = getComputedStyle(host, '::before');
+      if (portrait.visibility !== 'visible' || portrait.backgroundImage === 'none') return 'lost portrait';
+      const fading = host.getAnimations().some(animation =>
+        (animation.effect as KeyframeEffect).getKeyframes().some(key => key.opacity === '0'));
+      if (fading || style.visibility !== 'visible' || Number(style.opacity) < .99) return 'blink';
+      folded = true;
+    }
+    return 'frame never arrived';
+  });
+  expect(result).toEqual({ folded: true, visible: true });
+  await expect(site.locator('.j-inbox .j-chat-avatar')).toBeInViewport();
 });

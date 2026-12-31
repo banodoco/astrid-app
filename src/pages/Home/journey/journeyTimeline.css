@@ -31,7 +31,7 @@
   /* On the way home, keep the ruler and both lanes in their old
      proportions while the music travels under its own track label. */
   [data-journey='1'][data-journey-from='2'] .astrid-timeline-surface {
-    --j-track-move: 510ms cubic-bezier(0.35, 0, 0.24, 1) 200ms;
+    --j-track-move: var(--j-return-slide) cubic-bezier(0.35, 0, 0.24, 1) var(--j-return-hold);
   }
   /* The ruler and both rows follow one continuous expansion. Give the
      reverse move a head start so the gallery never covers a tall track. */
@@ -86,13 +86,12 @@
   min-height: calc(var(--j-picture-height, var(--j-row-height, 52px)) + var(--j-row-height, 52px) + 58px);
   max-height: calc(var(--j-picture-height, var(--j-row-height, 52px)) + var(--j-row-height, 52px) + 58px);
 }
+/* The journey is read-only. The empty sticky creation row would cover
+   the first clip on short screens and the music track in later scenes. */
+.astrid-timeline-surface [data-testid='timeline-footer-row'] {
+  display: none;
+}
 .astrid-timeline-surface:has([data-timeline-scene]:not([data-timeline-scene='home'])) {
-  /* The read-only host has no create tools. Its empty sticky footer would
-     otherwise cover the lower half of the music row on short timelines. */
-  [data-testid='timeline-footer-row'] {
-    display: none;
-  }
-
   [data-action-id='music']::before {
     content: '';
     position: absolute;

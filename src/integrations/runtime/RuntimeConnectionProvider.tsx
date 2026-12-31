@@ -83,6 +83,8 @@ export type RuntimeProbeOutcome =
       release: number | null;
       /** The Runtime's own startup identity from its health body, or null when it did not report one. */
       instanceId: string | null;
+      /** This same health reading says the pack-host service failed: local rendering is unavailable, editing is not. */
+      packHostFailed: boolean;
     }
   | { kind: 'restart' }
   | { kind: 'update_needed'; managedByPinokio: boolean; authenticated: boolean }
@@ -124,6 +126,16 @@ async function readJson(response: Response): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a health body reports the pack-host service as failed (`cleanup_failed` included). Top-level `ok` does not
+ * hide it: the Runtime serves the editor while its local rendering host is down. Anything else is not a failure.
+ */
+export function packHostFailedIn(body: unknown): boolean {
+  const services = typeof body === 'object' && body !== null ? (body as { services?: unknown }).services : undefined;
+  return Array.isArray(services) && services.some((service) => typeof service === 'object' && service !== null
+    && (service as { name?: unknown }).name === 'pack-host' && (service as { state?: unknown }).state === 'failed');
 }
 
 /** After a CORS failure: `refused` if a `no-cors` request to the same URL still gets an (opaque) answer, else `silent`. */
@@ -200,7 +212,7 @@ export async function probeRuntime(
   if ('kind' in realm) return realm;
   const { realm_id, display_name } = (realm.body ?? {}) as Partial<RealmSummary>;
   if (typeof realm_id !== 'string' || typeof display_name !== 'string') return { kind: 'silent' };
-  return { kind: 'connected', realm: { realm_id, display_name }, schemaDigest, managedByPinokio, release, instanceId };
+  return { kind: 'connected', realm: { realm_id, display_name }, schemaDigest, managedByPinokio, release, instanceId, packHostFailed: packHostFailedIn(health.body) };
 }
 
 /** What one fresh reading of a declared local workspace says: the launcher's own declaration and the Runtime's answers. */
@@ -327,6 +339,13 @@ export interface RuntimeConnectionValue {
   schemaDigest: string | null;
   /** The installed Runtime release from its health identity; null when unknown. Releases can share a schema digest. */
   runtimeRelease?: number | null;
+  /**
+   * The latest health reading of the connected Runtime reports its pack-host service as failed while the Runtime still
+   * serves: local rendering is unavailable and editing remains available. Read from the readings the gate already makes
+   * (a declared local workspace's own re-reading); never set while the connection is lost or fenced, and cleared by the
+   * next reading that reports the service healthy.
+   */
+  packHostFailed?: boolean;
   /**
    * A local Astrid service (chat) answered with something this page can't read, so Astrid on this computer is older
    * than the page. Settings shows the same Update Astrid status as an incompatible Runtime; the app is never gated on
@@ -790,7 +809,7 @@ export function RuntimeConnectionProvider({
       setLocalServiceOutOfDate,
     } as const;
     if (outcome?.kind === 'connected' && !permissionLost && gateLoss === null) {
-      return { ...base, state: { status: 'connected', realm: outcome.realm, ...(outcome.managedByPinokio ? { managedByPinokio: true } : {}) }, isConnected: true, isBooting: false, realmName: outcome.realm.display_name, schemaDigest: outcome.schemaDigest, runtimeRelease: outcome.release };
+      return { ...base, state: { status: 'connected', realm: outcome.realm, ...(outcome.managedByPinokio ? { managedByPinokio: true } : {}) }, isConnected: true, isBooting: false, realmName: outcome.realm.display_name, schemaDigest: outcome.schemaDigest, runtimeRelease: outcome.release, packHostFailed: outcome.packHostFailed };
     }
     const notConnected = { ...base, isConnected: false, realmName: null, schemaDigest: null };
     // A gate loss decides its own screen: nothing about it depends on the reading counters below.

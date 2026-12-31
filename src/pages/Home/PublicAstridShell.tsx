@@ -45,6 +45,8 @@ import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
 import { preloadPublicVisionContent, usePublishedVersion } from './publicVisionContent';
 
+const HeroExperiments = lazy(() => import('./experiments/HeroExperiments'));
+
 const AUDIENCE_CHOICES = [
   { audience: 'app', label: 'App' },
   { audience: 'agent', label: 'Agent' },
@@ -154,6 +156,8 @@ interface PublicAstridShellProps {
 
 export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environment: suppliedEnvironment, navigation, skySession: suppliedSkySession }: PublicAstridShellProps = {}) {
   const environment = usePublicAstridEnvironment(suppliedEnvironment);
+  const [experiments] = useState(() => typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).get('hero') === 'experiments');
   const { reducedMotion: prefersReducedMotion } = environment;
   const visualActive = lifecycle === 'active' && environment.visible;
   const skySession = usePublicAstridSkySession(suppliedSkySession, environment);
@@ -331,7 +335,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     stateRef.current = state;
     // Keep focus on the desktop switch or inline phrase when using the keyboard.
     // The launcher takes focus into the conversation and receives it back.
-    pendingAudienceFocusRef.current = document.activeElement?.closest('.astrid-audience-switch, .astrid-audience-phrase')
+    pendingAudienceFocusRef.current = document.activeElement?.closest('.astrid-audience-switch, .astrid-audience-phrase, [data-hero-controls]')
       ? null
       : state.audience === 'agent' ? 'agent' : 'launcher';
     queueRouteAnnouncement(state);
@@ -795,6 +799,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       </div>
       <JourneyContext.Provider value={journey}>
       <ConversationWindow minimizeHero={agentView ? () => updateState({ audience: 'app' }) : undefined}>
+      {experiments && (
+        <Suspense fallback={null}>
+          <HeroExperiments root={mainRef} active={atHero && visualActive} audience={state.audience}
+            onSwitch={audience => updateState({ audience })} />
+        </Suspense>
+      )}
       <div className="j-rooms">
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">

@@ -15,6 +15,7 @@ interface Conversation {
   frame: HTMLDivElement | null;
   opening?: Opening;
   setOpening: (value?: Opening) => void;
+  setSample: (sample?: Partial<Omit<Opening, 'active'>>) => void;
   minimizeHero?: () => void;
 }
 
@@ -31,6 +32,7 @@ export function ConversationWindow({
   minimizeHero?: () => void;
 }) {
   const [opening, setOpening] = useState<Opening>();
+  const [sample, setSample] = useState<Partial<Omit<Opening, 'active'>>>();
   const [frame] = useState(() => {
     if (typeof document === 'undefined') return null;
     const element = document.createElement('div');
@@ -38,7 +40,9 @@ export function ConversationWindow({
     return element;
   });
   return (
-    <WindowContext.Provider value={{ frame, opening, setOpening, minimizeHero }}>
+    <WindowContext.Provider value={{
+      frame, opening: opening && sample ? { ...opening, ...sample } : opening, setOpening, setSample, minimizeHero,
+    }}>
       {children}
     </WindowContext.Provider>
   );

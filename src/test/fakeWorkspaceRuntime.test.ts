@@ -201,6 +201,17 @@ describe('runtimeFixture timeline commits (the App\'s own write route)', () => {
       publisher: actor, records: { schema_version: 1, undo_of: [] } });
   });
 
+  it('serves the accepted head pair on the public timeline resource, not only in its history', async () => {
+    const fixture = runtimeFixture();
+    const accepted = await commit(fixture, base);
+    const { data, receipt } = decode(accepted.body);
+    // The App pairs this read with its own history read before it will edit
+    // (`timelineLocalSaveHandoff.ts`: `checkHead`); a resource that advanced the revision but
+    // not the publication refuses the original head and leaves every edit surface read-only.
+    const resource = decode((await fixture.transport('GET', TIMELINE, {})).body);
+    expect(resource).toMatchObject({ head_revision_id: data.accepted_revision_id, head_publication_id: receipt.receipt_id });
+  });
+
   it('refuses a stale base with the Runtime\'s own conflict, leaving the head alone', async () => {
     const fixture = runtimeFixture();
     await commit(fixture, base);

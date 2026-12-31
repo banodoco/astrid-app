@@ -833,7 +833,7 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
           shots: [],
           references: [],
           head_revision_id: headRevisionId,
-          head_publication_id: 'publication-current',
+          head_publication_id: headPublicationId,
         }),
       };
     }

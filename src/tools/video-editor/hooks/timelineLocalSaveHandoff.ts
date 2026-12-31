@@ -14,6 +14,7 @@ import { materializeAuthoredOutput } from '../lib/timeline-data.ts';
 import { markTimelineSaveRejection, type TimelineSaveRejectionCode } from '../lib/timeline-diagnostics.ts';
 import { applyTimelineOperation, type TimelineElementOperation } from '../runtime/element-adapter.ts';
 import type { AstridAgentElementContext } from '../runtime/element-contract.ts';
+import { bareClipDeletes } from '../commands/bareClipDelete.ts';
 import { documentPatchIntent } from '../commands/documentPatchIntent.ts';
 import type { PlacePreparedMediaCommand } from '../commands/media.ts';
 
@@ -144,6 +145,17 @@ function trimWithoutPlacementDefaults(before: TimelineConfig, next: TimelineConf
       return { ...track, app };
     }),
   };
+}
+
+/** The clips an edit removed, when removing them is all it did; undefined for any other edit. */
+function onlyRemovedClips(before: TimelineSaveSource, next: TimelineSaveSource): string[] | undefined {
+  if (next.config.clips.length >= before.config.clips.length) return undefined;
+  const kept = new Set(next.config.clips.map(clip => clip.id));
+  const removed = before.config.clips.filter(clip => !kept.has(clip.id)).map(clip => clip.id);
+  const expected = { ...before.config, clips: before.config.clips.filter(clip => kept.has(clip.id)) };
+  return sameConfig(expected, trimWithoutPlacementDefaults(before.config, next.config))
+    && same(authoredJson(before.registry), authoredJson(next.registry))
+    && (next.bundle === undefined || same(before.bundle, next.bundle)) ? removed : undefined;
 }
 
 /**
@@ -631,6 +643,16 @@ export function createTimelineLocalSaveHandoff(options: {
     }
     return baseline;
   }
+  /** The next edit is authored on what this one left: the editor's view, and the stored document behind it. */
+  function advance(next: TimelineSaveSource, after: CanonicalDocument, element = false) {
+    source = { ...next,
+      config: changes(source.config, source.config, next.config, ['config'], element) as TimelineConfig,
+      registry: changes(source.registry, source.registry, next.registry, ['registry']) as AssetRegistry,
+      ...(next.bundle === undefined && source.bundle !== undefined ? { bundle: source.bundle } : {}),
+    };
+    authoringSource = structuredClone(next);
+    document = structuredClone(after);
+  }
   const handoff: TimelineLocalSaveHandoff = {
     capture(input, gestureBasis) {
       historyEpoch++;
@@ -657,6 +679,23 @@ export function createTimelineLocalSaveHandoff(options: {
         if (unnamedRefusal) refuseEdit(unnamedRefusal, 'child-ownership-unavailable');
         const after = structuredClone(before);
         const payload = after.parent_revision.payload;
+        // Removing clips says only which ones: the semantic command keeps a clip's own size out of the request. Where it
+        // is not proven safe the edit continues below as a guarded document patch.
+        const removed = gestureBasis === undefined ? onlyRemovedClips(authoringSource, next) : undefined;
+        const deletes = removed && bareClipDeletes(before, removed);
+        if (deletes) {
+          const config = payload.config as Record<string, OutboxJson>;
+          if (Object.prototype.hasOwnProperty.call(parent, 'clips') && !same(parent.clips, config.clips)) {
+            refuse('contradictory parent clips mirror', 'parent-mirror-mismatch');
+          }
+          const gone = new Set(removed);
+          config.clips = (config.clips as OutboxJson[]).filter(clip => !gone.has(rowId(clip)));
+          if (Object.prototype.hasOwnProperty.call(parent, 'clips')) payload.clips = config.clips;
+          const pending = options.session.append({ before: toOutboxJson(before), after: toOutboxJson(after),
+            label: removed.length === 1 ? 'Delete clip' : `Delete ${removed.length} clips`, commands: deletes });
+          advance(next, after);
+          return pending;
+        }
         // A document that stores its clips only at the top level is edited there, whichever gesture it is.
         // An edit that names no gesture on such a document stays refused (its two clip lists may contradict),
         // except a placement-appearance edit, which is verified against the recomputed baseline below.
@@ -1177,18 +1216,12 @@ export function createTimelineLocalSaveHandoff(options: {
               : gestureBasis.kind === 'trim' ? `Trim ${gestureBasis.clipId}: ${canonicalJsonStringify(gestureBasis.patch)}`
                 : gestureBasis.kind === 'occurrence-window' ? `Set occurrence ${gestureBasis.occurrenceId} window to ${gestureBasis.durationMs}ms`
                 : gestureBasis.kind === 'element' ? gestureBasis.operation.name : 'Add media') : 'Save local editor changes', tags: [], ...(gestureBasis?.kind === 'element' || parentGesture ? { reads } : {}) } });
-        source = { ...next,
-          config: changes(source.config, source.config, next.config, ['config'], gestureBasis?.kind === 'element') as TimelineConfig,
-          registry: changes(source.registry, source.registry, next.registry, ['registry']) as AssetRegistry,
-          ...(next.bundle === undefined && source.bundle !== undefined ? { bundle: source.bundle } : {}),
-        };
+        advance(next, after, gestureBasis?.kind === 'element');
         if (gestureBasis?.kind === 'transition-clear') {
           for (const clip of source.config.clips) {
             if (gestureBasis.clipIds.includes(clip.id)) delete clip.transition;
           }
         }
-        authoringSource = structuredClone(next);
-        document = structuredClone(after);
         return pending;
       } catch (error) {
         // Only refuseEdit registers; unexpected errors and session or conflict errors stay unregistered.

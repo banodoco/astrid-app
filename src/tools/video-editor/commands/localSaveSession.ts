@@ -4,6 +4,7 @@ import { classifyRuntimeCommitFailure, oversizedTimelineBody, type RuntimeCommit
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
 import { isTimelineVersionConflictError, TimelineSaveError, type TimelineCommandBasis, type TimelineCommitResult, type TimelineSaveFailure } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
+import { parentClipRow } from './bareClipDelete.ts';
 import { documentPatchIntent } from './documentPatchIntent.ts';
 import {
   createCommitOutbox,
@@ -240,6 +241,25 @@ function commitRequest(scope: OutboxScope, original: StoredSave, intentId: strin
   return request;
 }
 
+/**
+ * A bare clip.delete names its clip and carries no copy of it: only its pinned base protects that clip. Moving the
+ * delete to `latest` is safe only while the clip is still the one it was authored against.
+ */
+function deletesChangedClip(record: OutboxRecord, latest: TimelineCommandBasis): boolean {
+  const first = record.intents[0];
+  const authored = 'after' in first.basis && record.accepted?.intentId === first.basis.after
+    ? (record.accepted.value as unknown as TimelineCommitResult).canonicalDocument
+    : saveOf(first.payload).displayBasis.canonicalDocument;
+  return record.intents.some((intent) => saveOf(intent.payload).commands?.some((command) => {
+    if (command.op !== 'clip.delete' || !command.select?.startsWith('parent/clip:')) return false;
+    const id = command.select.slice('parent/clip:'.length);
+    const before = parentClipRow(authored, id);
+    const now = parentClipRow(latest.canonicalDocument, id);
+    // A clip this chain itself created has no authored version to compare.
+    return before !== undefined && (now === undefined || !same(toOutboxJson(before), toOutboxJson(now)));
+  }) ?? false);
+}
+
 /** One existing durable owner; commands and guards are never recaptured after an ACK. */
 export async function createLocalSaveSession(options: Options) {
   const storage = options.outboxes ?? createCommitOutbox({
@@ -334,12 +354,15 @@ export async function createLocalSaveSession(options: Options) {
   }
 
   // Resend the rejected chain unchanged, on the head the Runtime has now. The Runtime revalidates the
-  // original commands there; a real clash comes back as a new refusal the user can discharge.
-  async function rebaseOntoLatest() {
+  // original commands there; a real clash comes back as a new refusal the user can discharge. False when moving
+  // the chain would delete a version of a clip its author never saw: the refusal then stands.
+  async function rebaseOntoLatest(): Promise<boolean> {
     const latest = await options.loadLatest();
     checkBasis(latest);
     if (closed) throw new Error('Local save session is closed');
+    if (deletesChangedClip(record!, latest)) return false;
     record = await box!.rebaseRejected(record!.intents.map((intent) => intent.id), latest.head, () => !closed);
+    return true;
   }
 
   async function rollback() {
@@ -634,7 +657,7 @@ export async function createLocalSaveSession(options: Options) {
           if (error && typeof error === 'object' && !Array.isArray(error) && error.kind === 'conflict'
             && details && typeof details === 'object' && !Array.isArray(details)
             && details.status === 'conflict' && details.reason === 'value_conflict') return;
-          await rebaseOntoLatest();
+          if (!await rebaseOntoLatest()) return;
           publish('dirty');
         }
         // A transport retry keeps the exact pending request and idempotency key.

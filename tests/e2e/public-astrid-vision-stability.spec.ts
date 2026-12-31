@@ -27,7 +27,7 @@ async function watchPlanetReveal(page: Page) {
     const widths: number[][] = [];
     let prior: HTMLCanvasElement | null = null;
     const frame = () => {
-      const canvas = document.querySelector<HTMLCanvasElement>('.planet-denoise[data-preview] canvas');
+      const canvas = document.querySelector<HTMLCanvasElement>('.planet-denoise[data-preview] > canvas');
       if (canvas && !document.documentElement.dataset.astridPageTransition &&
           !canvas.closest('.astrid-vision[hidden]')) {
         if (canvas !== prior) widths.push([]);
@@ -209,7 +209,7 @@ test('a pending mobile visit resolves on re-entry and a ready globe stays ready'
   await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
   const badge = page.locator('.astrid-beta').first();
   const back = page.locator('.astrid-vision-brand').first();
-  const surface = page.locator('.planet-denoise[data-preview] canvas');
+  const surface = page.locator('.planet-denoise[data-preview] > canvas');
   try {
     await badge.tap();
     await expect(surface).toBeVisible();
@@ -246,16 +246,23 @@ test('the mobile globe stays in place from the Home transition through the first
     await route.continue();
   });
   const stage = page.locator('.astrid-vision-planet .planet-stage');
+  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  const trace = await watchPlanetReveal(page);
   const initial = await (async () => {
     try {
-      await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
       await page.locator('.astrid-beta').first().tap();
-      await expect(stage.locator('.planet-denoise[data-preview] canvas')).toBeVisible();
+      await expect(stage.locator('.planet-denoise[data-preview] > canvas')).toBeVisible();
       await expect(stage.locator('.planet-denoise img')).toHaveCount(0);
+      // Hold the mesh beyond the old preview deadline. Grain can move, but
+      // the detail sequence must still be available when the GPU is ready.
+      await expect.poll(() => stage.locator('.planet-grain').evaluate(node =>
+        Number(node.getAnimations()[0]?.currentTime))).toBeGreaterThan(1200);
+      expect(await trace.jsonValue()).toEqual([[44]]);
       return await stage.boundingBox();
     } finally { release(); }
   })();
   await expectGlobePixels(page);
+  expectDenoise((await trace.jsonValue())[0]);
   await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:05');
   expect(await stage.boundingBox()).toEqual(initial);
   expect(await page.evaluate(() => scrollY)).toBe(0);

@@ -31,15 +31,6 @@ const ao=new T.WebGLRenderTarget(1,1,{format:T.RGFormat,type:T.HalfFloatType,dep
  minFilter:T.NearestFilter,magFilter:T.NearestFilter})
 const pass=new T.Scene(),flat=new T.OrthographicCamera(-1,1,1,-1,0,1)
 const halo=lightScatter()
-// Only a hosted embed has a poster to hand off (standalone bakes stay sharp).
-const uDenoise={value:embed&&parent!==window&&!matchMedia('(prefers-reduced-motion: reduce)').matches?1:0}
-const columns=[104,130,165,215,285,380,520,720,0]
-const gridCols={value:columns[0]},uDenoiseStep={value:30}
-let denoiseFrame=null,denoiseElapsed=0
-export function finishDenoise(){
- if(!uDenoise.value||denoiseFrame!==null)return
- denoiseFrame=performance.now()
-}
 const depth={zbuf:{value:target.depthTexture},res:{value:new T.Vector2()},focal:{value:1}}
 const vertexShader='void main(){gl_Position=vec4(position.xy,0.,1.);}'
 const depthGLSL=`
@@ -82,13 +73,12 @@ const occlusion=new T.ShaderMaterial({
  }`
 })
 const post=new T.ShaderMaterial({
- uniforms:{...depth,aoMap:{value:ao.texture},uDenoise,uDenoiseStep,gridCols,twilight:{value:new T.Vector2()},bloomNear:halo.near,bloomWide:halo.wide,clock:{value:0},azimuth:{value:0},meteorTime:{value:-100},img:{value:target.texture},day:{value:1},zoomF:{value:1}},
+ uniforms:{...depth,aoMap:{value:ao.texture},twilight:{value:new T.Vector2()},bloomNear:halo.near,bloomWide:halo.wide,clock:{value:0},azimuth:{value:0},meteorTime:{value:-100},img:{value:target.texture},day:{value:1},zoomF:{value:1}},
  vertexShader,
  fragmentShader:`
  ${depthGLSL}
  uniform sampler2D img,aoMap;
- uniform float day,uDenoise,gridCols;
- uniform int uDenoiseStep;
+ uniform float day;
  ${meteorShader}
  ${atmosphereGLSL}
  float bilateralAO(vec2 uv,float z){
@@ -110,24 +100,8 @@ const post=new T.ShaderMaterial({
   float w=clamp((frac-.97)*.5,.015,.32);
   return smoothstep(0.,w,uv.x)*smoothstep(1.,1.-w,uv.x)*smoothstep(0.,w,uv.y)*smoothstep(1.,1.-w,uv.y);
  }
- // Same unsigned cell hash, channel order and top-left origin as gradePoster.
- vec3 blockNoise(uvec2 cell){
-  uint h=cell.x+1024u*cell.y+1048576u*uint(uDenoiseStep);
-  h=(h^(h>>16u))*0x7feb352du;
-  h=(h^(h>>15u))*0x846ca68bu;
-  h^=h>>16u;
-  return vec3(uvec3(h,h>>8u,h>>16u)&255u)/255.-.5;
- }
  void main(){
   vec2 uv=gl_FragCoord.xy/res;
-  vec2 cell=vec2(0.);
-  if(uDenoise>.001){
-   // Canvas backing dimensions are integral; match the 9:8 stage, not DPR.
-   vec2 grid=vec2(gridCols,round(gridCols*8./9.));
-   cell=floor(vec2(uv.x,1.-uv.y)*grid);
-   uv=(cell+.5)/grid;
-   uv.y=1.-uv.y;
-  }
   vec4 col=texture2D(img,uv);
   vec3 bloom=radiance(uv);
   if(col.a<.01){
@@ -148,13 +122,7 @@ const post=new T.ShaderMaterial({
   rgb=mix(vec3(dot(rgb,vec3(.279,.623,.098))),rgb,mix(1.082,1.046,day));
   gl_FragColor=vec4(max(rgb,vec3(0.)),col.a);
   #include <colorspace_fragment>
-  if(uDenoise>.001){
-   if(col.a>.04){
-    vec3 n=blockNoise(uvec2(cell))*(.48*uDenoise);
-    gl_FragColor.rgb+=(vec3(n.y*22.,0.,n.z*26.)+n.x*42.)/255.;
-    gl_FragColor.a+=n.x*min(col.a,1.-col.a)*.7;
-   }
-  }else gl_FragColor.rgb+=(rnd(gl_FragCoord.yx)-.5)*.018;
+  gl_FragColor.rgb+=(rnd(gl_FragCoord.yx)-.5)*.018;
   gl_FragColor.rgb*=gl_FragColor.a;
   gl_FragColor*=edgeFade(uv);
  }`
@@ -283,16 +251,6 @@ export function render(a,elev,zoom,light,t,aim,now,resumed,done,first){
   dirty=true
   return false
  }
- if(denoiseFrame!==null){
-  // Never count background time or skip a grid after a long GPU frame.
-  if(!resumed)denoiseElapsed+=Math.min(60,Math.max(0,now-denoiseFrame))
-  denoiseFrame=now
-  const step=Math.min(20,Math.floor(denoiseElapsed/30))
-  uDenoiseStep.value=30+step
-  uDenoise.value=1-step/20
-  gridCols.value=columns[Math.floor(step*(columns.length-1)/20)]
-  if(!uDenoise.value)denoiseFrame=null
- }
  const scale=Math.min(devicePixelRatio||1,2,(embed?4800:3200)/Math.max(cw,ch))
  if(w!==cw||h!==ch||scale!==perf.dpr){
   w=cw;h=ch;perf.dpr=scale;mirrorDue=true
@@ -321,7 +279,7 @@ export function render(a,elev,zoom,light,t,aim,now,resumed,done,first){
  updateLights()
  // Render targets store device pixels, so Three restores the main clip after
  // its unscissored shadow pass. A resting frame must survive future scrolling.
- target.scissorTest=ao.scissorTest=!!frame&&!done
+ target.scissorTest=ao.scissorTest=!!frame&&!done&&!first
  if(target.scissorTest){
   clip(screen,1,0)
   clip(ao.scissor,scale/2,2)

@@ -126,7 +126,21 @@
   height: 100%;
   image-rendering: pixelated;
 }
-.astrid-vision-planet[data-live] :is(iframe, .planet-mobile) { pointer-events: auto; }
+.planet-grain-mix {
+  position: absolute;
+  inset: 0;
+  opacity: var(--grain, 1);
+}
+.planet-grain {
+  animation: planet-grain 430ms steps(5) alternate 20 both;
+}
+@keyframes planet-grain {
+  from { opacity: 0; }
+  to { opacity: .68; }
+}
+.astrid-vision-planet[data-live] .planet-stage:not(:has(.planet-denoise)) > :is(iframe, .planet-mobile) {
+  pointer-events: auto;
+}
 .planet-mobile {
   cursor: grab;
   -webkit-touch-callout: none;

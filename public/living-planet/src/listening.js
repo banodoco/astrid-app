@@ -3,12 +3,12 @@ import {breakLength,listeningPose} from './listeningTime.js'
 
 // The screen runs first in the scene tick. Every joint, light and note reads
 // this same pose, including when a hidden tab or the host pauses the planet.
-const lengths=[80,80,74],fps=8
+const lengths=[150,150,138],fps=15
 const idle=listeningPose(0,0)
 export const studio={facing:true,...idle}
 
-// Keep the unmodified portrait frame in a watch channel. Draw the chrome
-// once, then replace only the player at the frame rate of the small reel.
+// Upload the watch channel once. The reel is a single texture too, so a
+// new frame changes only a uniform, with no canvas redraw or texture upload.
 function channel(){
  const canvas=document.createElement('canvas')
  canvas.width=480;canvas.height=324
@@ -63,30 +63,51 @@ function channel(){
  label('#  showcase',179,23,15)
  dot(violet,395,17,11);label('M',389,22,13,'white')
  label('melih',413,22,14)
- const texture=new T.CanvasTexture(canvas)
- texture.colorSpace=T.SRGBColorSpace
- // A tiny second surface bleeds the actual frame colours into its gutters.
- const wash=document.createElement('canvas')
- wash.width=6;wash.height=10
- const w=wash.getContext('2d',{willReadFrequently:true})
- return {texture,paint(image,frame,count){
-  const index=Math.max(0,frame)
-  const width=image.naturalWidth/10,height=image.naturalHeight/8
-  const x=index%10*width,y=Math.floor(index/10)*height
-  w.drawImage(image,x,y,width,height,0,0,6,10)
-  rect('#090912',165,34,315,290)
-  c.globalAlpha=.38;c.drawImage(wash,165,34,315,290);c.globalAlpha=1
-  c.drawImage(image,x,y,width,height,241,34,162,288)
-  rect('#9699bb',174,316,295,3)
-  if(frame<0){
-   dot('#121320ce',322,174,25)
-   c.fillStyle='#fff'
-   c.beginPath();c.moveTo(316,162);c.lineTo(334,174);c.lineTo(316,186);c.fill()
-  }
-  const played=295*(frame+1)/count
-  rect(violet,174,316,played,3);dot('#eff0ff',174+played,317,3.8)
-  texture.needsUpdate=true
- }}
+ const chrome=new T.CanvasTexture(canvas),reel=new T.Texture()
+ chrome.colorSpace=reel.colorSpace=T.SRGBColorSpace
+ reel.generateMipmaps=false
+ reel.minFilter=T.LinearFilter
+ return new T.ShaderMaterial({
+  uniforms:{chromeMap:{value:chrome},reel:{value:reel},frame:{value:-1},played:{value:0}},
+  vertexShader:`
+   varying vec2 st;
+   void main(){
+    st=uv;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+   }`,
+  fragmentShader:`
+   varying vec2 st;
+   uniform sampler2D chromeMap,reel;
+   uniform float frame,played;
+   // Pixel coordinates on the original 480 x 324 design. Stay half a
+   // source pixel inside the atlas cell, even at the edge of a shot.
+   vec3 portrait(vec2 uv){
+    float i=max(0.,frame);
+    vec2 cell=vec2(mod(i,10.),floor(i/10.));
+    vec2 inset=.5/vec2(36.,64.);
+    vec2 p=(cell+clamp(uv,inset,1.-inset))/vec2(10.,15.);
+    return texture2D(reel,vec2(p.x,1.-p.y)).rgb;
+   }
+   void main(){
+    vec2 p=vec2(st.x,1.-st.y)*vec2(480.,324.);
+    vec3 rgb=texture2D(chromeMap,st).rgb;
+    if(p.x>=165. && p.y>=34.){
+     vec2 uv=(p-vec2(241.,34.))/vec2(162.,288.);
+     if(uv.x>=0. && uv.x<=1.)rgb=portrait(uv);
+     else rgb=.16*portrait((floor((p-vec2(165.,34.))/vec2(52.5,29.))+.5)/vec2(6.,10.))+.004;
+     if(frame<0.){
+      vec2 d=p-vec2(322.,174.);
+      if(length(d)<25.)rgb=rgb*.17+.008;
+      if(d.x>=-6. && abs(d.y)<(12.-d.x)*.66)rgb=vec3(1.);
+     }
+     if(p.y>316. && p.y<319. && p.x>=174. && p.x<469.)
+      rgb=p.x<174.+295.*played?vec3(.13,.17,.96):vec3(.30,.32,.5);
+     if(distance(p,vec2(174.+295.*played,317.))<3.8)rgb=vec3(.87,.88,1.);
+    }
+    gl_FragColor=vec4(rgb,1.);
+    #include <colorspace_fragment>
+   }`
+ })
 }
 
 // A single, low-priority local sheet per visit. Never start mid-clip if
@@ -94,13 +115,16 @@ function channel(){
 export function watchChannel(panel,display){
  const app=G(panel,0,0,.05)
  app.name='studio-watch-channel';app.userData.live=true;app.visible=false
- let player,image,ready=false,part=0,previous=null,start=null,attempt=-1
+ const player=channel()
+ app.add(new T.Mesh(new T.PlaneGeometry(.854,.578),player))
+ const {reel,frame,played}=player.uniforms
+ let image,ready=false,part=0,start=null,attempt=-1
  function load(cycle){
   image=new Image()
   image.decoding='async';image.fetchPriority='low'
   image.onload=()=>{ready=true}
   image.onerror=()=>{attempt=cycle;image=null}
-  image.src='melih-'+part+'.webp'
+  image.src='melih-'+part+'.webp?v=2'
  }
  return (t,{cycle,remaining,u},drawing)=>{
   const frames=lengths[part],duration=frames/fps
@@ -108,11 +132,8 @@ export function watchChannel(panel,display){
    if(!studio.facing||t<.25||attempt===cycle||remaining<breakLength(duration)+.75)return
    if(!image)load(cycle)
    if(!ready||drawing<4.8||u<1.32)return
-   if(!player){
-    player=channel()
-    const plane=new T.Mesh(new T.PlaneGeometry(.854,.578),new T.MeshBasicMaterial({map:player.texture}))
-    app.add(plane)
-   }
+   reel.value.image=image
+   reel.value.needsUpdate=true
    start=t;attempt=cycle
   }
   const age=t-start
@@ -120,12 +141,12 @@ export function watchChannel(panel,display){
    Object.assign(studio,idle)
    app.visible=false;display.visible=true
    part=(part+1)%lengths.length
-   start=null;image=null;ready=false;previous=null
+   start=null;image=null;ready=false
    return
   }
   Object.assign(studio,listeningPose(age,duration))
-  const frame=studio.play<0?-1:Math.min(frames-1,Math.floor(studio.play*fps))
-  if(frame!==previous){player.paint(image,frame,frames);previous=frame}
+  frame.value=studio.play<0?-1:Math.min(frames-1,Math.floor(studio.play*fps))
+  played.value=(frame.value+1)/frames
   // The new app springs out of the lower left of the *same* display.
   app.position.set(-.34*(1-studio.open),.006-.22*(1-studio.open),.051)
   app.scale.setScalar(studio.open)
@@ -160,13 +181,11 @@ function note(color,pair){
 export function earcupNotes(seat){
  const group=G(seat)
  group.name='artist-notes';group.userData.live=true;group.visible=false
+ group.add(note('#ffda71',true),note('#89edff',false),note('#ffa6d8',false),note('#ffda71',true))
  // Let each note float free of the nodding head after it leaves a cup.
  tick.push(()=>{
   group.visible=studio.notes
   if(!group.visible)return
-  if(!group.children.length){
-   group.add(note('#ffda71',true),note('#89edff',false),note('#ffa6d8',false),note('#ffda71',true))
-  }
   group.children.forEach((sprite,i)=>{
    const age=((studio.beats-i)%4)/1.78
    sprite.visible=studio.beats>=4+i&&age<1

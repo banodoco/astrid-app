@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { gridRows, handoffCols, previewProgress, projectPlanet } from './planetPreview';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { gridRows, handoffCols, previewFrame, previewProgress, previewSteps, projectPlanet } from './planetPreview';
+import { afterFirstDraw } from '../../../../public/living-planet/src/firstFrame.js';
 
 function silhouette(hour: number, compact: boolean) {
   const width = handoffCols, height = gridRows(width);
@@ -32,15 +33,54 @@ describe('Vision loading surface', () => {
     expect(balloonCenter(4, true)).toBeCloseTo(balloonCenter(16, true), 2);
   });
 
-  it('accelerates on readiness without consuming blocked time or restarting', () => {
-    const partial = previewProgress(.25, 16, false);
-    expect(partial).toBeGreaterThan(.25);
-    expect(previewProgress(partial, 16, true)).toBeGreaterThan(previewProgress(partial, 16, false));
-    expect(previewProgress(partial, 5000, true)).toBeLessThan(partial + .15);
-    expect(previewProgress(partial, -5, false)).toBe(partial);
-    let quick = 0;
-    for (let frame = 0; frame < 20; frame++) quick = previewProgress(quick, 16, true);
-    expect(quick).toBe(1);
-    expect(previewProgress(quick, 16, false)).toBe(1);
+  it.each([16, 33, 100])('resolves once at %i ms per frame, even after a blocked frame', delta => {
+    let progress = 0;
+    const steps = new Set<number>();
+    for (let frame = 0; frame < 45 && progress < 1; frame++) {
+      const previous = previewFrame(progress);
+      progress = previewProgress(progress, frame === 3 ? 400 : delta);
+      const next = previewFrame(progress);
+      expect(next.step).toBeGreaterThanOrEqual(previous.step);
+      expect(next.step - previous.step).toBeLessThanOrEqual(2);
+      expect(next.grain).toBeLessThanOrEqual(previous.grain);
+      expect(next.live).toBeGreaterThanOrEqual(previous.live);
+      expect(next.preview).toBeLessThanOrEqual(previous.preview);
+      expect(next.preview + next.live).toBeGreaterThanOrEqual(1);
+      steps.add(next.step);
+    }
+    expect(steps.size).toBeGreaterThanOrEqual(9);
+    expect(previewFrame(progress)).toEqual({ step: previewSteps, live: 1, preview: 0, grain: 0 });
+    expect(previewProgress(0, -100)).toBe(0);
+    expect(previewProgress(1, delta)).toBe(1);
+  });
+});
+
+describe('first GPU frame', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('waits without blocking and ignores a retired frame', () => {
+    let frame = () => {};
+    vi.stubGlobal('requestAnimationFrame', (tick: () => void) => { frame = tick; return 1; });
+    vi.stubGlobal('cancelAnimationFrame', () => { frame = () => {}; });
+    const ready = vi.fn();
+    const gl = {
+      TIMEOUT_EXPIRED: 1, isContextLost: () => false,
+      fenceSync: () => ({}), flush: vi.fn(), deleteSync: vi.fn(),
+      clientWaitSync: vi.fn().mockReturnValue(1),
+    };
+    const cancel = afterFirstDraw(gl, ready);
+    frame();
+    expect(gl.clientWaitSync).toHaveBeenCalledWith(expect.anything(), 0, 0);
+    cancel();
+    frame();
+    expect(ready).not.toHaveBeenCalled();
+    afterFirstDraw(gl, ready);
+    for (let i = 0; i < 80; i++) frame();
+    expect(ready).not.toHaveBeenCalled();
+    gl.clientWaitSync.mockReturnValue(2);
+    frame();
+    frame();
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(gl.deleteSync).toHaveBeenCalledTimes(2);
   });
 });

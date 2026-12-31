@@ -39,7 +39,7 @@ function frameSrc({ hours, times }: PlanetTime): string {
   const hour = wrapHours(hours);
   const params = new URLSearchParams({ angle: String(planetAngle(hour)), zoom: planetCamera.zoom.toFixed(2), hour: String(hour) });
   for (const [key, value] of Object.entries(planetSun(times))) params.set(key, String(value));
-  return `living-planet/index.html?embed&${params}&v=30`;
+  return `living-planet/index.html?embed&${params}&v=31`;
 }
 
 export function initPlanetEngine(
@@ -60,6 +60,12 @@ export function initPlanetEngine(
   const lost = () => {
     if (!disposed) callbacks.onLost();
   };
+  // The draw can precede iframe load or arrive while a route is hidden.
+  // Read the durable state of the current document at every boundary.
+  function reconcileReady() {
+    if (!disposed && !paused && current === frame.contentDocument &&
+      current?.documentElement.hasAttribute('data-drawn')) callbacks.onReady();
+  }
   function detach() {
     current?.removeEventListener('webglcontextlost', lost, true);
     current?.defaultView?.removeEventListener('pagehide', lost);
@@ -78,6 +84,7 @@ export function initPlanetEngine(
     lastSun = initial.times;
     api.setTimeOfDay(latest);
     sendPause();
+    reconcileReady();
   }
   frame.addEventListener('load', loaded);
 
@@ -94,9 +101,7 @@ export function initPlanetEngine(
     }
     if (data?.type === 'living-planet:ready') {
       // A WindowProxy survives a reload; ignore queued replies from a retired document.
-      if (!paused && current === frame.contentDocument && current?.documentElement.hasAttribute('data-drawn')) {
-        callbacks.onReady();
-      }
+      reconcileReady();
       return;
     }
     if (!paused && data?.type === 'living-planet:studio' && current === frame.contentDocument) {
@@ -130,6 +135,7 @@ export function initPlanetEngine(
       if (disposed || paused === value) return;
       paused = value;
       sendPause();
+      if (!paused) reconcileReady();
     },
     dispose: () => {
       if (disposed) return;

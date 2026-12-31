@@ -1,11 +1,11 @@
 import { planetAngle, planetCamera } from './planetTime';
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { VisionDialog } from '../VisionDialog';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
-import { createPreview, gradePoster, gridRows, previewProgress, previewSteps } from './planetPreview';
+import { createPreview, gradePoster, gridRows, previewFrame, previewProgress, previewSteps } from './planetPreview';
 import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
@@ -99,26 +99,21 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     }
   };
 
-  const [previewReady, setPreviewReady] = useState(false);
-  const readyRef = useRef(rendered);
-  useLayoutEffect(() => {
-    readyRef.current = rendered;
-  }, [rendered]);
+  const paint = useMemo(() => createPreview(!canRender ? 'still' : compact ? 'compact' : 'desktop'),
+    [canRender, compact]);
+  const progress = useRef(0);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
     const canvas = stack?.querySelector('canvas');
-    setPreviewReady(false);
+    const grain = stack?.querySelector<HTMLCanvasElement>('.planet-grain');
     if (!active || !inView || finished || !stack || !canvas) return;
 
     let disposed = false;
-    let frame = 0;
-    let previous: number | undefined;
-    let progress = reduced ? 1 : 0;
     let sky = session.getSnapshot();
-    const paint = createPreview(!canRender ? 'still' : compact ? 'compact' : 'desktop');
+    if (!rendered) progress.current = 0;
     const draw = () => {
-      if (!canRender && poster && progress === 1) {
+      if (!canRender && poster) {
         const pen = canvas.getContext('2d', { willReadFrequently: true });
         if (!pen) return;
         canvas.width = poster.width;
@@ -128,12 +123,16 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         gradePoster(image, sky, 0, 30);
         pen.putImageData(image, 0, 0);
         stack.dataset.armed = '';
-      } else if (!paint(canvas, sky, Math.floor(progress * previewSteps))) return;
+      } else {
+        const step = reduced || !canRender ? previewSteps : previewFrame(progress.current).step;
+        if (!paint(canvas, sky, step)) return;
+        // Two tiny exposures of one pose. Only their mix changes while the
+        // main thread is building the scene or waiting for the first draw.
+        if (grain) paint(grain, sky, 0, 47);
+      }
       stack.dataset.painted = '';
     };
 
-    // Seed the incoming snapshot synchronously. A page transition can hold
-    // this frame for its entire lifetime, so start the clock after it clears.
     draw();
     const unsubscribe = session.subscribe(() => {
       const next = session.getSnapshot();
@@ -142,59 +141,55 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       sky = next;
       draw();
     });
-
-    const tick = (now: number) => {
-      const elapsed = previous === undefined ? 0 : now - previous;
-      previous = now;
-      const next = previewProgress(progress, elapsed, readyRef.current);
-      const changed = Math.floor(next * previewSteps) !== Math.floor(progress * previewSteps);
-      progress = next;
-      if (changed) draw();
-      if (progress < 1) frame = requestAnimationFrame(tick);
-      else if (canRender) setPreviewReady(true);
-    };
-    if (!transitionLive) {
-      if (reduced) setPreviewReady(canRender);
-      else frame = requestAnimationFrame(tick);
-    }
     const image = stack.querySelector('img');
     if (!canRender && !poster && image) void decodePoster(image).then(() => {
-      if (!disposed && progress === 1) draw();
+      if (!disposed) draw();
     }, () => {
       // A failed still leaves the inlined surface in place.
     });
     return () => {
       disposed = true;
       unsubscribe();
-      cancelAnimationFrame(frame);
     };
-  }, [active, inView, canRender, finished, compact, reduced, session, transitionLive]);
+  }, [active, inView, canRender, finished, paint, reduced, rendered, session]);
 
-  // These two independent signals can arrive in either order. The clock
-  // stops at the handoff grid on slow connections. On a warm start the
-  // renderer holds its first frame until the same grid has actually drawn.
   useLayoutEffect(() => {
     const stack = stackRef.current;
-    const scene = stageRef.current?.querySelector('iframe, .planet-mobile');
-    if (!active || !inView || transitionLive || !previewReady || !engine || !rendered || !stack || !scene) return;
+    const canvas = stack?.querySelector('canvas');
+    const scene = stageRef.current?.querySelector<HTMLElement>('iframe, .planet-mobile');
+    if (!active || !inView || transitionLive || finished || !rendered || !engine || !stack || !scene || !canvas) return;
     const complete = () => {
       engine.finishDenoise();
       setFinished(true);
     };
     if (reduced) { complete(); return; }
-    // Keep a full silhouette while swapping films. Compositor timing avoids
-    // prolonging the blend on devices that can only draw a few 3D frames/s.
-    const reveal = scene.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, fill: 'both' });
-    const fade = stack.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: 190, easing: 'ease-in-out', fill: 'both',
-    });
-    fade.onfinish = complete;
-    return () => {
-      fade.onfinish = null;
-      fade.cancel();
-      reveal.cancel();
+
+    let previous: number | undefined;
+    let lastStep = previewFrame(progress.current).step;
+    let frame = 0;
+    const tick = (now: number) => {
+      const elapsed = previous === undefined ? 0 : now - previous;
+      previous = now;
+      progress.current = previewProgress(progress.current, elapsed);
+      const { step, live, preview, grain } = previewFrame(progress.current);
+      if (step !== lastStep) {
+        paint(canvas, session.getSnapshot(), step);
+        lastStep = step;
+      }
+      stack.style.setProperty('--grain', String(grain));
+      scene.style.opacity = String(live);
+      stack.style.opacity = String(preview);
+      if (progress.current < 1) frame = requestAnimationFrame(tick);
+      else complete();
     };
-  }, [active, inView, transitionLive, previewReady, engine, rendered, reduced]);
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      scene.style.removeProperty('opacity');
+      stack.style.removeProperty('opacity');
+      stack.style.removeProperty('--grain');
+    };
+  }, [active, inView, transitionLive, finished, engine, rendered, reduced, session, paint]);
 
   useLayoutEffect(() => {
     const field = stageRef.current?.parentElement;
@@ -268,13 +263,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   useLayoutEffect(() => {
     engine?.setPaused(!active || !inView || transitionLive || watching);
     if (!active && watching) setWatching(false);
-    // The compact canvas preserves its last frame. Keep that exact view for
-    // scroll-back, modal dismissal and the next Home-to-Vision transition.
-    if (!compact && (!active || !inView)) {
-      setRendered(false);
-      setFinished(false);
-    }
-  }, [active, inView, transitionLive, engine, compact, watching]);
+  }, [active, inView, transitionLive, engine, watching]);
 
   useEffect(() => {
     if (!engine || !active || !inView) return;
@@ -293,6 +282,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         {(!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true"
           data-preview={canRender || undefined}>
             <canvas />
+            {canRender && !reduced && <div className="planet-grain-mix"><canvas className="planet-grain" /></div>}
             {!poster && !canRender && <img src={livingPlanetPoster} decoding="async" alt="" />}
           </div>}
       </div>
@@ -300,7 +290,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         <VisionDialog className="astrid-studio" identity="studio" title="A break with Melih"
           eyebrow="banodoco · #showcase" onClose={() => setWatching(false)}>
           <video controls playsInline muted autoPlay={!reduced}
-            poster={studioAssets + 'studio.webp'} src={studioAssets + 'banodoco.mp4?v=2'}
+            poster={studioAssets + 'studio.webp'} src={studioAssets + 'banodoco.mp4?v=3'}
             aria-label="The artist takes a break from ComfyUI to watch Melih’s neon drawings in banodoco, nodding along in headphones." />
         </VisionDialog>
       )}

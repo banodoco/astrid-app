@@ -13,7 +13,8 @@ import {targetAt,warmPicking} from './picking.js'
 import {clockMenu,lightAt,hhmm,minuteOfDay} from './daylight.js'
 import {discovery} from './guide.js'
 import {diagnostics} from './readout.js'
-import {renderer,render,camera,finishDenoise,prepareScreen,prepareWorld} from './renderer.js'
+import {renderer,render,camera,prepareScreen,prepareWorld} from './renderer.js'
+import {afterFirstDraw} from './firstFrame.js'
 
 const $=s=>document.querySelector(s),canvas=$('#world'),rad=Math.PI/180,level=.285
 const icons={
@@ -38,6 +39,7 @@ let hostVisible=true,userDriven=false
 // Preserve the opening pose and leave the main thread to the host until
 // its matching preview gives way. Input and resize can still request frames.
 let awaitingReveal=embed&&parent!==window&&!reduced
+let cancelFirstDraw
 if(embed){
  canvas.removeAttribute('aria-describedby')
  canvas.setAttribute('aria-label','Astrid living planet. Drag horizontally or use left and right arrows to turn through the day.')
@@ -197,7 +199,6 @@ addEventListener('message',e=>{
  }
  if(embed&&d?.type==='living-planet:denoise-finish'){
   awaitingReveal=false
-  finishDenoise()
   invalidate()
   return
  }
@@ -266,15 +267,18 @@ function resize(){for(let c of [sky,sparks]){c.width=innerWidth;c.height=innerHe
 window.addEventListener('resize',()=>{if(!embed)resize();invalidate()})
 function markLost(){
  if(!embed||parent===window)return
+ cancelFirstDraw?.()
+ awaitingReveal=!reduced
  delete document.documentElement.dataset.drawn
  parent.postMessage({type:'living-planet:lost'},location.origin)
 }
 function refreshVisibility(){
  const visible=hostVisible&&!document.hidden
  frames.visibility(visible)
- if(!visible){markLost();return}
- if(embed)delete document.documentElement.dataset.drawn
- if(!prepared||renderer.getContext().isContextLost())return
+ // The embedded canvas preserves its pixels. A dialog, scroll or tab
+ // switch is a pause, not a lost render context.
+ if(!visible){cancelFirstDraw?.();return}
+ if(!prepared||awaitingReveal||renderer.getContext().isContextLost())return
  // A queued animation frame can be later than the first composited frame.
  // Re-measure the host and repaint without advancing simulation time.
  try{loop(performance.now(),0,true)}catch(error){frames.visibility(false);failure(error)}
@@ -390,28 +394,35 @@ function loop(now,dt,resumed){
  }
  const first=embed&&!notice.hidden
  if(!render(angle*rad,tilt,(compare?1.061:.918)*zoom,light,t,aim,now,resumed,done,first)){
-  if(document.documentElement.hasAttribute('data-drawn'))markLost()
+  if(renderer.getContext().isContextLost())markLost()
   return embed&&hostVisible&&!document.hidden
  }
  notice.hidden=true
  if(embed&&parent!==window&&!document.documentElement.hasAttribute('data-drawn')){
-  document.documentElement.dataset.drawn=''
-  parent.postMessage({type:'living-planet:ready'},location.origin)
+  cancelFirstDraw?.()
+  cancelFirstDraw=afterFirstDraw(renderer.getContext(),()=>{
+   document.documentElement.dataset.drawn=''
+   parent.postMessage({type:'living-planet:ready'},location.origin)
+  })
  }
  guide?.paint(camera,now,!!selected||!!gestures.count||intro<1.33,done)
  if(!embed)updateHover()
  stats?.end(done)
  return !awaitingReveal&&(first||!done)
 }
-try{
- const screenReady=prepareScreen()
- district(92371,land)
- district(2215003590,rivers)
- district(1850040866,front)
- district(2201389431,forest)
- district(3736092064,finish)
- district(90286,trails)
- district(216335,nature)
+async function buildWorld(){
+ // Keep the seed order deterministic, but give input and the composited
+ // preview a turn between expensive districts on slower desktop CPUs.
+ let start=performance.now()
+ for(const [seed,build] of [[92371,land],[2215003590,rivers],[1850040866,front],
+  [2201389431,forest],[3736092064,finish],[90286,trails],[216335,nature]]){
+  district(seed,build)
+  if(embed&&performance.now()-start>10){
+   if(window.scheduler?.yield)await window.scheduler.yield()
+   else await new Promise(resolve=>setTimeout(resolve,0))
+   start=performance.now()
+  }
+ }
  lanterns()
  const worldReady=prepareWorld()
  if(!embed)warmPicking()
@@ -420,8 +431,11 @@ try{
   hideHint();invalidate()
  })
  if(!embed&&opts.has('compare'))match()
- Promise.all([screenReady,worldReady]).then(()=>{
-  prepared=true
-  frames.visibility(hostVisible&&!document.hidden)
- },failure)
-}catch(e){failure(e)}
+ return worldReady
+}
+async function startPlanet(){
+ await Promise.all([prepareScreen(),buildWorld()])
+ prepared=true
+ frames.visibility(hostVisible&&!document.hidden)
+}
+startPlanet().catch(failure)

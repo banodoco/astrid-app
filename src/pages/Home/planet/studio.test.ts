@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Group } from 'three';
+import { Group, type Mesh, type ShaderMaterial, type PlaneGeometry } from 'three';
 import { contacts } from '../../../../public/living-planet/src/gestures.js';
 import { studio, watchChannel } from '../../../../public/living-planet/src/listening.js';
 import { breakLength, listeningPose } from '../../../../public/living-planet/src/listeningTime.js';
@@ -33,7 +33,7 @@ describe('the artist’s listening break', () => {
       onload = () => {};
       src = '';
       naturalWidth = 360;
-      naturalHeight = 512;
+      naturalHeight = 960;
       constructor() { images.push(this); }
     });
     const drawImage = vi.fn();
@@ -51,20 +51,27 @@ describe('the artist’s listening break', () => {
     studio.facing = true;
     tick(3);
     tick(5);
-    expect(images.map(image => image.src)).toEqual(['melih-0.webp']);
+    expect(images.map(image => image.src)).toEqual(['melih-0.webp?v=2']);
     expect(display.visible).toBe(true);
     expect(studio.groove).toBe(0);
     images[0].onload();
     tick(6);
-    expect(drawImage.mock.calls[0].slice(0, 5)).toEqual([images[0], 0, 0, 36, 64]);
+    const screen = panel.getObjectByName('studio-watch-channel')?.children[0] as Mesh<PlaneGeometry, ShaderMaterial>;
+    const { frame, reel } = screen.material.uniforms;
+    const upload = reel.value.version;
+    expect(reel.value.image).toBe(images[0]);
+    expect(frame.value).toBe(-1);
     tick(7.41);
-    expect(drawImage).toHaveBeenCalledTimes(3);
+    expect(frame.value).toBe(-1);
     expect(display.visible).toBe(false);
     expect(studio.groove).toBe(0);
     tick(7.43);
-    expect(drawImage).toHaveBeenCalledTimes(6);
+    expect(frame.value).toBe(0);
     tick(11.42);
     expect(studio.groove).toBeCloseTo(1);
+    expect(frame.value).toBe(60);
+    expect(reel.value.version).toBe(upload);
+    expect(drawImage).not.toHaveBeenCalled();
     const pulse = studio.pulse;
     tick(11.67);
     expect(studio.pulse * pulse).toBeLessThan(0);
@@ -75,7 +82,7 @@ describe('the artist’s listening break', () => {
     tick(33, 1, 11.7);
     expect(images).toHaveLength(1);
     tick(45, 2);
-    expect(images[1].src).toBe('melih-1.webp');
+    expect(images[1].src).toBe('melih-1.webp?v=2');
   });
 
   it('only offers the close-up on the open side of the cottage', () => {

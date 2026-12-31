@@ -1,5 +1,6 @@
 import { skyState } from '../publicAstridSkyRender';
 import { breakLength, listeningPose } from '../../../../public/living-planet/src/listeningTime.js';
+import { afterFirstDraw } from '../../../../public/living-planet/src/firstFrame.js';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
 import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './planetTime';
 
@@ -8,7 +9,7 @@ import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './
 // baked by scripts/astrid-landing/bake-mobile-planet.mjs. One draw call, no
 // iframe, float render targets, import map or in-browser mesh processing.
 const meshUrl = new URL('./mobile-planet.bin', import.meta.url).href;
-const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp?v=2`;
+const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp?v=3`;
 const vertexShader = `#version 300 es
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 groupAndSky;
@@ -71,8 +72,8 @@ void main() {
   vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
   if (groupId == 6.) {
     // The 48×32 cells include the ComfyUI view on either end of the break.
-    vec2 cell = vec2(mod(motion.w, 8.), floor(motion.w / 8.));
-    color = texture(monitor, (cell + clamp(light, .016, .984)) / 8.);
+    vec2 cell = vec2(mod(motion.w, 15.), floor(motion.w / 15.));
+    color = texture(monitor, (cell + clamp(light, .016, .984)) / vec2(15., 12.));
     return;
   }
   vec3 key = normalize(vec3(sun.x, sun.y, .46));
@@ -167,6 +168,7 @@ export function initMobilePlanet(
   let studioTime = 0;
   const request = new AbortController();
   let fence: WebGLSync | null = null;
+  let cancelFirstDraw: (() => void) | undefined;
   let scene: ReturnType<typeof prepare> | undefined;
   let mesh: ArrayBuffer | undefined;
   let { hours, times } = initial;
@@ -189,7 +191,7 @@ export function initMobilePlanet(
     frame = speed = pending = last = 0;
     if (fence) gl?.deleteSync(fence);
     fence = null;
-    drawn = false;
+    cancelFirstDraw?.();
     drag = null;
   }
   let requestedWidth = 0;
@@ -202,12 +204,16 @@ export function initMobilePlanet(
     if (!scene || !gl || paused || gl.isContextLost()) return;
     const dt = last ? Math.min((now - last) / 1000, .16) : 0;
     // Leave headroom for page scrolling and the sky on high-refresh phones.
-    if (revealed && last && !pending && !speed && dt < (animate ? .08 : .12)) { schedule(); return; }
+    const listening = animateStudio && studio && scene.screenReady &&
+      studioTime >= 3.6 && (studioTime - 3.6) % 31 < breakLength(10);
+    const interval = listening ? .032 : animate ? .08 : .12;
+    if (revealed && last && !pending && !speed && dt < interval) { schedule(); return; }
     // Keep at most one frame in flight. Otherwise a software GPU or a busy
     // WebKit compositor can strand page input while old frames stack up.
     if (fence) {
       if (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) { schedule(); return; }
       gl.deleteSync(fence);
+      fence = null;
     }
     last = now;
     if (animate && revealed) elapsed += dt;
@@ -252,7 +258,7 @@ export function initMobilePlanet(
     if (playing) studioTime += dt;
     const age = Math.max(0, studioTime - 3.6) % 31;
     const duration = breakLength(10);
-    const cell = age < duration ? Math.round(age * 63 / duration) : 0;
+    const cell = age < duration ? Math.round(age * 179 / duration) : 0;
     const { nod, notes: inRhythm } = listeningPose(age, 10);
     const showNotes = !!playing && inRhythm;
     if (notes.hidden === showNotes) notes.hidden = !showNotes;
@@ -269,18 +275,22 @@ export function initMobilePlanet(
     gl.uniform4f(scene.motion, elapsed, orbit, nod, cell);
     gl.uniform4f(scene.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
     gl.drawElements(gl.TRIANGLES, scene.indices, gl.UNSIGNED_SHORT, 0);
-    fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
+    if (!drawn) {
+      if (gl.getError() !== gl.NO_ERROR) { onUnavailable(); return; }
+      cancelFirstDraw?.();
+      cancelFirstDraw = afterFirstDraw(gl, () => {
+        drawn = true;
+        callbacks.onReady();
+      });
+    } else {
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    }
     const minute = Math.round(hours * 60) % 1440;
     const label = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
     if (canvas.getAttribute('aria-valuetext') !== label) {
       canvas.setAttribute('aria-valuenow', String(minute / 60));
       canvas.setAttribute('aria-valuetext', label);
-    }
-    if (!drawn) {
-      if (gl.getError() !== gl.NO_ERROR) { onUnavailable(); return; }
-      drawn = true;
-      callbacks.onReady();
     }
     if (animate && revealed || playing) schedule();
   }
@@ -365,6 +375,7 @@ export function initMobilePlanet(
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     stop();
+    drawn = revealed = false;
     scene = undefined;
     callbacks.onLost();
   }, { signal: request.signal });

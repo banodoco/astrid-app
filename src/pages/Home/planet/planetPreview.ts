@@ -2,7 +2,7 @@ import type { PublicAstridSkySceneSnapshot } from '../publicAstridSkySession';
 import { colors, density, surface } from './mobilePlanetPreview';
 import { planetAngle, planetCamera, planetFocalLength } from './planetTime';
 
-// The embed starts its shader on this same 9:8 grid, noise seed and amplitude.
+// The projected surface has the same 9:8 framing as the held WebGL frame.
 export const handoffCols = 104;
 export const gridRows = (cols: number) => Math.round(cols * 8 / 9);
 const radians = Math.PI / 180;
@@ -65,6 +65,7 @@ export function gradePoster({ data: pixels, width }: ImageData, { hours, darknes
   const greenGain = 1 - .13 * day + (compact ? .12 * darkness : 0);
   const blueGain = 1 - (compact ? .05 : .12) * day;
   const moonlight = view ? darkness * (compact ? 12 : 16) : 0;
+  const scale = 40 / width;
   for (let i = 0; i < pixels.length; i += 4) {
     const alpha = pixels[i + 3];
     if (!alpha) continue;
@@ -73,9 +74,11 @@ export function gradePoster({ data: pixels, width }: ImageData, { hours, darknes
     const ember = Math.max(0, Math.min(1, (r - 150) / 70, (r - b) / 90, (g - b) / 42));
     const shade = darkness * (1 - (view ? .66 : 1) * ember);
     const light = (r + 2 * g + b) / 1020;
-    // Match renderer.js blockNoise exactly, including the top-left cell origin.
+    // Anchor most grain to the same patch of terrain as the grid refines.
+    // The finer, moving component lives in the second exposure.
     const cell = i / 4;
-    let hash = cell % width + 1024 * Math.floor(cell / width) + 1048576 * step;
+    let hash = Math.floor(((cell % width) + .5) * scale) +
+      1024 * Math.floor((Math.floor(cell / width) + .5) * scale) + 1048576 * step;
     hash = Math.imul(hash ^ (hash >>> 16), 0x7feb352d);
     hash = Math.imul(hash ^ (hash >>> 15), 0x846ca68b);
     const rgb = alpha > .04 * 255 ? hash ^ (hash >>> 16) : 0;
@@ -90,14 +93,28 @@ export function gradePoster({ data: pixels, width }: ImageData, { hours, darknes
   }
 }
 
-// Advance in painted frames. Neither an iframe compiling shaders nor a slow
-// first frame after a snapshot should consume the rest of the reveal.
-export function previewProgress(progress: number, elapsed: number, ready: boolean) {
-  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / (ready ? 320 : 960));
-}
-
 export type PreviewView = 'compact' | 'desktop' | 'still';
 export const previewSteps = 18;
+
+// The wait has no deadline. Once a sharp frame is available, both the
+// spatial refinement and the blend advance on one visible, bounded clock.
+export function previewProgress(progress: number, elapsed: number) {
+  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / 500);
+}
+
+function ease(t: number) {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+}
+
+export function previewFrame(progress: number) {
+  return {
+    step: Math.min(previewSteps, Math.floor(previewSteps * progress / .76)),
+    live: ease((progress - .44) / .22),
+    preview: 1 - ease((progress - .55) / .45),
+    grain: 1 - ease(progress / .48),
+  };
+}
 
 /** One projection per pose. Sample that same texture as the grid resolves,
  * so thin features don't jump between depth samples on successive frames. */
@@ -107,7 +124,7 @@ export function createPreview(view: PreviewView) {
   film.height = gridRows(handoffCols);
   const source = film.getContext('2d', { willReadFrequently: true });
   let projectedHour: number | undefined;
-  return (canvas: HTMLCanvasElement, sky: PublicAstridSkySceneSnapshot, step: number) => {
+  return (canvas: HTMLCanvasElement, sky: PublicAstridSkySceneSnapshot, step: number, seed = 12) => {
     const pen = canvas.getContext('2d', { willReadFrequently: true });
     if (!source || !pen) return false;
     // The permanent non-WebGL illustration is locked to the 16:00 camera.
@@ -119,11 +136,11 @@ export function createPreview(view: PreviewView) {
       projectedHour = hour;
     }
     const progress = step / previewSteps;
-    canvas.width = Math.round(44 + (handoffCols - 44) * progress);
+    canvas.width = Math.round(44 * (handoffCols / 44) ** progress);
     canvas.height = gridRows(canvas.width);
     pen.drawImage(film, 0, 0, canvas.width, canvas.height);
     const image = pen.getImageData(0, 0, canvas.width, canvas.height);
-    gradePoster(image, sky, 1.8 - 1.32 * progress, 12 + step, view);
+    gradePoster(image, sky, 2 * (1 - progress) ** 1.35, seed, view);
     pen.putImageData(image, 0, 0);
     return true;
   };

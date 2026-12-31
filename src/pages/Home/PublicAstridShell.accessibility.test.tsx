@@ -165,6 +165,27 @@ describe('PublicAstridShell route announcements', () => {
     announcements.disconnect();
   });
 
+  it('keeps a single subtitle, focused switch and shared sentence in both modes', () => {
+    const { container } = render(<PublicAstridShell />);
+    const copy = container.querySelector<HTMLElement>('.astrid-hero-subtitle')!;
+    const tail = copy.querySelector('.astrid-subtitle-tail')!;
+    const phrase = within(copy).getByRole('button', { name: 'Switch to Agent' });
+    const summary = 'Generate and edit shots, then build and share your own tools.';
+    expect(copy).toHaveTextContent(`A video editor for open models, powered by a creative agent. ${summary}`);
+    expect(phrase.querySelector('em')).toHaveTextContent('creative agent');
+    phrase.focus();
+    fireEvent.click(phrase);
+    expect(copy).toHaveTextContent(`A creative agent for open models, built into a video editor. ${summary}`);
+    expect(phrase).toHaveAccessibleName('Switch to App');
+    expect(phrase.querySelector('em')).toHaveTextContent('video editor');
+    expect(phrase).toHaveFocus();
+    expect(copy.querySelector('.astrid-subtitle-tail')).toBe(tail);
+    fireEvent.click(phrase);
+    expect(phrase).toHaveFocus();
+    expect(phrase).toHaveAccessibleName('Switch to Agent');
+    expect(copy.querySelector('.astrid-subtitle-tail')).toBe(tail);
+  });
+
   it('announces each audience change only after its route motion settles', async () => {
     render(<PublicAstridShell />);
     expect(readRouteStatus()).toBe('App.');

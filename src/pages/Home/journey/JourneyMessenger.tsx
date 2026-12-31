@@ -614,6 +614,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
   }, [open, reading, d.active, d.section, agentSeen, onAgentRead, messages, unread]);
 
   function minimize() {
+    if (home) return conversation?.minimizeHero?.();
     choose(false);
     header.current?.focus({ preventScroll: true });
   }
@@ -646,7 +647,9 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
           data-visible={visible}
           aria-label="Astrid conversation"
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && open) {
+            // The same log is portalled into Agent. Its keyboard events
+            // still reach this owner rather than the hero's stage.
+            if (e.key === 'Escape' && !e.defaultPrevented && (home || open)) {
               e.preventDefault();
               minimize();
             }
@@ -688,8 +691,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
                       aria-expanded={home || open}
                       aria-controls="j-response"
                       onClick={() => {
-                        if (home) return conversation?.minimizeHero?.();
-                        if (open) return minimize();
+                        if (home || open) return minimize();
                         choose(true);
                       }}
                     >

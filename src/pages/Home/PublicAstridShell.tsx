@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { PixelDownIcon } from './PublicAstridPixelIcons';
+import { HeroSubtitle } from './PublicAstridHeroSubtitle';
 import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMotionClock, type PublicAstridMotionTiming } from './publicAstridMotion';
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
@@ -137,39 +138,6 @@ function drawnAt(element: Element, x: number, y: number) {
 
 function routeAnnouncement(state: ExperienceState): string {
   return state.audience === 'app' ? 'App.' : 'Agent.';
-}
-
-function HeroSubtitle({ audience, phone, onSwitch }: { audience: ExperienceState['audience']; phone: boolean; onSwitch: (audience: ExperienceState['audience']) => void }) {
-  const sentence = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    // When the dashed phrase was used from the keyboard, keep its
-    // counterpart reachable without moving focus out of the sentence.
-    const copy = sentence.current;
-    if (copy && copy.contains(document.activeElement)) {
-      copy.querySelector<HTMLButtonElement>('[data-active="true"] button')?.focus({ preventScroll: true });
-    }
-  }, [audience]);
-
-  return (
-    <div className={phone ? 'astrid-mobile-hero-subtitles' : undefined}>
-      <p className="astrid-hero-subtitle" ref={sentence}>
-        {(['app', 'agent'] as const).map((mode) => (
-          <span key={mode} className="astrid-subtitle-variant" data-active={audience === mode} aria-hidden={audience !== mode}>
-            {mode === 'app' ? 'An' : 'A'} <span className="astrid-subtitle-swap">
-              <button
-                type="button"
-                className="astrid-audience-phrase"
-                tabIndex={audience === mode ? undefined : -1}
-                onClick={() => onSwitch(mode === 'app' ? 'agent' : 'app')}
-                aria-label={mode === 'app' ? 'Switch to Agent' : 'Switch to App'}
-              >{mode === 'app' ? 'agent-powered' : 'video editing'}</button>
-              {mode === 'app' ? ' video editor' : ' agent'}
-            </span><span className="astrid-subtitle-tail"> for open models. Generate shots, edit with Astrid, and build your own tools</span>.
-          </span>
-        ))}
-      </p>
-    </div>
-  );
 }
 
 function sameExperience(left: ExperienceState, right: ExperienceState): boolean {
@@ -875,7 +843,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               </nav>
               <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
               <div className="astrid-hero-detail">
-                <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
+                <HeroSubtitle audience={state.audience} phone={environment.phone} reducedMotion={prefersReducedMotion} onSwitch={(audience) => updateState({ audience })} />
                 <div className="astrid-hero-actions">
                   {/* Opening a background tab should resume the editor without replaying the button entrance. */}
                   <PublicAstridHeroCta active={lifecycle === 'active'} />

@@ -13,7 +13,7 @@ function record(name: string, value: unknown) {
 async function chooseExperience(page: Page, mode: string) {
   const home = page.locator('.astrid-public-site');
   if ((await home.getAttribute('data-audience')) === mode) return;
-  await home.locator('.astrid-subtitle-variant[data-active="true"] button').tap();
+  await home.locator('.astrid-audience-phrase').tap();
 }
 
 test.describe('feedback follow-up mobile capability cards', () => {

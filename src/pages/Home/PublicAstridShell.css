@@ -160,6 +160,7 @@
   .astrid-audience-switch { display: none; }
 }
 .astrid-audience-phrase {
+  position: relative;
   margin: 0;
   padding: 0;
   border: 0;
@@ -168,16 +169,11 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
-  text-decoration-line: underline;
-  text-decoration-style: dashed;
-  text-decoration-color: rgba(237, 107, 35, .68);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  transition: color 420ms cubic-bezier(.22, .61, .36, 1), text-decoration-color 420ms cubic-bezier(.22, .61, .36, 1);
+  letter-spacing: inherit;
+  transition: color 160ms ease-out;
 }
 .astrid-audience-phrase:hover {
   color: #ed6b23;
-  text-decoration-color: #ed6b23;
 }
 .astrid-audience-phrase:focus-visible { outline: 2px solid #ed6b23; outline-offset: 3px; }
 
@@ -216,34 +212,31 @@
 }
 .astrid-hero-detail { max-width: 296px; }
 .astrid-hero-subtitle { max-width: 296px; margin: 0 0 22px; color: #33312c; font-size: 18px; line-height: 1.4; }
-.astrid-subtitle-swap { white-space: nowrap; }
-/* Roll a complete sentence with the labels above. A shared track keeps
-   the switch still when one version wraps a line earlier. */
-.astrid-hero-subtitle {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  overflow: clip;
-}
-.astrid-subtitle-variant[data-active] {
-  grid-area: 1 / 1;
+.astrid-subtitle-intro, .astrid-subtitle-tail {
   display: block;
-  translate: 0 0;
-  --astrid-sentence-roll: translate 420ms cubic-bezier(.44, 0, .2, 1);
-  transition: var(--astrid-sentence-roll);
+  text-wrap: balance;
 }
-.astrid-subtitle-variant[data-active="false"] {
-  translate: 0 100%;
-  pointer-events: none;
-  visibility: hidden;
-  transition: var(--astrid-sentence-roll), visibility 0s 420ms;
+/* Keep the comma as the natural break. Only a tablet with room for
+   both clauses places them side by side. */
+.astrid-subtitle-clause { display: block; }
+.astrid-subtitle-tail { margin-top: .25em; }
+.astrid-subtitle-shared,
+.astrid-subtitle-intro [data-pixels="subject"] {
+  display: inline-block;
 }
-.astrid-subtitle-variant:first-child[data-active="false"] {
-  translate: 0 -100%;
+.astrid-subtitle-intro [data-pixels] {
+  --subtitle-pixels: url('./subtitle-pixels.svg?inline');
+  mask-size: auto 900%;
+  mask-repeat: repeat-x;
 }
-.astrid-hero-subtitle .astrid-audience-phrase:focus-visible { outline-offset: 0; }
+.astrid-audience-phrase::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 .04em;
+  border-bottom: 1px dashed rgba(237, 107, 35, .78);
+}
+.astrid-audience-phrase em { font-style: italic; }
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
-  /* Use the font's natural spacing in the narrow desktop column. Inherited body
-     tracking otherwise pushes "built" off App's first line with 40px left unused. */
   .astrid-hero-subtitle { letter-spacing: normal; }
 }
 .astrid-hero-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; max-width: 296px; }
@@ -2166,7 +2159,6 @@
 }
 /* Keep the product name and the App / Agent shortcut on small screens. */
 @media (max-width: 640px) and (max-height: 600px) {
-  .astrid-mobile-hero-subtitles .astrid-subtitle-tail { display: none; }
   .astrid-hero-detail .astrid-mobile-hero-subtitles { margin: 3px 0 7px; }
   .astrid-hero-copy h1 { padding-bottom: 0; }
 }
@@ -2212,7 +2204,7 @@
   .astrid-callout-body,
   .astrid-callout-body-inner > *,
   .astrid-callout-connectors g,
-  .astrid-subtitle-variant,
+  .astrid-audience-phrase,
   .astrid-hero-cta > .astrid-button > * { transition: none !important; }
   .astrid-hero-emphasis,
   .astrid-mobile-hero-subtitles .astrid-audience-phrase { animation: none !important; }

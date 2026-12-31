@@ -358,7 +358,7 @@ test('a direct return from Vision brings the inline phone action back in reach w
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
-  const button = root.locator('.astrid-subtitle-variant[data-active="true"] .astrid-audience-phrase').first();
+  const button = root.locator('.astrid-audience-phrase');
   const result = await button.evaluate(async (control) => {
     const site = control.closest('main')!;
     const bar = control.closest('.astrid-hero-subtitle')!;
@@ -3616,6 +3616,39 @@ test('the last phone arrow releases into Vision and Back preserves the minimized
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
 });
 
+test('only the changing phrases dissolve, even when the audience switch is interrupted', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app');
+  const phrase = page.locator('.astrid-audience-phrase');
+  await expect(phrase).toBeVisible();
+  const interrupted = await phrase.evaluate(async (button: HTMLButtonElement) => {
+    const copy = button.closest('p')!;
+    const fragments = Array.from(copy.querySelectorAll('[data-pixels]'));
+    button.click();
+    await Promise.resolve();
+    const dissolving = fragments.map((part) => {
+      const player = part.getAnimations()[0];
+      if (!player) return false;
+      player.pause();
+      player.currentTime = Number(player.effect!.getTiming().duration) / 2;
+      return getComputedStyle(part).maskImage !== 'none';
+    });
+    const shared = copy.querySelector('.astrid-subtitle-tail')!.getAnimations({ subtree: true }).length;
+    button.click();
+    return { dissolving, shared };
+  });
+  expect(interrupted).toEqual({ dissolving: [true, true], shared: 0 });
+  await expect(phrase).toHaveAccessibleName('Switch to Agent');
+  await expect(phrase).toHaveText('creative agent');
+  await expect.poll(() => phrase.evaluate((button) => button.closest('p')!.getAnimations({ subtree: true }).length)).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await phrase.click();
+  await expect(phrase).toHaveText('video editor');
+  expect(await phrase.evaluate((button) => button.closest('p')!.getAnimations({ subtree: true }).length)).toBe(0);
+});
+
 test('the phone keeps the words, controls and keyboard focus together during a switch', async ({
   page,
   browserName,
@@ -3626,11 +3659,13 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
-  const phrase = page.locator('.astrid-subtitle-variant[data-active="true"] button');
+  const phrase = page.locator('.astrid-audience-phrase');
   const state = page.locator(main);
   const title = page.locator('.astrid-hero-subtitle');
   await expect(page.locator('.astrid-audience-switch')).toBeHidden();
   const before = await title.boundingBox();
+  const tail = title.locator('.astrid-subtitle-tail');
+  const initialTail = await tail.boundingBox();
   await phrase.focus();
   await page.keyboard.press('Enter');
   await expect(state).toHaveAttribute('data-audience', 'agent');
@@ -3639,7 +3674,7 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     const start = performance.now();
     while (performance.now() - start < 3000) {
       const article = document.querySelector<HTMLElement>('article[data-layout-moving]');
-      const sentence = document.querySelector('.astrid-subtitle-variant[data-active="true"]')!;
+      const sentence = document.querySelector('.astrid-subtitle-tail')!;
       const opacity = Number(getComputedStyle(sentence).opacity);
       const buttons = [...document.querySelectorAll('.astrid-callouts > article[data-compact]')].map(
         (card) => {
@@ -3683,12 +3718,14 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     ),
   ).toEqual([]);
   await expect(phrase).toBeFocused();
-  await expect(phrase).toHaveText('video editing');
+  await expect(phrase).toHaveText('video editor');
+  expect(await tail.boundingBox()).toEqual(initialTail);
   expect(await title.boundingBox()).toEqual(before);
   await page.keyboard.press('Space');
   await expect(state).toHaveAttribute('data-audience', 'app');
   await expect(phrase).toBeFocused();
-  await expect(phrase).toHaveText('agent-powered');
+  await expect(phrase).toHaveText('creative agent');
+  expect(await tail.boundingBox()).toEqual(initialTail);
   await expect(state).not.toHaveAttribute('data-phone-fold', '');
   await expect(page.locator('.astrid-callout-outgoing')).toHaveCount(0);
 
@@ -4058,10 +4095,9 @@ test.describe('phone toolbar', () => {
       };
     });
     const initial = await geometry();
-    // Both descriptions occupy one grid cell. Simulate the inactive
-    // description wrapping further on a device with different fonts.
+    // Simulate the shared description wrapping further with different fonts.
     const wrap = await page.addStyleTag({ content: `
-      .j-sheet .astrid-subtitle-variant[data-active="false"]::after {
+      .j-sheet .astrid-subtitle-tail::after {
         content: ""; display: block; height: 2lh;
       }
     ` });

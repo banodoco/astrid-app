@@ -3,6 +3,7 @@ import {
   createExtensionLifecycle,
   createExtensionLifecycleHost,
   createExtensionDiagnosticsService,
+  stampAdmittedLifecycleIdentity,
   LIFECYCLE_STATE_ORDER,
 } from '@/tools/video-editor/runtime/extensionLifecycle';
 import type {
@@ -3859,5 +3860,127 @@ describe('live effect replacement transaction', () => {
     host.synchronize([], context);
     expect(effects.resolve('live-transaction')).toBeUndefined();
     expect(commands.getSnapshot().getCommand('com.test.transaction.ping')).toBeUndefined();
+  });
+});
+
+describe('admitted lifecycle identity reconcile', () => {
+  const id = 'com.test.admitted';
+  const digestA = 'a'.repeat(64);
+  const digestB = 'b'.repeat(64);
+  const manifestDigest = 'c'.repeat(64);
+
+  /** A freshly imported module: always a new manifest object, as a re-import after a refresh produces. */
+  function admitted(executableDigest: string, behavior: { fail?: boolean; generation?: number } = {}) {
+    const events: string[] = [];
+    const extension = defineExtension({
+      manifest: { id: id as any, version: '1.0.0', label: 'Admitted', apiVersion: 1 } as any,
+      activate() {
+        events.push(`activate:${executableDigest}`);
+        if (behavior.fail) throw new Error('replacement refused');
+        return { dispose: () => { events.push(`dispose:${executableDigest}`); } };
+      },
+    });
+    stampAdmittedLifecycleIdentity(extension, {
+      extensionId: id, executableDigest, manifestDigest, hostAuthorityGeneration: behavior.generation ?? 0,
+    });
+    return { extension, events };
+  }
+  const context = (extension: AstridExtension) => makeCtx({
+    extension: { id: extension.manifest.id as any, version: '1.0.0', label: 'Admitted', manifest: extension.manifest },
+  });
+
+  it('does not dispose or activate anything when an unchanged admitted revision is re-imported (timer, focus, inventory change)', () => {
+    const host = createExtensionLifecycleHost();
+    const first = admitted(digestA);
+    host.synchronize([first.extension], context);
+    const running = host.lifecycles.get(id);
+    const key = host.getRecoveryKey(id);
+    const disposed = vi.fn();
+    host.onLifecycleDisposed(disposed);
+
+    for (let refresh = 0; refresh < 3; refresh++) {
+      const reimported = admitted(digestA);
+      expect(reimported.extension.manifest).not.toBe(first.extension.manifest);
+      host.synchronize([reimported.extension], context);
+      expect(reimported.events).toEqual([]);
+    }
+
+    expect(host.lifecycles.get(id)).toBe(running);
+    expect(running?.state).toBe('active');
+    expect(first.events).toEqual([`activate:${digestA}`]);
+    expect(disposed).not.toHaveBeenCalled();
+    expect(host.getRecoveryKey(id)).toBe(key);
+  });
+
+  it('replaces exactly once when the executable changes under an identical manifest', () => {
+    const host = createExtensionLifecycleHost();
+    const first = admitted(digestA);
+    host.synchronize([first.extension], context);
+    const second = admitted(digestB);
+    expect(JSON.stringify(second.extension.manifest)).toBe(JSON.stringify(first.extension.manifest));
+
+    host.synchronize([second.extension], context);
+    host.synchronize([admitted(digestB).extension], context);
+    host.synchronize([second.extension], context);
+
+    expect(first.events).toEqual([`activate:${digestA}`, `dispose:${digestA}`]);
+    expect(second.events).toEqual([`activate:${digestB}`]);
+    expect(host.lifecycles.get(id)?.extension).toBe(second.extension);
+    expect(host.getRecoveryKey(id)).toBe('2');
+  });
+
+  it('re-admits once when the host authority generation changes, even for identical bytes', () => {
+    const host = createExtensionLifecycleHost();
+    const first = admitted(digestA, { generation: 0 });
+    host.synchronize([first.extension], context);
+    const next = admitted(digestA, { generation: 1 });
+    host.synchronize([next.extension], context);
+    host.synchronize([admitted(digestA, { generation: 1 }).extension], context);
+    expect(first.events).toEqual([`activate:${digestA}`, `dispose:${digestA}`]);
+    expect(next.events).toEqual([`activate:${digestA}`]);
+  });
+
+  it('removes a withdrawn extension cleanly and activates a later re-admission as new', () => {
+    const host = createExtensionLifecycleHost();
+    const first = admitted(digestA);
+    host.synchronize([first.extension], context);
+    const disposed = vi.fn();
+    host.onLifecycleDisposed(disposed);
+
+    host.synchronize([], context);
+    expect(host.lifecycles.has(id)).toBe(false);
+    expect(first.events).toEqual([`activate:${digestA}`, `dispose:${digestA}`]);
+    expect(disposed).toHaveBeenCalledTimes(1);
+
+    const again = admitted(digestA);
+    host.synchronize([again.extension], context);
+    expect(again.events).toEqual([`activate:${digestA}`]);
+    expect(host.lifecycles.get(id)?.state).toBe('active');
+  });
+
+  it('keeps the prior instance serving when a replacement fails, and does not retry the same failed revision', () => {
+    const host = createExtensionLifecycleHost();
+    const first = admitted(digestA);
+    host.synchronize([first.extension], context);
+    const running = host.lifecycles.get(id);
+
+    const failing = admitted(digestB, { fail: true });
+    host.synchronize([failing.extension], context);
+    const diagnosticsAfterFailure = host.diagnostics.length;
+    expect(diagnosticsAfterFailure).toBeGreaterThan(0);
+    host.synchronize([admitted(digestB, { fail: true }).extension], context);
+    host.synchronize([failing.extension], context);
+    expect(host.diagnostics).toHaveLength(diagnosticsAfterFailure);
+
+    expect(host.lifecycles.get(id)).toBe(running);
+    expect(running?.state).toBe('active');
+    expect(first.events).toEqual([`activate:${digestA}`]);
+    expect(failing.events).toEqual([`activate:${digestB}`]);
+
+    // A later, different admitted revision still replaces the survivor.
+    const fixed = admitted('d'.repeat(64));
+    host.synchronize([fixed.extension], context);
+    expect(first.events).toEqual([`activate:${digestA}`, `dispose:${digestA}`]);
+    expect(host.lifecycles.get(id)?.extension).toBe(fixed.extension);
   });
 });

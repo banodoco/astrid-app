@@ -14,7 +14,8 @@ const repo = vi.hoisted(() => ({
   deletePackRecord: vi.fn(async () => {}),
 }));
 vi.mock('./extensionStateRepositoryIndexedDB', () => ({ createIndexedDBExtensionStateRepository: () => repo }));
-vi.mock('./useExtensionLoaderWiring', () => ({ useExtensionLoaderWiring: () => ({}) }));
+const wiring = vi.hoisted(() => ({ useExtensionLoaderWiring: vi.fn((_options: { refreshKey?: number; hostAuthorityGeneration?: number }) => ({})) }));
+vi.mock('./useExtensionLoaderWiring', () => wiring);
 vi.mock('@/integrations/runtime/connection', () => ({ runtimeApiBase: () => 'http://127.0.0.1:17340/api/runtime' }));
 
 // The interval is short so several polls would show within the settle window.
@@ -62,6 +63,77 @@ describe('useRuntimePackExtensions against a Runtime without packs (404 from the
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await act(settle);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+function admission(packId: string, digest: string) {
+  return { packId, digest, enabled: true,
+    artifactManifest: { extensionManifest: { id: `com.test.${packId}`, version: '1.0.0', apiVersion: 1, label: packId } } };
+}
+
+describe('useRuntimePackExtensions re-resolves only when the admitted inventory changes', () => {
+  let inventory: { version: 1; revision: number; packs: unknown[] };
+  const refreshKeys = () => wiring.useExtensionLoaderWiring.mock.calls.map(([options]) => options.refreshKey);
+  const latestKey = () => refreshKeys().at(-1);
+
+  beforeEach(() => {
+    wiring.useExtensionLoaderWiring.mockClear();
+    inventory = { version: 1, revision: 1, packs: [admission('alpha', 'a'.repeat(64))] };
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(inventory), { status: 200 }));
+  });
+
+  it('keeps the refresh key through timer, focus and inventory-changed signals while the inventory is unchanged', async () => {
+    renderHook(() => useRuntimePackExtensions([], INTERVAL_MS, 'runtime-a'));
+    await waitFor(() => expect(latestKey()).toBe(1));
+    const fetched = fetchMock.mock.calls.length;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('astrid:pack-inventory-changed'));
+      await settle();
+    });
+    expect(fetchMock.mock.calls.length, 'each signal re-asks the Runtime').toBeGreaterThan(fetched);
+    expect(latestKey()).toBe(1);
+    expect(new Set(refreshKeys().filter((key) => key !== 0))).toEqual(new Set([1]));
+  });
+
+  it('does not re-resolve for an inventory revision that admits nothing new', async () => {
+    renderHook(() => useRuntimePackExtensions([], INTERVAL_MS, 'runtime-a'));
+    await waitFor(() => expect(latestKey()).toBe(1));
+    inventory = { ...inventory, revision: 2 };
+    await act(async () => { window.dispatchEvent(new Event('focus')); await settle(); });
+    expect(latestKey()).toBe(1);
+  });
+
+  it('re-resolves once when the admitted executable changes, and once more when a pack is withdrawn', async () => {
+    renderHook(() => useRuntimePackExtensions([], INTERVAL_MS, 'runtime-a'));
+    await waitFor(() => expect(latestKey()).toBe(1));
+    inventory = { version: 1, revision: 2, packs: [admission('alpha', 'b'.repeat(64))] };
+    await act(async () => { window.dispatchEvent(new Event('astrid:pack-inventory-changed')); await settle(); });
+    expect(latestKey()).toBe(2);
+    inventory = { version: 1, revision: 3, packs: [] };
+    await act(async () => { window.dispatchEvent(new Event('focus')); await settle(); });
+    expect(latestKey()).toBe(3);
+  });
+
+  it('re-resolves on an explicit local refresh even though the inventory is unchanged', async () => {
+    const { result } = renderHook(() => useRuntimePackExtensions([], INTERVAL_MS, 'runtime-a'));
+    await waitFor(() => expect(latestKey()).toBe(1));
+    act(() => result.current.triggerExtensionRefresh());
+    await act(settle);
+    expect(latestKey()).toBe(2);
+  });
+
+  it('starts a new host authority generation only when the Runtime identity changes', async () => {
+    const generation = () => wiring.useExtensionLoaderWiring.mock.calls.at(-1)?.[0].hostAuthorityGeneration;
+    const { rerender } = renderHook(({ runtimeKey }) => useRuntimePackExtensions([], INTERVAL_MS, runtimeKey), {
+      initialProps: { runtimeKey: 'runtime-a' },
+    });
+    await waitFor(() => expect(latestKey()).toBe(1));
+    expect(generation()).toBe(0);
+    await act(async () => { window.dispatchEvent(new Event('focus')); await settle(); });
+    expect(generation()).toBe(0);
+    rerender({ runtimeKey: 'runtime-b' });
+    await waitFor(() => expect(generation()).toBe(1));
   });
 });
 

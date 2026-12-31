@@ -68,13 +68,14 @@ function fixtureAlias() {
     { find: /^react\/jsx-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-runtime.js') },
     { find: /^react\/jsx-dev-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-dev-runtime.js') },
     { find: /^react-dom\/client$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/client.js') },
+    { find: /^react-dom$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/index.js') },
     { find: /^remotion$/, replacement: path.join(APP_ROOT, 'node_modules/remotion/dist/esm/index.mjs') },
     { find: /^@astrid\/editor-sdk$/, replacement: path.join(APP_ROOT, 'src/sdk/index.ts') },
   ];
 }
 
 describe('extension shared module import map dev server', () => {
-  it('serves the same six wrappers in dev, with the import map injected before the module scripts', async () => {
+  it('serves the same seven wrappers in dev, with the import map injected before the module scripts', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'astrid-extension-import-map-dev-')));
     tempRoots.push(root);
     await Promise.all([
@@ -113,7 +114,7 @@ describe('extension shared module import map dev server', () => {
     if (!address || typeof address === 'string') throw new Error('Dev fixture server did not bind a TCP port.');
     const base = `http://127.0.0.1:${address.port}`;
     try {
-      const names = ['react', 'react-jsx-runtime', 'react-jsx-dev-runtime', 'react-dom-client', 'remotion', 'astrid-editor-sdk'];
+      const names = ['react', 'react-jsx-runtime', 'react-jsx-dev-runtime', 'react-dom-client', 'react-dom', 'remotion', 'astrid-editor-sdk'];
       const reactWrapper = await fetch(`${base}/assets/astrid-extension-shared-react.js`);
       expect(reactWrapper.status).toBe(200);
       expect(reactWrapper.headers.get('content-type')).toContain('text/javascript');
@@ -149,6 +150,7 @@ describe('extension shared module import map dev server', () => {
         'react/jsx-runtime': '/assets/astrid-extension-shared-react-jsx-runtime.js',
         'react/jsx-dev-runtime': '/assets/astrid-extension-shared-react-jsx-dev-runtime.js',
         'react-dom/client': '/assets/astrid-extension-shared-react-dom-client.js',
+        'react-dom': '/assets/astrid-extension-shared-react-dom.js',
         remotion: '/assets/astrid-extension-shared-remotion.js',
         '@astrid/editor-sdk': '/assets/astrid-extension-shared-astrid-editor-sdk.js',
       });
@@ -213,7 +215,7 @@ describe('extension shared module import map dev server', () => {
     const server = await createViteServer({
       configFile: false, root: APP_ROOT, cacheDir: path.join(root, '.vite'), logLevel: 'silent', appType: 'custom',
       server: { middlewareMode: true, hmr: false }, resolve: { alias: [{ find: /^@\/(?!integrations\/runtime\/connection$)/, replacement: `${path.join(APP_ROOT, 'src')}/` }, { find: /^@astrid\/editor-sdk$/, replacement: path.join(APP_ROOT, 'src/sdk/index.ts') }] },
-      optimizeDeps: { noDiscovery: true, include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'remotion'] },
+      optimizeDeps: { noDiscovery: true, include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'react-dom', 'remotion'] },
       plugins: [{
         name: 'dev-e2e-page', enforce: 'pre',
         resolveId(id) {
@@ -397,6 +399,7 @@ describe('extension shared module import map build', () => {
           { find: /^react\/jsx-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-runtime.js') },
           { find: /^react\/jsx-dev-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-dev-runtime.js') },
           { find: /^react-dom\/client$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/client.js') },
+          { find: /^react-dom$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/index.js') },
           { find: /^remotion$/, replacement: path.join(APP_ROOT, 'node_modules/remotion/dist/esm/index.mjs') },
           { find: /^@astrid\/editor-sdk$/, replacement: path.join(APP_ROOT, 'src/sdk/index.ts') },
         ],
@@ -421,7 +424,7 @@ describe('extension shared module import map build', () => {
         rollupOptions: {
           input: path.join(packRoot, 'entry.js'),
           preserveEntrySignatures: 'strict',
-          external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'remotion', '@astrid/editor-sdk'],
+          external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'react-dom', 'remotion', '@astrid/editor-sdk'],
           output: { format: 'es', entryFileNames: 'index.js', chunkFileNames: 'chunks/[name]-[hash].js', minifyInternalExports: false },
         },
       },
@@ -434,7 +437,7 @@ describe('extension shared module import map build', () => {
     const firstModuleScript = html.indexOf('<script type="module"');
     expect(lock.version).toBe(1);
     expect(Object.keys(lock.shared_modules).sort()).toEqual([
-      '@astrid/editor-sdk', 'react', 'react-dom/client', 'react/jsx-dev-runtime', 'react/jsx-runtime', 'remotion',
+      '@astrid/editor-sdk', 'react', 'react-dom', 'react-dom/client', 'react/jsx-dev-runtime', 'react/jsx-runtime', 'remotion',
     ]);
     expect(lockPosition).toBeGreaterThan(html.indexOf('<head'));
     expect(importMapPosition).toBeGreaterThan(lockPosition);

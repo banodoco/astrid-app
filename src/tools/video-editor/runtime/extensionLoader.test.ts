@@ -91,7 +91,7 @@ let transportRoot = '';
 
 const singletonSpecifiers = [
   'react', 'react/jsx-runtime', 'react/jsx-dev-runtime',
-  'react-dom/client', 'remotion', '@astrid/editor-sdk',
+  'react-dom/client', 'react-dom', 'remotion', '@astrid/editor-sdk',
 ] as const;
 
 function sha256(value: string | Buffer): string {

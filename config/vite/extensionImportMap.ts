@@ -20,6 +20,7 @@ export type SharedModuleSpecifier =
   | 'react/jsx-runtime'
   | 'react/jsx-dev-runtime'
   | 'react-dom/client'
+  | 'react-dom'
   | 'remotion'
   | '@astrid/editor-sdk';
 
@@ -39,6 +40,7 @@ const MODULE_VERSIONS: Readonly<Record<SharedModuleSpecifier, string>> = Object.
   'react/jsx-runtime': '18.3.1',
   'react/jsx-dev-runtime': '18.3.1',
   'react-dom/client': '18.3.1',
+  'react-dom': '18.3.1',
   remotion: '4.0.509',
   '@astrid/editor-sdk': '1.0.0',
 });
@@ -56,6 +58,13 @@ const COMMONJS_EXPORTS: Partial<Record<SharedModuleSpecifier, readonly string[]>
   'react/jsx-runtime': Object.freeze(['Fragment', 'jsx', 'jsxs']),
   'react/jsx-dev-runtime': Object.freeze(['Fragment', 'jsxDEV']),
   'react-dom/client': Object.freeze(['createRoot', 'hydrateRoot']),
+  // A panel that moves its own DOM into a host slot does it with a portal, from the same React that renders the
+  // host: `react-dom/client` exports only the roots.
+  'react-dom': Object.freeze([
+    '__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED', 'createPortal', 'createRoot', 'findDOMNode',
+    'flushSync', 'hydrate', 'hydrateRoot', 'render', 'unmountComponentAtNode', 'unstable_batchedUpdates',
+    'unstable_renderSubtreeIntoContainer', 'version',
+  ]),
 });
 const PREFIX = '\0astrid-extension-shared:';
 /**
@@ -115,6 +124,7 @@ function verifyPackageLock(root: string): void {
     'react/jsx-runtime': 'node_modules/react',
     'react/jsx-dev-runtime': 'node_modules/react',
     'react-dom/client': 'node_modules/react-dom',
+    'react-dom': 'node_modules/react-dom',
     remotion: 'node_modules/remotion',
   };
   for (const [specifier, packagePath] of Object.entries(expected) as Array<[SharedModuleSpecifier, string]>) {
@@ -158,7 +168,7 @@ function writeSharedModulesLock(file: string, lock: ExtensionSharedModuleLock): 
 }
 
 /**
- * The same six singleton wrappers serve both modes, so one loader and one import map contract work everywhere.
+ * The same seven singleton wrappers serve both modes, so one loader and one import map contract work everywhere.
  * Build emits them as entry chunks of the host Rollup graph and records their digests in the lock. Dev serves each
  * wrapper through Vite's own transform pipeline at a stable URL, so bare imports inside the wrapper resolve to the
  * same optimized dependency URLs as the host app: React/SDK identity holds in both modes.

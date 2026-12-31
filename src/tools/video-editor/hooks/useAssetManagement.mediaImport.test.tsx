@@ -17,7 +17,7 @@ vi.mock('@/shared/lib/media/videoMetadata.ts', () => ({
   extractVideoMetadata: (...args: unknown[]) => extractVideoMetadataMock(...args),
 }));
 
-function buildRuntimeValue(provider: Record<string, unknown>): VideoEditorRuntimeContextValue {
+function buildRuntimeValue(provider: Record<string, unknown>, toastError = vi.fn()): VideoEditorRuntimeContextValue {
   return {
     provider: provider as VideoEditorRuntimeContextValue['provider'],
     assetResolver: { resolveAssetUrl: vi.fn() },
@@ -26,7 +26,7 @@ function buildRuntimeValue(provider: Record<string, unknown>): VideoEditorRuntim
     shots: {} as VideoEditorRuntimeContextValue['shots'],
     mediaLightbox: {} as VideoEditorRuntimeContextValue['mediaLightbox'],
     agentChat: {} as VideoEditorRuntimeContextValue['agentChat'],
-    toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+    toast: { error: toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() },
     telemetry: {} as VideoEditorRuntimeContextValue['telemetry'],
     timelineId: 'timeline-1',
     userId: null,
@@ -49,10 +49,10 @@ function buildArgs() {
   };
 }
 
-function renderAssetManagement(provider: Record<string, unknown>) {
+function renderAssetManagement(provider: Record<string, unknown>, toastError?: ReturnType<typeof vi.fn>) {
   return renderHook(() => useAssetManagement(buildArgs()), {
     wrapper: ({ children }) => (
-      <VideoEditorRuntimeProvider value={buildRuntimeValue(provider)}>
+      <VideoEditorRuntimeProvider value={buildRuntimeValue(provider, toastError)}>
         {children}
       </VideoEditorRuntimeProvider>
     ),
@@ -194,5 +194,66 @@ describe('useAssetManagement Runtime media imports', () => {
     );
     expect(fetchSpy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('useAssetManagement generation asset refusals tell the user', () => {
+  const missingUrl = {
+    generationId: 'gen-missing',
+    variantId: 'variant-missing',
+    variantType: 'image',
+    imageUrl: '',
+    metadata: { content_type: 'image/png', original_filename: 'frame.png' },
+  };
+  const unplayable = {
+    generationId: 'gen-text',
+    variantType: 'image',
+    imageUrl: 'https://runtime.test/notes.txt',
+    metadata: { content_type: 'text/plain', original_filename: 'notes.txt' },
+  };
+  const usable = {
+    generationId: 'gen-good',
+    variantId: 'variant-good',
+    variantType: 'image',
+    imageUrl: 'https://runtime.test/frame.png',
+    metadata: { content_type: 'image/png', original_filename: 'frame.png' },
+  };
+
+  it('tells the user when a generation asset has no media address, instead of returning null quietly', () => {
+    const toastError = vi.fn();
+    const { result } = renderAssetManagement({ resolveAssetUrl: vi.fn() }, toastError);
+
+    expect(result.current.prepareGenerationAsset(missingUrl)).toBeNull();
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(String(toastError.mock.calls[0][0])).toContain('not added to the timeline');
+  });
+
+  it('tells the user when a generation asset is not playable media', () => {
+    const toastError = vi.fn();
+    const { result } = renderAssetManagement({ resolveAssetUrl: vi.fn() }, toastError);
+
+    expect(result.current.prepareGenerationAsset(unplayable)).toBeNull();
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(String(toastError.mock.calls[0][0])).toContain('image, video, and audio');
+  });
+
+  it('tells the user once when registration is refused', () => {
+    const toastError = vi.fn();
+    const { result } = renderAssetManagement({ resolveAssetUrl: vi.fn() }, toastError);
+
+    expect(result.current.registerGenerationAsset(missingUrl)).toBeNull();
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(String(toastError.mock.calls[0][0])).toContain('not added to the timeline');
+  });
+
+  it('stays quiet for a null generation and for usable assets', () => {
+    const toastError = vi.fn();
+    const { result } = renderAssetManagement({ resolveAssetUrl: vi.fn() }, toastError);
+
+    expect(result.current.prepareGenerationAsset(null)).toBeNull();
+    expect(result.current.registerGenerationAsset(null)).toBeNull();
+    expect(result.current.prepareGenerationAsset(usable)).not.toBeNull();
+    expect(result.current.registerGenerationAsset(usable)).toBeTruthy();
+    expect(toastError).not.toHaveBeenCalled();
   });
 });

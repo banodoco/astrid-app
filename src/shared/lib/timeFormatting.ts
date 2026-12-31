@@ -32,17 +32,23 @@ export function formatTime(
     return showMilliseconds ? `0:00.${'0'.repeat(millisecondsDigits)}` : '0:00';
   }
 
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const base = `${mins}:${secs.toString().padStart(2, '0')}`;
-
   if (!showMilliseconds) {
-    return base;
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
   }
 
-  const divisor = Math.pow(10, 3 - millisecondsDigits);
-  const ms = Math.floor((seconds % 1) * 1000 / divisor);
-  return `${base}.${ms.toString().padStart(millisecondsDigits, '0')}`;
+  // Round once to integer units at the requested precision (centiseconds
+  // for CENTISECOND_TIME_OPTIONS), then derive m:ss from that integer so
+  // a value like 59.996 rolls over to 1:00.00 instead of 0:59.100. The
+  // epsilon guards values like 7.6 whose product lands just below 760.
+  const unitsPerSecond = 10 ** millisecondsDigits;
+  const totalUnits = Math.round(seconds * unitsPerSecond + 1e-9);
+  const totalSeconds = Math.floor(totalUnits / unitsPerSecond);
+  const fraction = totalUnits % unitsPerSecond;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}.${fraction.toString().padStart(millisecondsDigits, '0')}`;
 }
 
 /** `m:ss.cc` timecodes (timeline ruler and playback readout). */

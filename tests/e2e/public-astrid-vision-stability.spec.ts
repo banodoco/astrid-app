@@ -1,10 +1,79 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
+import { roadmapVisionFixture } from '../fixtures/public-vision';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 test.use({ hasTouch: true, isMobile: true });
+
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
+// WebGL loop on the host thread in WebKit and starves the frame and timer traces
+// these non-planet specs measure. Hold the embed for the whole spec and release
+// it afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
+
+test('mobile Vision stays readable when scroll reveals never arrive', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.addInitScript(() => {
+    window.IntersectionObserver = class extends IntersectionObserver {
+      observe(target: Element) {
+        if (!target.hasAttribute('data-reveal')) super.observe(target);
+      }
+    };
+  });
+  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+  const chapters = page.locator('.astrid-vision [data-reveal]');
+  await expect(chapters).toHaveCount(12);
+  for (const section of ['.astrid-vision-principles', '.astrid-vision-standards-list',
+    '.astrid-vision-roadmap', '.astrid-vision-contribute-copy']) {
+    const target = page.locator(section);
+    await target.scrollIntoViewIfNeeded();
+    await expect(target).toBeInViewport();
+  }
+  // Playwright's visibility check alone passes even for fully transparent text.
+  expect(await chapters.evaluateAll(nodes => nodes.filter(node => getComputedStyle(node).opacity !== '1')
+    .map(node => node.textContent?.slice(0, 40)))).toEqual([]);
+});
+
+test('the mobile globe starts only on request and can return to the still', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.addInitScript(() => {
+    // Let software-rendered CI exercise the hardware path. The iframe itself
+    // is held by this suite, so its expensive first draw cannot mask a failure.
+    Object.defineProperty(window, 'WebGL2RenderingContext', { value: class {}, configurable: true });
+    HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+      apply(original, canvas, args) {
+        if (args[0] === 'webgl2') return { getExtension: () => null, getParameter: () => 'Apple GPU' };
+        return Reflect.apply(original, canvas, args);
+      },
+    });
+  });
+  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
+  const frame = page.locator('.astrid-vision-planet iframe');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await toggle.scrollIntoViewIfNeeded();
+  await expect(frame).toHaveCount(0);
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(frame).toHaveCount(1);
+  await toggle.tap();
+  await expect(frame).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+});
 
 async function live(page: Page) {
   const response = await page.request.get(FEED);

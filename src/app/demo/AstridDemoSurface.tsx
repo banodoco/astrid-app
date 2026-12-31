@@ -77,13 +77,13 @@ const CHAT_PANE_WIDTH='300px';
 const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreBody hostObservations={PUBLIC_TIMELINE_OBSERVATIONS} {...actions}/>;
 
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
-function ControlBridge({onController,capture,patchAudit}:{onController:AstridDemoSurfaceProps['onController'];capture:DemoPreviewCaptureSlot|null;patchAudit:boolean}){
+function ControlBridge({onController,capture,captureObservation,patchAudit}:{onController:AstridDemoSurfaceProps['onController'];capture:DemoPreviewCaptureSlot;captureObservation:boolean;patchAudit:boolean}){
  const store=useTimelineStoreApi();const [focus,setFocus]=useState<DemoFocus>(null);
  const patches=useRef(new Map<string,string>());const audit=useRef<DemoPatchAudit[]>([]);const schemas=useRef(new Set<string>());
  useLayoutEffect(()=>{
   const state=()=>store.getState();
   const api:DemoController={
-   ready:()=>Boolean(state().data.data&&state().playback.previewRef.current&&state().dataKindItemsHost&&state().timelineOps),
+   ready:()=>Boolean(state().data.data&&capture.current?.previewRef.current&&state().dataKindItemsHost&&state().timelineOps),
    setView(view){
     const {ops,dataKindItemsHost}=state();if(!dataKindItemsHost)throw Error('Demo timeline not ready');
     ops.setRightPanelLayoutSlot('host:properties',view.layout);
@@ -111,11 +111,11 @@ function ControlBridge({onController,capture,patchAudit}:{onController:AstridDem
     }catch(error){if(!conflictRecorded)record('failed',error);throw error;}
    },
    ...(patchAudit?{readPatchAudit:()=>audit.current.map(item=>({...item}))}:{}),
-   play(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.play();},
-   pause(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();},
+   play(){const player=capture.current?.previewRef.current;if(!player)throw Error('Preview not ready');player.play();},
+   pause(){const player=capture.current?.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();},
    seek(seconds){
-    const {playback,ops}=state();
-    const player=playback.previewRef.current;
+    const {ops}=state();
+    const player=capture.current?.previewRef.current;
     if(!player)throw Error('Preview not ready');
     player.pause();
     // A directed seek moves the editor playhead immediately, like a timeline click.
@@ -123,14 +123,14 @@ function ControlBridge({onController,capture,patchAudit}:{onController:AstridDem
    },
    selectClip(id){state().ops.selectClip(id);},
    focus:setFocus,currentTime:()=>state().playback.currentTime,
-   ...(capture?{observePreview:()=>capture.current?.observe()??null,flushPreview:()=>capture.current?.flush()??false}:{}),
+   ...(captureObservation?{observePreview:()=>capture.current?.observe()??null,flushPreview:()=>capture.current?.flush()??false}:{}),
   };
   onController(api);return()=>onController(null);
- },[store,onController,capture,patchAudit]);
+ },[store,onController,capture,captureObservation,patchAudit]);
  return focus&&focus.opacity>0?createPortal(<div aria-hidden style={{opacity:focus.opacity,pointerEvents:'none'}}><TourSpotlight rects={[focus.box]} clickable={null} reducedMotion animate={false}/></div>,document.body):null;
 }
 
-function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,capture,patchAudit}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>&{capture:DemoPreviewCaptureSlot|null;patchAudit:boolean}){
+function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,capture,captureObservation,patchAudit}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>&{capture:DemoPreviewCaptureSlot;captureObservation:boolean;patchAudit:boolean}){
  const chatId=useId();
  const [chatOpen,setChatOpen]=useState(chat!==false);
  const [darkMode,setDarkMode]=useState(dark);
@@ -158,7 +158,7 @@ function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,cap
     <TasksPaneChatSlot>{chatContent}</TasksPaneChatSlot>
    </TasksPaneSurface>
   </div>}
-  <ControlBridge onController={onController} capture={capture} patchAudit={patchAudit}/>
+  <ControlBridge onController={onController} capture={capture} captureObservation={captureObservation} patchAudit={patchAudit}/>
  </AppFrame>;
 }
 
@@ -170,7 +170,10 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  const [queryClient]=useState(()=>new QueryClient({defaultOptions:{queries:{retry:false}}}));
  const [extensions]=useState(()=>[...props.extensions]);
  const [captureSlot]=useState<DemoPreviewCaptureSlot>(()=>({current:null}));
- const capture=props.captureObservation?captureSlot:null;
+ // Always constructed: the controller's ready/play/pause/seek read the live
+ // player through it. Only the recorder observation/flush methods are gated on
+ // the opt-in (Plan 24 LW-2 §7).
+ const captureObservation=props.captureObservation===true;const capture=captureSlot;
  const services=useMemo<VideoEditorScopedServices>(()=>({
   contract:'astrid.video-editor.scoped-services.v1',
   scope:{instanceId:'demo:'+workspace.id,projectId:workspace.id,timelineId:workspace.timelineId},
@@ -184,7 +187,7 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  useEffect(()=>()=>queryClient.clear(),[queryClient]);
  return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter initialEntries={['/tools/video-editor']}>
   <EditorRuntimeProvider astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST} hostServices={services} dataProvider={provider} timelineId={workspace.timelineId} timelineName={workspace.timelineName} effectCatalog={effects} sequenceComponentCatalog={sequences} timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS} runtime={{assetResolver:provider,exporter:null,hostContext:{projectId:workspace.id}}} extensions={extensions} extensionStateRepository={null} enableMutationServices enableLiveServices={false} enableRenderExport={false} timelineOverlaysEnabled>
-   <DemoPreviewCaptureContext.Provider value={capture}><Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController} capture={capture} patchAudit={props.patchAudit===true}/></DemoPreviewCaptureContext.Provider>
+   <DemoPreviewCaptureContext.Provider value={capture}><Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController} capture={capture} captureObservation={captureObservation} patchAudit={props.patchAudit===true}/></DemoPreviewCaptureContext.Provider>
   </EditorRuntimeProvider>
  </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

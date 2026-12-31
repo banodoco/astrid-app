@@ -1,3 +1,4 @@
+import { Button } from '@/shared/components/ui/button.tsx';
 import { BackButton, EditorCard, EditorCardFoot } from '@/shared/components/RuntimeConnection/EditorCard.tsx';
 import { EditorCardLayer } from '@/shared/components/RuntimeConnection/EditorCardLayer.tsx';
 import { detectInstallScenario } from '@/pages/Home/installScenario.ts';
@@ -5,7 +6,11 @@ import { LOCAL_SETUP, PINOKIO_INSTALL_COPY, localSetupSteps } from '@/shared/com
 import { SetupBlock } from '@/shared/components/RuntimeConnection/SetupBlock.tsx';
 import { CopyCommandRow } from '@/shared/components/RuntimeConnection/CopyInstallCommand.tsx';
 
-export function WelcomeLocalSetup({ onBack, initiallySetUp = false, onContinue }: { readonly onBack: () => void; readonly initiallySetUp?: boolean; readonly onContinue?: () => void }) {
+/**
+ * Continue is one of two controls: `onContinue` moves on in place (a same-origin build), `continueHref` is a plain link to
+ * the person's own editor in a new tab (the hosted page), which no popup blocker can swallow.
+ */
+export function WelcomeLocalSetup({ onBack, initiallySetUp = false, onContinue, continueHref }: { readonly onBack: () => void; readonly initiallySetUp?: boolean; readonly onContinue?: () => void; readonly continueHref?: string }) {
   const steps = localSetupSteps();
 
   return <main aria-label="Set up Astrid with your agent">
@@ -17,8 +22,11 @@ export function WelcomeLocalSetup({ onBack, initiallySetUp = false, onContinue }
         topLeft={<BackButton onBack={onBack} />}
         foot={<EditorCardFoot>When it&apos;s done, Astrid opens from your own computer.</EditorCardFoot>}
       >
-        <div className="space-y-2">
+        <div className="space-y-3">
           <SetupBlock initiallySetUp={initiallySetUp} localSetup localBuild onContinue={onContinue} continueLabel="Continue" />
+          {continueHref && <Button asChild className="h-11 w-full rounded-xl">
+            <a href={continueHref} target="_blank" rel="noopener noreferrer">Continue</a>
+          </Button>}
         </div>
         <section className="min-w-0 space-y-1.5 text-left">
           <p className="text-[13px] font-medium text-muted-foreground">Run it yourself</p>
@@ -39,7 +47,7 @@ export function WelcomeLocalSetup({ onBack, initiallySetUp = false, onContinue }
           {detectInstallScenario() === 'chromium' && <p className="text-[13px] leading-5 text-muted-foreground"><a className="underline underline-offset-4 hover:text-foreground" href={PINOKIO_INSTALL_COPY.installUrl} target="_blank" rel="noreferrer">{PINOKIO_INSTALL_COPY.fullyLocalLabel}</a></p>}
           <p className="text-[13px] leading-5 text-muted-foreground">Ctrl+C stops it. To start again, run npm run dev:local in the astrid-app folder.</p>
         </section>
-        <a href="http://127.0.0.1:5180" target="_blank" rel="noreferrer" className="block text-center text-[13px] text-muted-foreground underline underline-offset-4 hover:text-foreground">Open my local editor</a>
+        <a href={LOCAL_SETUP.openUrl} target="_blank" rel="noreferrer" className="block text-center text-[13px] text-muted-foreground underline underline-offset-4 hover:text-foreground">Open my local editor</a>
       </EditorCard>
     </EditorCardLayer>
   </main>;

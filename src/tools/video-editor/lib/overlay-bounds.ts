@@ -41,6 +41,20 @@ export const toOverlayStyle = (
   height: (bounds.height / compositionHeight) * layout.height,
 });
 
+/**
+ * True when two measured layouts describe the same box. A re-measure that
+ * agrees with the current layout is not a change, and writing it as state would
+ * churn a render for nothing (Plan 24 `R1.29`).
+ */
+export function layoutsAgree(current: OverlayLayout | null, measured: OverlayLayout | null): boolean {
+  if (current === measured) return true;
+  if (!current || !measured) return false;
+  return current.left === measured.left
+    && current.top === measured.top
+    && current.width === measured.width
+    && current.height === measured.height;
+}
+
 export function getVisibleClipIds(rows: TimelineRow[], time: number): string {
   const ids: string[] = [];
   for (const row of rows) {

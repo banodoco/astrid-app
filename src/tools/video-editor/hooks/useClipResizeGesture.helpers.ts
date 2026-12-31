@@ -12,12 +12,23 @@ import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { getSourceClipTiming, sourceEdgeLimit, type ClipRetimeMode } from '@/tools/video-editor/lib/source-clip-resize.ts';
 import { secondsToFrames, snapToFrameGrid } from '@/tools/video-editor/lib/time-grid.ts';
 import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
-import type { ClipEdgeResizeSession } from '@/tools/video-editor/hooks/useClipResize.ts';
+import type { ClipEdgeResizeSession, OccurrenceWindowResizeContext } from '@/tools/video-editor/hooks/useClipResize.ts';
 import {
   EMPTY_RESIZE_PREVIEW_SNAPSHOT,
   SNAP_THRESHOLD_PX,
   type ResizeOverride,
 } from '@/tools/video-editor/components/TimelineEditor/timeline-canvas-constants.ts';
+
+/**
+ * Marks a resize edge as the outer end edge of a canonical occurrence group;
+ * its value is the occurrence id. The element carries the ordinary resize-edge
+ * and row-id attributes, and names one member clip in its own attribute rather
+ * than `data-clip-id`, so nothing that looks clips up by id ever finds it.
+ */
+export const OCCURRENCE_WINDOW_ATTR = 'data-occurrence-window';
+export const OCCURRENCE_WINDOW_DATASET_KEY = 'occurrenceWindow';
+export const OCCURRENCE_CLIP_ID_ATTR = 'data-occurrence-clip-id';
+export const OCCURRENCE_CLIP_ID_DATASET_KEY = 'occurrenceClipId';
 
 export interface ResizePreviewStore {
   subscribe: (listener: () => void) => () => void;
@@ -122,6 +133,12 @@ const getOverrideMapForUpdates = (
   const overrides: Record<string, ResizeOverride> = Object.fromEntries(
     updates.map((update) => [update.clipId, { start: update.start, end: update.end }]),
   );
+
+  if (session.context.kind === 'occurrence') {
+    // Only the occurrence frame previews; its member clips keep their geometry.
+    const update = getUpdateForClip(updates, session.clipId);
+    return update ? { [getGroupPreviewKey(session.context.occurrenceId, session.context.trackId)]: { start: update.start, end: update.end } } : {};
+  }
 
   if (session.context.kind === 'group' && updates.length > 0) {
     const start = Math.min(...updates.map((update) => update.start));
@@ -229,6 +246,8 @@ export const getResizePreviewIds = (session: ClipEdgeResizeSession): string[] =>
   switch (session.context.kind) {
     case 'free':
       return [session.clipId];
+    case 'occurrence':
+      return [getGroupPreviewKey(session.context.occurrenceId, session.context.trackId)];
     case 'group':
       return [
         getGroupPreviewKey(session.context.shotId, session.context.trackId),
@@ -247,6 +266,14 @@ export const getPreviewUpdatesFromSnapshot = (
       return [{
         clipId: session.clipId,
         start: override?.start ?? session.context.initialStart,
+        end: override?.end ?? session.context.initialEnd,
+      }];
+    }
+    case 'occurrence': {
+      const override = snapshot[getGroupPreviewKey(session.context.occurrenceId, session.context.trackId)];
+      return [{
+        clipId: session.clipId,
+        start: session.context.initialStart,
         end: override?.end ?? session.context.initialEnd,
       }];
     }
@@ -350,6 +377,49 @@ export const resolveClipEdgeResizeContext = (
   };
 };
 
+/**
+ * The end edge of one canonical occurrence group. The handle names the
+ * occurrence, its row and one member clip; geometry comes from the canonical
+ * group itself (the committed occurrence interval), never from the clips.
+ */
+export const resolveOccurrenceWindowResizeContext = (
+  shotGroups: ShotGroup[],
+  occurrenceId: string,
+  rowId: string,
+  clipId: string,
+  edge: ResizeDir,
+  fps: number | undefined,
+): { initialBoundaryTime: number; context: OccurrenceWindowResizeContext; siblingTimes: number[] } | null => {
+  if (edge !== 'right') return null;
+  const group = shotGroups.find((candidate) => (
+    candidate.canonicalIdentity?.occurrenceId === occurrenceId && candidate.rowId === rowId
+  ));
+  const identity = group?.canonicalIdentity;
+  if (!group || !identity || group.end === undefined || !group.clipIds.includes(clipId)) return null;
+  if (!Number.isInteger(identity.durationMs) || identity.durationMs <= 0 || !(group.end > group.start)) return null;
+  return {
+    initialBoundaryTime: group.end,
+    siblingTimes: [],
+    context: {
+      kind: 'occurrence',
+      occurrenceId,
+      trackId: rowId,
+      clipId,
+      initialStart: group.start,
+      initialEnd: group.end,
+      initialDurationMs: identity.durationMs,
+      ...(typeof fps === 'number' && fps > 0 ? { fps } : {}),
+    },
+  };
+};
+
+const clampOccurrenceEnd = (context: OccurrenceWindowResizeContext, boundaryTime: number): number => {
+  const frame = context.fps ? 1 / context.fps : 0;
+  const snapped = context.fps ? snapToFrameGrid(boundaryTime, context.fps) : boundaryTime;
+  // Only shortens: never past the current end, never below one frame.
+  return Math.min(context.initialEnd, Math.max(context.initialStart + frame, snapped));
+};
+
 export const getResolvedResizeAction = (
   rows: TimelineRow[],
   rowId: string,
@@ -382,6 +452,16 @@ export const computeResizePreview = (
   sourceLimitExceeded: boolean;
 } => {
   const rawBoundaryTime = pixelToTime(clientX - session.cursorOffsetPx);
+  if (session.context.kind === 'occurrence') {
+    const end = clampOccurrenceEnd(session.context, rawBoundaryTime);
+    const updates = [{ clipId: session.clipId, start: session.context.initialStart, end }];
+    return {
+      updates,
+      overrides: getOverrideMapForUpdates(session, updates),
+      clampedHighlight: false,
+      sourceLimitExceeded: false,
+    };
+  }
   const snapThresholdSeconds = SNAP_THRESHOLD_PX / pixelsPerSecond;
   let boundaryTime = rawBoundaryTime;
   let limitClamped = false;

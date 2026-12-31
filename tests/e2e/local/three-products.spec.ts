@@ -1528,20 +1528,38 @@ async function expectAgentRevision(astrid: AstridCli, harness: DirectHarness, se
     '--project', seed.projectSlug, '--revision-id', revision, '--json']);
   expect(shown.ok, JSON.stringify(shown)).toBe(true);
   expect(shown.data?.summary.revision_id).toBe(revision);
-  const visualized = await astrid.json<{ outputs: { inspection: { revision_id: string }; evidence_kind: string;
-    render_requested: boolean; artifacts: { md: { object_id: string } } } }>(['timelines', 'visualize', seed.timelineId,
-    '--project', seed.projectSlug, '--revision-id', revision, '--mode', 'inputs', '--format', 'md', '--json']);
-  expect(visualized.ok, JSON.stringify(visualized)).toBe(true);
-  const outputs = visualized.data!.outputs;
+  // The visualization CLI captures composed frames, even with --format md.
+  // This case needs the Agent's authenticated, render-free timeline.view operation.
+  const view = await astrid.python(['-c', String.raw`
+import json, sys
+from astrid.sdk.client import AstridClient
+
+project, timeline, revision = sys.argv[1:]
+with AstridClient.open_from_launcher(start_pack_host=False, client_name="three-products-view") as client:
+    view = client.timelines._typed("create_timeline_view", project, timeline,
+                                   options={"revision_id": revision, "formats": ["md"]})
+    if not view.ok:
+        raise RuntimeError(str(view.error))
+    print(json.dumps(view.data))
+`, harness.seed.projectId, seed.timelineId, revision]);
+  const outputs = JSON.parse(view.stdout.trim().split('\n').pop()!) as {
+    inspection: { project_id: string; timeline_id: string; revision_id: string };
+    evidence_kind: string;
+    render_requested: boolean;
+    artifacts: { md: { object_id: string; media_type: string; status: string } };
+  };
+  expect(outputs.inspection.project_id).toBe(harness.seed.projectId);
+  expect(outputs.inspection.timeline_id).toBe(seed.timelineId);
   expect(outputs.inspection.revision_id).toBe(revision);
   expect(outputs.evidence_kind).toBe('declared_inputs');
   expect(outputs.render_requested).toBe(false);
+  expect(outputs.artifacts.md).toMatchObject({ status: 'available', media_type: 'text/markdown' });
   const artifact = await harness.runtimeFetch(`/v1/objects/${encodeURIComponent(outputs.artifacts.md.object_id)}`);
   expect(artifact.status).toBe(200);
   const markdown = await artifact.text();
   expect(markdown).toContain(`Parent revision: ${revision}`);
   expect(markdown).toContain('Source pixels, waveforms, and rendered output were not inspected.');
-  journey.facts.visualize = { revision, mode: 'inputs', renderer: 'not started', composedPixels: 'not run' };
+  journey.facts.visualize = { revision, mode: 'declared', renderer: 'not started', composedPixels: 'not run' };
 }
 
 async function expectPreviewRevision(page: Page, revision: string) {

@@ -4,7 +4,7 @@ import { Button } from '@/shared/components/ui/button.tsx';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { MinkRunner } from '@/shared/components/MinkRunner/MinkRunner.tsx';
 import { ToolbarPointer } from '@/shared/components/ToolbarPointer/ToolbarPointer.tsx';
-import type { RuntimeConnectionPanelExit, RuntimeConnectionValue } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
+import { isIdentityLoss, type RuntimeConnectionPanelExit, type RuntimeConnectionValue, type RuntimeIdentityLoss } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { runtimeOrigin } from '@/integrations/runtime/connection.ts';
 import { ASTRID_HELP_URL } from '@/integrations/astrid/help.ts';
 import { useSendLinkToComputer } from '@/pages/Home/useSendLinkToComputer.ts';
@@ -13,7 +13,8 @@ import { SetupBlock } from './SetupBlock.tsx';
 import { BackButton, CardDisclosure, EditorCard, EditorCardFoot } from './EditorCard.tsx';
 import { EditorCardLayer } from './EditorCardLayer.tsx';
 import { CopyRefusedInstructions } from './CopyRefusedInstructions.tsx';
-import { PINOKIO_INSTALL_COPY, pinokioReconnectInstructions, RUNTIME_CONNECTION_COPY as COPY, updateNeededSentence, withBrowser, withOrigin } from './copy.ts';
+import { PINOKIO_INSTALL_COPY, pinokioReconnectInstructions, RUNTIME_CONNECTION_COPY as COPY, updateDirectionForStatus, updateNeededSentence, withBrowser, withOrigin } from './copy.ts';
+import { DownloadDiagnosticsButton } from './DownloadDiagnosticsButton.tsx';
 import { detectInstallScenario } from '@/pages/Home/installScenario.ts';
 import { linkForSupportedBrowser } from '@/integrations/runtime/autoConnectRequest.ts';
 import { COPY_FOR_AGENT_ACTION, resolveUpdate } from '@/shared/lib/updates/resolveUpdate.ts';
@@ -351,19 +352,64 @@ function UpdateNeededCard({ connection, onBack }: { readonly connection: Runtime
   const pageStale = usePageStale();
   const operation = useInstallerUpdate(connection);
   const { updateNeeded } = COPY;
-  // The sentence follows the same install type as the actions, so a Pinokio Astrid is never told to hand over instructions.
-  const resolution = resolveUpdate({ ...operation.releaseStatus?.resolution, versions: operation.releaseStatus?.versions, pageStale, compatibility: { kind: 'schema', detail: updateNeededSentence(operation.installType === 'pinokio') }, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
-  return <Card title={resolution.card === 'newer' ? 'Astrid on this computer is newer' : resolution.title ?? updateNeeded.title} sentence={resolution.body ?? updateNeeded.sentence} onBack={onBack} action={<UpdateResolutionActions resolution={resolution} operation={operation} reasonLineShown />} status={COPY.waiting} help={<HelpLink />} />;
+  const releaseStatus = operation.releaseStatus;
+  // Direction comes from the raw resolution numbers, never the display fallback release: a missing or
+  // malformed installed number is unknown, not behind (no status yet is unknown too). A source checkout
+  // always reports release 0, so its numbers can never prove it behind; source keeps its "update your
+  // checkouts" path on the mismatch alone, whatever the release numbers say.
+  const direction = operation.installType === 'source' ? 'behind' as const : updateDirectionForStatus(releaseStatus);
+  // Only a known-behind release turns the mismatch into the schema update card. Equal and unknown get the
+  // capability kind, which lets `resolveUpdate` show its no-action error card; ahead resolves to the newer
+  // card before compatibility is read. The mismatch alone never offers an update or a downgrade.
+  const compatibility = direction === 'behind'
+    ? { kind: 'schema' as const, detail: updateNeededSentence(operation.installType === 'pinokio') }
+    : { kind: 'capability' as const, detail: 'Astrid versions differ, so this page cannot connect to Astrid on this computer. Download diagnostics below.' };
+  const resolution = resolveUpdate({ ...releaseStatus?.resolution, versions: releaseStatus?.versions, pageStale, compatibility, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
+  return <Card title={resolution.card === 'newer' ? 'Astrid on this computer is newer' : resolution.title ?? updateNeeded.title} sentence={resolution.body ?? updateNeeded.sentence} onBack={onBack} action={<><UpdateResolutionActions resolution={resolution} operation={operation} reasonLineShown />{(direction === 'equal' || direction === 'unknown') && <DownloadDiagnosticsButton />}</>} status={COPY.waiting} help={<HelpLink />} />;
 }
 
-function RestartReloadButton() {
+function RestartReloadButton({ label = COPY.restarted.reload }: { readonly label?: string }) {
   const guarded = useGuardedReload();
-  return <div><Button type="button" className="w-full" disabled={guarded.pending} onClick={() => void guarded.reload()}>{COPY.restarted.reload}</Button>{guarded.error && <p role="alert">{guarded.error}</p>}</div>;
+  return <div><Button type="button" className="w-full" disabled={guarded.pending} onClick={() => void guarded.reload()}>{label}</Button>{guarded.error && <p role="alert">{guarded.error}</p>}</div>;
+}
+
+/**
+ * A local workspace whose launcher lost its Astrid, or whose Astrid is not this page's version. The launcher owns the
+ * Runtime on this computer, so there is no install command and no tour to fall back to: retry, with what to restart.
+ */
+function LocalRuntimeCard({ connection, incompatible = false }: { readonly connection: RuntimeConnectionValue; readonly incompatible?: boolean }) {
+  const message = incompatible ? COPY.localWorkspace.incompatible : COPY.localWorkspace.unavailable;
+  return <Card
+    title={message.title}
+    sentence={message.sentence}
+    action={<div className="space-y-2">
+      <Button type="button" className="h-11 w-full rounded-xl" disabled={connection.isChecking} onClick={connection.connect}>{COPY.localWorkspace.retry}</Button>
+      <p className="text-xs text-muted-foreground">{message.guidance}</p>
+    </div>}
+    status={COPY.waiting}
+  />;
+}
+
+/** A guarded reload is the only way on once the Runtime answering is no longer the one this page connected to. */
+function LocalIdentityCard({ loss }: { readonly loss: RuntimeIdentityLoss }) {
+  const message = loss === 'instance-changed' ? COPY.localWorkspace.restarted : COPY.localWorkspace.workspaceChanged;
+  return <Card title={message.title} sentence={message.sentence} action={<RestartReloadButton label={message.reload} />} />;
+}
+
+/** The local workspace's screens: the launcher's own failure states, never the hosted install or tour ones. */
+function localScreenFor(connection: RuntimeConnectionValue): { name: string; card: ReactNode } | null {
+  const { gateLoss, state } = connection;
+  if (isIdentityLoss(gateLoss)) return { name: `local_${gateLoss}`, card: <LocalIdentityCard loss={gateLoss} /> };
+  if (gateLoss === 'incompatible' || state.status === 'update_needed') return { name: 'local_incompatible', card: <LocalRuntimeCard connection={connection} incompatible /> };
+  if (gateLoss === 'unavailable' || state.status === 'not_running' || state.status === 'refused') return { name: 'local_unavailable', card: <LocalRuntimeCard connection={connection} /> };
+  if (state.status === 'restart') return { name: 'local_restarted', card: <LocalIdentityCard loss="instance-changed" /> };
+  return null;
 }
 
 /** The screen for a connection: its name (the journey and Layout tests read it) and its card. */
 function screenFor(connection: RuntimeConnectionValue, onBack?: () => void): { name: string; card: ReactNode } | null {
   const { state } = connection;
+  if (connection.localWorkspace) return localScreenFor(connection);
   switch (state.status) {
     case 'needs_permission': return { name: connection.isChecking ? 'pending' : 'permission', card: <PermissionCard connection={connection} onBack={onBack} /> };
     case 'phone': return { name: 'phone', card: <PhoneCard onBack={onBack} /> };

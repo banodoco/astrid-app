@@ -21,6 +21,7 @@ import { useReplayEditorTour } from './hooks/useReplayEditorTour';
 import { useResetCurrentShotOnRouteChange } from './hooks/useResetCurrentShotOnRouteChange';
 import { LayoutMainContent } from './components/LayoutMainContent';
 import { usePanesStore } from '@/shared/state/panesStore';
+import { useGalleryPaneHosted } from '@/shared/state/paneControlsHost';
 import { AppFrame } from './components/AppFrame';
 
 // Scroll to top component
@@ -47,6 +48,10 @@ const LayoutShell: React.FC = () => {
   const shotsPaneWidth = usePanesStore((state) => state.shotsPaneWidth);
   const isGenerationsPaneLocked = usePanesStore((state) => state.isGenerationsPaneLocked);
   const generationsPaneHeight = usePanesStore((state) => state.generationsPaneHeight);
+
+  // Plan 24 `LW-4` — the video editor's panel host owns the gallery while it is
+  // mounted, so this floating mount does not render a second one.
+  const galleryPaneHosted = useGalleryPaneHosted();
 
   // Mobile detection for split-view scroll handling
   const isMobile = useIsMobile();
@@ -123,7 +128,10 @@ const LayoutShell: React.FC = () => {
         <EditorPane />
         <TasksPane />
         <ToolsPane />
-        <GenerationsPane />
+        {/* Plan 24 `LW-4` — the video editor hosts the gallery as a panel of
+            its own workspace, so the floating mount steps aside there. The one
+            `panesStore` still drives it: opening the pane is the same event. */}
+        {galleryPaneHosted ? null : <GenerationsPane />}
       </>
 
       {/* Social Icons Footer */}

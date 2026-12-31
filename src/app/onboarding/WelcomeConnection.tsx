@@ -5,7 +5,7 @@ import { RuntimeConnectionPanel } from '@/shared/components/RuntimeConnection/Ru
 import { StarterProjectHandoff } from './StarterProjectHandoff.tsx';
 import { completeWelcome } from './welcomeProgress.ts';
 
-export default function WelcomeConnection({ onBack }: { readonly onBack: () => void }) {
+export default function WelcomeConnection({ onBack }: { readonly onBack?: () => void }) {
   // The durable welcome phase is the handoff into a new app window and across reloads. Its gate is armed in this
   // window; a sessionStorage flag from the installing tab cannot follow the app into its own window.
   const runtime = runtimeOrigin();

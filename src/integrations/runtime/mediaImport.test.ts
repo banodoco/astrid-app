@@ -10,6 +10,7 @@ import { RUNTIME_CLIENT_SCOPES } from './client.ts';
 
 const PROJECT_ID = 'project-imports';
 const ASSET_ID = `sha256:${'a'.repeat(64)}`;
+const BARE_ASSET_ID = 'a'.repeat(64);
 const browserStorage = new Map<string, string>();
 const localStorageFixture = {
   clear: () => browserStorage.clear(),
@@ -47,6 +48,7 @@ function receipt(key: string) {
 
 function createTransport(options: {
   lostAck?: boolean;
+  assetId?: string;
   importedProject?: string;
   selection?: Partial<{
     asset: string;
@@ -58,6 +60,7 @@ function createTransport(options: {
 } = {}) {
   const requests: Array<{ method: string; path: string; headers: Record<string, string>; body?: RequestBody }> = [];
   let importPostCount = 0;
+  const assetId = options.assetId ?? ASSET_ID;
   const completed = {
     provider: 'runtime' as const,
     project: options.importedProject ?? PROJECT_ID,
@@ -66,8 +69,8 @@ function createTransport(options: {
     task_id: 'task-import',
     generation_id: 'generation-import',
     variant_id: 'variant-import',
-    asset_id: ASSET_ID,
-    entry: { object_id: ASSET_ID, media_type: 'video/mp4', size: 4, filename: 'clip.mp4' },
+    asset_id: assetId,
+    entry: { object_id: assetId, media_type: 'video/mp4', size: 4, filename: 'clip.mp4' },
     provenance: { source: 'external_upload', origin: 'imported' },
     actor_id: 'connector-owner',
     duration_seconds: 2.5,
@@ -96,10 +99,10 @@ function createTransport(options: {
         status: 200,
         headers: {},
         body: json({
-          asset: ASSET_ID,
+          asset: assetId,
           generation_id: 'generation-import',
           variant_id: 'variant-import',
-          object_id: ASSET_ID,
+          object_id: assetId,
           catalog_digest: 'sha256:catalog-import',
           ...options.selection,
         }),
@@ -131,7 +134,7 @@ describe('Runtime media import adapter', () => {
       assetId: ASSET_ID,
       entry: {
         media_id: ASSET_ID,
-        content_sha256: ASSET_ID,
+        content_sha256: BARE_ASSET_ID,
         type: 'video/mp4',
         duration: 2.5,
         generationId: 'generation-import',
@@ -150,7 +153,7 @@ describe('Runtime media import adapter', () => {
     expect(JSON.parse(JSON.stringify(prepared.entry))).toEqual({
       file: `http://runtime.test/v1/objects/${encodeURIComponent(ASSET_ID)}`,
       media_id: ASSET_ID,
-      content_sha256: ASSET_ID,
+      content_sha256: BARE_ASSET_ID,
       type: 'video/mp4',
       duration: 2.5,
       generationId: 'generation-import',
@@ -258,5 +261,39 @@ describe('Runtime media import adapter', () => {
       'oversized-object.mp4 exceeds the Workspace Runtime media limit of 5 GiB',
     );
     expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it('writes bare hex content_sha256 for a tagged asset_id without changing the asset identity', async () => {
+    localStorage.clear();
+    const fixture = createTransport();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+
+    const prepared = await provider.prepareMediaImport(
+      new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' }),
+      { durationSeconds: 2.5 },
+    );
+
+    expect(prepared.assetId).toBe(ASSET_ID);
+    expect(prepared.entry.media_id).toBe(ASSET_ID);
+    expect(prepared.entry.file).toContain(encodeURIComponent(ASSET_ID));
+    expect(prepared.entry.content_sha256).toBe(BARE_ASSET_ID);
+    expect(prepared.entry.content_sha256).not.toMatch(/^sha256:/);
+    expect(prepared.entry.content_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('keeps a bare asset_id as bare hex content_sha256', async () => {
+    localStorage.clear();
+    const fixture = createTransport({ assetId: BARE_ASSET_ID });
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+
+    const prepared = await provider.prepareMediaImport(
+      new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' }),
+      { durationSeconds: 2.5 },
+    );
+
+    expect(prepared.assetId).toBe(BARE_ASSET_ID);
+    expect(prepared.entry.media_id).toBe(BARE_ASSET_ID);
+    expect(prepared.entry.content_sha256).toBe(BARE_ASSET_ID);
+    expect(prepared.entry.content_sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 });

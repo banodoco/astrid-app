@@ -21,6 +21,24 @@ import { computeTimelineExtent, maxClipEndSeconds } from '@/tools/video-editor/l
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter';
 import type { ShotGroup } from '@/tools/video-editor/hooks/useShotGroups';
 import type { TimelineInspectorTarget } from '@/tools/video-editor/lib/mobile-interaction-model';
+import { renderHook } from '@testing-library/react';
+import { createInteractionState, type InteractionStateRef } from '@/tools/video-editor/lib/interaction-state';
+import { createFakeIndexedDB } from 'fake-indexeddb';
+import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture';
+import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types';
+import { createCommitOutbox, toOutboxJson } from '@/tools/video-editor/commands/commitOutbox';
+import { createLocalSaveSession } from '@/tools/video-editor/commands/localSaveSession';
+import { withDefaultTimelineOutput } from '@/tools/video-editor/lib/defaults';
+import { buildTimelineData, type TimelineData } from '@/tools/video-editor/lib/timeline-data';
+import { createTimelineLocalSaveHandoff, type TimelineSaveSource } from '@/tools/video-editor/hooks/timelineLocalSaveHandoff';
+import { useTimelineCommit } from '@/tools/video-editor/hooks/useTimelineCommit';
+import { TimelineEventBus } from '@/tools/video-editor/hooks/useTimelineEventBus';
+import { useClipResize, type ClipEdgeResizeEndTarget } from '@/tools/video-editor/hooks/useClipResize';
+import { useShotGroups } from '@/tools/video-editor/hooks/useShotGroups';
+import shotCompositionFixture from '@/tools/video-editor/data/shotComposition.fixture.json';
+import { createShotCompositionAdapter } from '@/tools/video-editor/data/shotCompositionAdapter';
+import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompositionProjection';
+import type { AssetRegistry, ResolvedTimelineConfig, TimelineConfig } from '@/tools/video-editor/types';
 
 // ---------------------------------------------------------------------------
 // Mocks for hooks that require deep context chains
@@ -69,6 +87,15 @@ vi.mock('@/tools/video-editor/hooks/useAddVariantAsGeneration', () => ({
 
 const setGestureOwner = vi.fn();
 
+// The occurrence round trip accepts through the real local save, which checks
+// the contract digest; every other test keeps the real generated digest.
+const contractFixture = vi.hoisted(() => ({ digest: undefined as string | undefined }));
+const CURRENT_V2_DIGEST = 'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2';
+vi.mock('@/integrations/runtime/generated-contract-metadata.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/integrations/runtime/generated-contract-metadata.ts')>();
+  return { ...original, get SCHEMA_DIGEST() { return contractFixture.digest ?? original.SCHEMA_DIGEST; } };
+});
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -103,24 +130,33 @@ const defaultResolvedConfig = {
 };
 
 /** Creates a fresh timeline store with all slices wired for overlay tests. */
-function createOverlayTestStore(options: {
+type OverlayTestStoreOptions = {
   resolvedConfig?: typeof defaultResolvedConfig & { app?: Record<string, unknown> };
   canonicalShotClip?: boolean;
   inspectorTarget?: TimelineInspectorTarget;
-} = {}) {
+  /** Mounted timeline data (replaces the default fixture). */
+  data?: TimelineData;
+  scale?: number;
+  scaleWidth?: number;
+  onClipEdgeResizeEnd?: (params: ClipEdgeResizeEndTarget) => void;
+  interactionStateRef?: InteractionStateRef;
+};
+
+function createOverlayTestStore(options: OverlayTestStoreOptions = {}) {
   const store = createTimelineStore();
-  const testData = options.canonicalShotClip
+  const testData = options.data ?? (options.canonicalShotClip
     ? {
       ...defaultData,
       meta: { ...defaultData.meta, 'clip-1': { ...defaultData.meta['clip-1'], clipType: 'shot' } },
     }
-    : defaultData;
+    : defaultData);
+  const testResolvedConfig = options.data?.resolvedConfig ?? options.resolvedConfig ?? defaultResolvedConfig;
   const selectedClipIds = new Set<string>();
   const selectedClipIdsRef = { current: new Set<string>() };
   store.getState().syncSlices({
     data: {
-      data: { ...testData, dataLanes: [], resolvedConfig: options.resolvedConfig ?? defaultResolvedConfig },
-      resolvedConfig: options.resolvedConfig ?? defaultResolvedConfig,
+      data: { ...testData, dataLanes: [], resolvedConfig: testResolvedConfig },
+      resolvedConfig: testResolvedConfig,
       deviceClass: 'desktop' as const,
       inputModality: 'mouse' as const,
       interactionMode: 'browse' as const,
@@ -146,12 +182,12 @@ function createOverlayTestStore(options: {
       selectedClipHasPredecessor: false,
       compositionSize: { width: 1920, height: 1080 },
       trackScaleMap: {},
-      scale: 30,
-      scaleWidth: 30,
+      scale: options.scale ?? 30,
+      scaleWidth: options.scaleWidth ?? 30,
       isLoading: false,
       dataRef: { current: testData },
       pendingOpsRef: { current: 0 },
-      interactionStateRef: { current: null },
+      interactionStateRef: options.interactionStateRef ?? { current: null },
       coordinator: {
         update: vi.fn(() => null),
         showSecondaryGhosts: vi.fn(),
@@ -201,7 +237,7 @@ function createOverlayTestStore(options: {
       setContextTarget: vi.fn(),
       setInspectorTarget: vi.fn(),
       onActionResizeStart: vi.fn(),
-      onClipEdgeResizeEnd: vi.fn(),
+      onClipEdgeResizeEnd: options.onClipEdgeResizeEnd ?? vi.fn(),
       onTimelineDragOver: vi.fn(),
       onTimelineDragLeave: vi.fn(),
       onTimelineDrop: vi.fn(),
@@ -218,11 +254,7 @@ function createOverlayTestStore(options: {
   return store;
 }
 
-function renderWithStore(ui: React.ReactElement, options: {
-  resolvedConfig?: typeof defaultResolvedConfig & { app?: Record<string, unknown> };
-  canonicalShotClip?: boolean;
-  inspectorTarget?: TimelineInspectorTarget;
-} = {}) {
+function renderWithStore(ui: React.ReactElement, options: OverlayTestStoreOptions = {}) {
   const store = createOverlayTestStore(options);
   return {
     store,
@@ -609,5 +641,241 @@ describe('TimelineEditorCore — geometry', () => {
     expect(rulerContent.style.width).toBe(`${totalWidth}px`);
     expect(grid.style.width).toBe(`${totalWidth}px`);
     expect(scrollContentFooter.style.width).toBe(`${totalWidth}px`);
+  });
+});
+
+describe('TimelineEditorCore — occurrence end-edge handle', () => {
+  // 24 fps at 240 px per second: one frame is 10 px.
+  const FPS = 24;
+  const PPS = 240;
+  afterEach(() => {
+    contractFixture.digest = undefined;
+    __resetSelectionStoreForTests();
+    vi.clearAllMocks();
+  });
+
+  type CanonicalDocument = ReturnType<typeof acceptedCommit>['data']['canonical_document'];
+
+  /** The SWN-4 accepting environment: the real local save session and handoff over u1 [0,3) and u2 [3,6). */
+  async function occurrenceEnvironment() {
+    const head = { projectId: 'project-commit', timelineId: 'timeline-commit', headRevisionId: 'r0', headPublicationId: 'p0' };
+    const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' }, { children: false }).data.canonical_document;
+    const occurrenceRow = (id: string, revisionId: string, atMs: number, ordinal: number) => ({
+      occurrence_id: id, shot_id: `shot-${revisionId}`, shot_revision_id: revisionId, revision_id: revisionId,
+      placement: { start_ms: atMs, track: 'v1' }, track: 'v1', at_ms: atMs, duration_ms: 3000, ordinal,
+      source_offset: 0, speed: 1,
+    });
+    const occurrences = [occurrenceRow('u1', 'rev-u1', 0, 0), occurrenceRow('u2', 'rev-u2', 3000, 1)];
+    const projectedClip = (id: string) => ({
+      id: `${id}:alpha-video`, track: 'v1', at: id === 'u1' ? 0 : 3, hold: 3, clipType: 'media', asset: 'asset-video',
+      from: 0, to: 3, speed: 1,
+      app: { canonical: { occurrenceId: id, rawClipId: 'alpha-video', clipRef: `occurrence:${id}/clip:alpha-video` } },
+    });
+    const config = {
+      output: { resolution: '1920x1080', fps: FPS, file: 'u.mp4' },
+      tracks: [{ id: 'v1', kind: 'visual', label: 'Video' }, { id: 'v2', kind: 'visual', label: 'Spare' }],
+      clips: [projectedClip('u1'), projectedClip('u2'), { id: 'parent-clip', track: 'v2', at: 0, hold: 2, clipType: 'hold' }],
+    };
+    const registry = { assets: { 'asset-video': { file: 'alpha.mp4', type: 'video/mp4', duration: 3 } } };
+    document.parent_revision.payload = { config: structuredClone(config), registry: structuredClone(registry), occurrences } as never;
+    for (const occurrence of occurrences) {
+      const shotPayload = { name: 'Shot', internal_timeline_revision_id: `internal-${occurrence.occurrence_id}`, timing: { duration_ms: 3000 }, assets: [] };
+      const internalPayload = {
+        tracks: [{ id: 'video', kind: 'visual', label: 'Video' }, { id: 'audio', kind: 'audio', label: 'Audio' }],
+        clips: [
+          { id: 'alpha-video', track: 'video', at: 0, hold: 3, clipType: 'media', asset: 'asset-video', from: 0, to: 3, speed: 1 },
+          { id: 'alpha-audio', track: 'audio', at: 0, hold: 3, clipType: 'media', asset: 'asset-audio', from: 0, to: 3, speed: 1 },
+        ],
+      };
+      const shot = { shot_id: occurrence.shot_id, revision_id: occurrence.shot_revision_id, internal_timeline_revision_id: `internal-${occurrence.occurrence_id}`,
+        content_digest: fixtureDigest(shotPayload), payload: shotPayload };
+      const internal = { timeline_id: `internal-timeline-${occurrence.occurrence_id}`, revision_id: `internal-${occurrence.occurrence_id}`,
+        content_digest: fixtureDigest(internalPayload), payload: internalPayload };
+      document.shot_revisions.push(shot as never);
+      document.internal_timeline_revisions.push(internal as never);
+      document.dependency_manifest.shots.push({ shot_id: shot.shot_id, revision_id: shot.revision_id, internal_timeline_revision_id: shot.internal_timeline_revision_id, content_digest: shot.content_digest });
+      document.dependency_manifest.internal_timelines.push({ timeline_id: internal.timeline_id, revision_id: internal.revision_id, content_digest: internal.content_digest });
+    }
+    document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
+    const built = await buildTimelineData({ ...structuredClone(config), ...withDefaultTimelineOutput(structuredClone(config) as never) } as unknown as TimelineConfig, structuredClone(registry) as AssetRegistry);
+    const source: TimelineSaveSource = { config: built.config, registry: built.registry, head };
+    const displayHeadOf = (basis: { head: { revisionId: string; publicationId: string } }) => ({
+      projectId: 'project-commit', timelineId: 'timeline-commit',
+      headRevisionId: basis.head.revisionId, headPublicationId: basis.head.publicationId,
+    });
+    const historyEntry = (publication: string, revision: string, previous: { publication_id: string; revision_id: string } | null, intent: string) => ({
+      publication_id: publication, revision_id: revision, previous, publisher: 'actor', intent,
+      records: { schema_version: 1, commands: [], steps: [], undo_of: [], undo_steps: null, restored_from: null },
+    });
+    type Basis = { head: { revisionId: string; publicationId: string }; canonicalDocument: CanonicalDocument; history?: unknown };
+    let durable: Basis = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document,
+      history: { items: [], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } } };
+    let acceptedSource: TimelineSaveSource | undefined;
+    let counter = 0;
+    const send = vi.fn(async (request: CommitRequest, key: string) => {
+      counter++;
+      const next = structuredClone(durable.canonicalDocument);
+      const payload = next.parent_revision.payload as unknown as { occurrences: Array<Record<string, unknown>> };
+      for (const command of request.commands) {
+        if (command.op !== 'doc.patch') continue;
+        for (const change of (command.args as { changes: Array<Record<string, unknown>> }).changes) {
+          const path = change.path as string[];
+          if (change.op === 'set' && path[0] === 'occurrences') {
+            payload.occurrences.find(row => row.occurrence_id === path[1].slice('occurrence_id:'.length))!.duration_ms = change.value;
+          }
+        }
+      }
+      const headPin = { revisionId: `r${counter}`, publicationId: `p${counter}` };
+      next.parent_revision.revision_id = headPin.revisionId;
+      next.parent_revision.content_digest = fixtureDigest(next.parent_revision.payload);
+      const history = { items: [historyEntry('p0', 'r0', null, 'bootstrap'),
+        historyEntry(headPin.publicationId, headPin.revisionId, { publication_id: 'p0', revision_id: 'r0' }, 'recorded')],
+      next_cursor: null, head: { revision_id: headPin.revisionId, publication_id: headPin.publicationId } };
+      durable = { head: headPin, canonicalDocument: next, history };
+      const acceptedConfig = (next.parent_revision.payload as unknown as { config: TimelineConfig }).config;
+      const acceptedBuilt = await buildTimelineData(
+        { ...structuredClone(acceptedConfig), ...withDefaultTimelineOutput(structuredClone(acceptedConfig) as never) } as unknown as TimelineConfig,
+        structuredClone((next.parent_revision.payload as unknown as { registry: AssetRegistry }).registry));
+      acceptedSource = { config: acceptedBuilt.config, registry: acceptedBuilt.registry, head: displayHeadOf(durable) };
+      const response = acceptedCommit({ revision_id: headPin.revisionId, publication_id: headPin.publicationId },
+        { revision_id: 'r0', publication_id: 'p0' }, { commands: request.commands });
+      response.data.canonical_document = next;
+      response.data.document_digest = fixtureDigest(next);
+      response.receipt.idempotency_key = key;
+      response.receipt.result = response.data;
+      return { response, accepted: headPin, canonicalDocument: next, graph: {}, receipt: response.receipt };
+    });
+    const initial = structuredClone(durable);
+    const scope = { realmId: 'realm', actorId: 'actor', projectId: head.projectId, timelineId: head.timelineId };
+    const outboxes = createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_key, work) => work() });
+    const session = await createLocalSaveSession({ scope, initial: initial as never, document: toOutboxJson(document), outboxes, send,
+      loadLatest: async () => structuredClone(durable) as never, changed: vi.fn(),
+      prepareDisplay: async basis => ({ document: toOutboxJson(basis.canonicalDocument), adopt() {} }) } as never);
+    const receipt = vi.fn((basis: Basis) => ({ source: acceptedSource ?? source, receipt: { configVersion: 2, head: displayHeadOf(basis) } }));
+    const handoff = createTimelineLocalSaveHandoff({ initial: initial as never, source, session,
+      adopted: receipt as never, loadHistory: async () => structuredClone(durable) as never });
+    return { source, scope, outboxes, send, session, handoff, durable: () => structuredClone(durable) };
+  }
+
+  /** Production read of a canonical document: graph → composition adapter → projection → rows, occurrences. */
+  async function projectDocument(document: CanonicalDocument) {
+    const graph = structuredClone(shotCompositionFixture) as typeof shotCompositionFixture;
+    const baseRevision = graph.shot_revisions.find(item => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!;
+    const makeRevision = (shotId: string, revisionId: string) => {
+      const revision = structuredClone(baseRevision);
+      revision.shot_id = shotId;
+      revision.revision_id = revisionId;
+      revision.dependencies = [];
+      revision.timing = { duration_ms: 3000 } as typeof revision.timing;
+      const timeline = revision.internal_timeline_revision.timeline as { clips: Array<Record<string, unknown>> };
+      timeline.clips = timeline.clips.map(clip => ({ ...clip, duration_ms: 3000 }));
+      return revision;
+    };
+    const rows = (document.parent_revision.payload as unknown as { occurrences: Array<Record<string, unknown>> }).occurrences;
+    graph.shot_revisions = [makeRevision('shot-rev-u1', 'rev-u1'), makeRevision('shot-rev-u2', 'rev-u2')];
+    graph.occurrences = rows.map((row, ordinal) => ({
+      occurrence_id: row.occurrence_id as string, parent_document_id: 'document-primary',
+      shot_id: row.shot_id as string, revision_id: row.revision_id as string, ordinal,
+      at_ms: row.at_ms as number, duration_ms: row.duration_ms as number,
+      stable_deep_link: `project/project-001/document/document-primary/shot/${row.shot_id as string}/revision/${row.revision_id as string}/occurrence/${row.occurrence_id as string}`,
+      output_identity: `project/project-001/document/document-primary/occurrence/${row.occurrence_id as string}/output/final-video`,
+    })) as typeof graph.occurrences;
+    const composition = createShotCompositionAdapter({ load: async () => graph as never }).prepare(graph as never);
+    const base = { output: { resolution: '1920x1080', fps: FPS, file: 'u.mp4' },
+      tracks: [{ id: 'video', kind: 'visual', label: 'Video' }], clips: [], registry: {} } as unknown as ResolvedTimelineConfig;
+    const projection = projectCanonicalComposition(composition, base);
+    const data = await buildTimelineData(projection.config as unknown as TimelineConfig, { assets: {} });
+    return { data, occurrences: composition.occurrences };
+  }
+
+  const shotGroupsFor = (data: TimelineData, occurrences: Awaited<ReturnType<typeof projectDocument>>['occurrences']) => (
+    renderHook(() => useShotGroups(data.rows, [], occurrences)).result.current
+  );
+  const handleOf = (container: HTMLElement, occurrenceId: string) => (
+    container.querySelector<HTMLElement>(`[data-occurrence-window="${occurrenceId}"]`)
+  );
+  const rightEdgePx = (element: HTMLElement) => parseFloat(element.style.left) + parseFloat(element.style.width);
+
+  it('passes the mounted resize end to one end-edge handle per occurrence; Escape ends it cancelled', async () => {
+    const { data, occurrences } = await projectDocument((await occurrenceEnvironment()).durable().canonicalDocument);
+    const onClipEdgeResizeEnd = vi.fn();
+    const interactionStateRef: InteractionStateRef = { current: createInteractionState() };
+    const shotGroups = shotGroupsFor(data, occurrences);
+    const { container } = renderWithStore(<TimelineEditorCore shotGroups={shotGroups} />,
+      { data, scale: 1, scaleWidth: PPS, onClipEdgeResizeEnd, interactionStateRef });
+    expect(container.querySelectorAll('[data-occurrence-window]')).toHaveLength(2);
+    const u2 = handleOf(container, 'u2')!;
+    expect(u2.dataset.occurrenceClipId?.startsWith('u2:')).toBe(true);
+
+    const pointer = (type: string, target: EventTarget, clientX: number) => act(() => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }));
+    });
+    pointer('pointerdown', u2, 1000);
+    pointer('pointermove', window, 880);
+    expect(interactionStateRef.current.resize).toBe(true);
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    pointer('pointerup', window, 880);
+    expect(onClipEdgeResizeEnd).toHaveBeenCalledOnce();
+    expect(onClipEdgeResizeEnd.mock.calls[0][0]).toMatchObject({ cancelled: true, session: { context: { kind: 'occurrence', occurrenceId: 'u2' } } });
+    expect(setGestureOwner).toHaveBeenCalledWith('trim');
+    expect(setGestureOwner).toHaveBeenLastCalledWith('none');
+    expect(interactionStateRef.current.resize).toBe(false);
+  });
+
+  it('round trip: drag u2 12 frames left, flush through the local save to acceptance, reload, and the handle is at frame 132', async () => {
+    contractFixture.digest = CURRENT_V2_DIGEST;
+    const env = await occurrenceEnvironment();
+    const current = await buildTimelineData(env.source.config, env.source.registry, undefined, 1, undefined, env.source.head);
+    const eventBus = new TimelineEventBus();
+    let captured: Promise<void> | undefined;
+    const offSave = eventBus.on('scheduleSave', (next, options) => {
+      captured = env.handoff.capture({ config: next.config, registry: next.registry, head: next.head }, options?.gestureBasis);
+    });
+    const mounted = renderHook(() => {
+      const commit = useTimelineCommit({ eventBus, initialData: current, lastSavedSignatureRef: { current: current.stableSignature } });
+      return useClipResize({ dataRef: commit.dataRef, applyEdit: commit.applyEdit });
+    });
+    try {
+      // Before: the production read of the original document, mounted on the editing source's rows.
+      const before = await projectDocument(env.durable().canonicalDocument);
+      const view = renderWithStore(<TimelineEditorCore shotGroups={shotGroupsFor(current, before.occurrences)} />, {
+        data: current, scale: 1, scaleWidth: PPS, interactionStateRef: { current: createInteractionState() },
+        onClipEdgeResizeEnd: (target) => mounted.result.current.onClipEdgeResizeEnd(target),
+      });
+      const u2 = handleOf(view.container, 'u2')!;
+      const pointer = (type: string, target: EventTarget, clientX: number) => act(() => {
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }));
+      });
+      pointer('pointerdown', u2, 2000);
+      pointer('pointermove', window, 2000 - 60);
+      pointer('pointermove', window, 2000 - 12 * (PPS / FPS));
+      pointer('pointerup', window, 2000 - 12 * (PPS / FPS));
+      view.unmount();
+
+      expect(captured).toBeDefined();
+      await captured;
+      const [stored] = await env.outboxes.list(env.scope);
+      expect(stored.intents).toHaveLength(1);
+      const intent = stored.intents[0].payload.documentIntent as { changes?: unknown; patch?: { changes: unknown } };
+      expect(intent.changes ?? intent.patch?.changes).toEqual([
+        { op: 'set', ref: 'parent', path: ['occurrences', 'occurrence_id:u2', 'duration_ms'], before: { state: 'present', value: 3000 }, value: 2500 },
+      ]);
+      await expect(env.handoff.flush()).resolves.toMatchObject({ head: { headRevisionId: 'r1', headPublicationId: 'p1' } });
+      expect(env.send).toHaveBeenCalledOnce();
+
+      // Reload: the accepted canonical document through the production read, nothing hand-set.
+      const accepted = env.durable().canonicalDocument;
+      const reloaded = await projectDocument(accepted);
+      const groups = shotGroupsFor(reloaded.data, reloaded.occurrences);
+      expect(groups.map(group => [group.canonicalIdentity?.occurrenceId, group.start, group.end])).toEqual([['u1', 0, 3], ['u2', 3, 5.5]]);
+      const after = renderWithStore(<TimelineEditorCore shotGroups={groups} />,
+        { data: reloaded.data, scale: 1, scaleWidth: PPS, onClipEdgeResizeEnd: vi.fn() });
+      const origin = parseFloat(after.container.querySelector<HTMLElement>('[data-shot-group-body]')!.style.left);
+      const frameAt = (element: HTMLElement) => Math.round((rightEdgePx(element) - origin) / (PPS / FPS));
+      expect(frameAt(handleOf(after.container, 'u1')!)).toBe(72);
+      expect(frameAt(handleOf(after.container, 'u2')!)).toBe(132);
+    } finally {
+      offSave(); mounted.unmount(); await env.session.dispose();
+    }
   });
 });

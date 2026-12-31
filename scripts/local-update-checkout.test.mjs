@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile, unlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
 
 import {
+  appendAppUpdateLog,
+  APP_UPDATE_LOG_NAME,
   moveCheckout,
   preflightUpdate,
   prepareUpdate,
@@ -291,13 +293,34 @@ test('npm ci failure cleans its worktree and leaves the active checkout unchange
   const f = await fixture(); t.after(f.close);
   const target = await candidate(f);
   const before = await sha(f.cwd);
+  const preparationDirectory = await mkdtemp(join(tmpdir(), 'astrid-prepare-log-'));
+  t.after(() => rm(preparationDirectory, { recursive: true, force: true }));
   await assert.rejects(
-    prepareUpdate({ cwd: f.cwd, target, runCommand: async () => { throw new Error('fixture npm ci failure'); } }),
+    prepareUpdate({ cwd: f.cwd, target, preparationDirectory, runCommand: async () => { throw new Error('fixture npm ci failure'); } }),
     (error) => error instanceof UpdateError && error.step === 'prepare-install' && error.code === 'prepare_install_failed',
   );
   assert.equal(await sha(f.cwd), before);
   assert.equal((await git(f.cwd, 'status', '--porcelain')).stdout, '');
   assert.equal((await git(f.cwd, 'worktree', 'list', '--porcelain')).stdout.split('worktree ').length, 2);
+  // The App half logs the failed npm ci under its own label, owner-only, beside the install's records.
+  const logPath = join(preparationDirectory, APP_UPDATE_LOG_NAME);
+  const log = await readFile(logPath, 'utf8');
+  assert.match(log, /^prepare-install: .*npm-cli\.js ci$/m);
+  assert.match(log, /^prepare-install: failed: fixture npm ci failure$/m);
+  assert.equal((await stat(logPath)).mode & 0o777, 0o600);
+});
+
+test('the App-half update log is bounded, redacted and owner-only', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'astrid-prepare-log-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await appendAppUpdateLog(directory, ['prepare-install: npm ci --token=supersecret']);
+  const path = join(directory, APP_UPDATE_LOG_NAME);
+  assert.doesNotMatch(await readFile(path, 'utf8'), /supersecret/);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  await appendAppUpdateLog(directory, Array.from({ length: 400 }, (_, index) => `line ${index}`));
+  const lines = (await readFile(path, 'utf8')).trimEnd().split('\n');
+  assert.equal(lines.length, 200);
+  assert.equal(lines.at(-1), 'line 399');
 });
 
 test('move rechecks local edits immediately before changing HEAD', async (t) => {

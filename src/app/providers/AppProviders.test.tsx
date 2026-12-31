@@ -17,6 +17,7 @@ vi.mock('@/integrations/runtime/client', () => ({
     listProjects = mocks.listProjects;
     listTimelines = mocks.listTimelines;
   },
+  initializeWorkspaceRuntimeIdentity: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/shared/components/AstridLoading', () => ({ AstridLoading: () => <div data-testid="runtime-document-loading" /> }));

@@ -75,6 +75,14 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   useTimelineConfigVersion: () => 13,
   useTimelinePlaybackContextSafe: () => null,
+  // Plan 24 R1.13 — `useFocusedPreviewHandle` resolves its panel through these
+  // two readers. Focus *resolution* is not mocked: `resolvePlayablePanelId`
+  // keeps its real body, and with no timeline store mounted the safe reader
+  // keeps its documented `null` contract, so the editor falls back to the inert
+  // ref exactly as production does.
+  resolvePlayablePanelId: (state: { focusedPanelId: string | null; playablePanelId: string | null }) =>
+    state.focusedPanelId ?? state.playablePanelId,
+  useSafeTimelineStoreValue: () => null,
   useTimelineDataSelector: (selector: (value: unknown) => unknown) => selector({
     data,
     resolvedConfig: data.resolvedConfig,

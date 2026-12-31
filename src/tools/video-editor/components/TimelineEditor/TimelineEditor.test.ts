@@ -5,6 +5,7 @@ import { buildDeleteShotGroupMutation } from '@/tools/video-editor/lib/shot-grou
 import type { TimelineConfig } from '@/tools/video-editor/types';
 import type { ResolvedTimelineClip, TrackDefinition } from '@/tools/video-editor/types';
 import type { TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
+import { resolveHostWaveformAudioSrc as resolveBodyWaveform } from './TimelineEditorCoreBody';
 import {
   resolveSelectedGenerationIdsForShotCreation,
   resolveVideoClipDoubleClickResolution,
@@ -143,6 +144,19 @@ describe('resolveHostWaveformAudioSrc', () => {
     expect(resolveHostWaveformAudioSrc(clip(), visualTrack, silentHashes)).toBeUndefined();
     expect(resolveHostWaveformAudioSrc(clip({assetEntry: {file: 'replacement.mp4', src: '/replacement.mp4', type: 'video/mp4', content_sha256: 'changed-hash'}}), visualTrack, silentHashes)).toBe('/replacement.mp4');
     expect(resolveHostWaveformAudioSrc(clip(), visualTrack)).toBe('/silent.mp4');
+  });
+
+  it('lets an embedded timeline draw its own verified audio envelope without suppressing other clips', () => {
+    const audio = clip({
+      track: 'A1', asset: 'score',
+      assetEntry: {file: 'score.mp3', src: '/score.mp3', type: 'audio/mpeg', content_sha256: 'registered'},
+    });
+    const peaks = {score: 'registered'};
+    expect(resolveBodyWaveform(audio, audioTrack, undefined, peaks)).toBeUndefined();
+    expect(resolveBodyWaveform(audio, audioTrack, undefined, {score: 'different'})).toBe('/score.mp3');
+    expect(resolveBodyWaveform(audio, audioTrack, peaks)).toBe('/score.mp3');
+    expect(resolveBodyWaveform(audio, audioTrack)).toBe('/score.mp3');
+    expect(resolveBodyWaveform(clip(), visualTrack, undefined, silentHashes)).toBe('/silent.mp4');
   });
 
   it('keeps audio-track waveforms enabled even when the visual source hash is in the silent set', () => {

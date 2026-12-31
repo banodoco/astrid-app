@@ -54,6 +54,8 @@ vi.mock('@/shared/contexts/AgentChatContext', () => ({
 
 vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext', () => ({
   useVideoEditorRuntime: (...args: unknown[]) => mocks.useVideoEditorRuntime(...args),
+  // The composer renders inside the chat pane and reads the same (optional) runtime context.
+  useOptionalVideoEditorRuntime: (...args: unknown[]) => mocks.useVideoEditorRuntime(...args),
 }));
 
 vi.mock('@/shared/state/selectionStore', async (importOriginal) => ({

@@ -271,7 +271,7 @@ for (const width of [390, 1440]) {
         if (width === 390) expect(c.bodyOverSigilContrast).toBeGreaterThanOrEqual(4.5);
       }
       measurements.push({ mode, colours });
-      await control.evaluate(node => node.remove());
+      await control.evaluate(node => { node.parentNode?.removeChild(node); });
     }
     await expect(cards.locator('h3')).toHaveText(feed.principles.map(p => p.title));
     await expect(cards.locator('.astrid-vision-principle-statement')).toHaveText(feed.principles.map(p => p.statement!));
@@ -287,6 +287,13 @@ for (const width of [390, 1440]) {
     if (width === 1440) test.use({ isMobile: false, deviceScaleFactor: 1, hasTouch: false });
   test(`scrolled Vision returns to the retained main page without moving its snapshot at ${width}px`, async ({ page }, info) => {
     await pinLive(page);
+    // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
+    // loop on the host thread in WebKit and starves both the page-transition
+    // marker clear and the frame sampling below. Defer the embed past this
+    // trace; the planet has its own dedicated coverage.
+    let releasePlanet!: () => void;
+    const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
+    await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.addInitScript(() => {
@@ -330,9 +337,24 @@ for (const width of [390, 1440]) {
     await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
     const expectedHomeY = await page.evaluate(() => (window as typeof window & { __homeTapY: number }).__homeTapY);
     expect(Number.isFinite(expectedHomeY)).toBe(true);
+    // The condensed Vision header folds its wordmark after the scroll lands and
+    // the browser then re-anchors the page by the folded height (900 -> 886).
+    // Sample until that re-anchor settles so this reads the scroll the
+    // transition will record, not the transient value the fold replaces.
     const outgoing = await page.evaluate(() => new Promise<number>(resolve => {
       window.scrollTo({ top: 900, behavior: 'instant' });
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY)));
+      const started = performance.now();
+      let previous = Number.NaN;
+      let stable = 0;
+      const sample = () => {
+        const y = window.scrollY;
+        stable = y === previous ? stable + 1 : 0;
+        previous = y;
+        const elapsed = performance.now() - started;
+        if ((stable >= 24 && elapsed >= 800) || elapsed >= 3_000) resolve(y);
+        else requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
     }));
     expect(outgoing).toBeGreaterThan(500);
     // The sticky link shrinks while its wordmark folds. Locator.click() can
@@ -362,12 +384,14 @@ for (const width of [390, 1440]) {
       }).__roomTransitions.filter(r => r.destination === 'home').at(-1)!);
       mkdirSync(folder, { recursive: true });
       writeFileSync(`${folder}/room-transition-${info.project.name}-${width}.json`, JSON.stringify(record, null, 2));
-      const sharedBrand = width > 640 && expectedHomeY <= 72;
-      expect(record.presentation).toBe(sharedBrand ? 'brand' : 'crossfade');
+      const sharedBrand = expectedHomeY <= 72;
+      expect(record.presentation).toBe(sharedBrand ? 'brand' : 'sheet');
       expect(record.outgoing).toBeGreaterThan(500);
       expect(record.outgoing).toBeCloseTo(outgoing, 0);
       expect(record.snapshot.scroll).toBeCloseTo(expectedHomeY, 0);
-      expect(record.named).toEqual(sharedBrand ? ['astrid-brand-mink', 'astrid-brand-name', 'astrid-brand-beta'] : []);
+      const names = ['astrid-brand-mink', 'astrid-brand-name', 'astrid-brand-beta'];
+      if (width <= 640) names.push('astrid-home-links');
+      expect(record.named).toEqual(sharedBrand ? names : []);
       for (const frame of record.frames) {
         expect(frame.scroll).toBeCloseTo(expectedHomeY, 0);
         expect(Math.abs(frame.top - record.snapshot.top)).toBeLessThan(1);
@@ -378,6 +402,7 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => history.scrollRestoration)).toBe('manual');
     mkdirSync(folder, { recursive: true });
     await page.screenshot({ path: `${folder}/real-main-after-vision-${info.project.name}-${width}.png` });
+    releasePlanet();
   });
   });
 }

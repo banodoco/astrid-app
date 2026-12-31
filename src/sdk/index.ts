@@ -115,7 +115,7 @@ export type { DataKindContribution, DataShape, DataCoordinateDomain, DataLaneRen
 export { sourceToTimelineTime, timelineToSourceTime } from './video/timeline/sourceTime';
 export type { TimelineOverlayManifestContribution, TimelineOverlayDescriptor, ResolvedTimelineOverlayDescriptor, TimelineOverlayGeometryInput, TimelineOverlayGeometry, TimelineViewportSnapshot, TimelineViewportStore, TimelinePlayheadSnapshot, TimelinePlayheadStore, TimelineOverlaySelection, TimelineOverlayRenderProps, TimelinePointMarker, TimelineMarkerChange, TimelineMarkerLayerOptions, TimelineOverlayPrimitives } from './video/families/timelineOverlays';
 export { createTimelineOverlayGeometry } from './video/families/timelineOverlays';
-export type { TimelineViewSnapshot, TimelineViewStore } from './video/timeline/viewState';
+export type { TimelineSurfaceView, TimelineViewSnapshot, TimelineViewStore } from './video/timeline/viewState';
 
 // ===========================================================================
 // Video: Composition (reference identity)

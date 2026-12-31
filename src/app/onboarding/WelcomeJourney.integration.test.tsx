@@ -10,7 +10,7 @@ import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from '@/
 import type { Health, Handshake, MutationReceipt, Project, Realm } from '@/integrations/runtime/generated.ts';
 import { WelcomeFlow } from './WelcomeFlow.tsx';
 import { PENDING_STARTER_PROJECT_KEY } from './StarterProjectHandoff.tsx';
-import { entryFor, readWelcomePhase, writeWelcomePhase } from './welcomeProgress.ts';
+import { entryFor, readWelcomePhase, resetWelcomePhase } from './welcomeProgress.ts';
 
 // One mounted journey keeps the mode chooser, permission/reachability gate, project handoff,
 // Runtime client negotiation and canonical timeline creation real. Only the browser permission
@@ -117,7 +117,7 @@ function runtimeDoor({ unavailable = false, failDiscovery = false } = {}) {
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  writeWelcomePhase(null);
+  resetWelcomePhase();
   navigate.mockReset();
   replaceNavigate.mockReset();
   permissions.query.mockClear();
@@ -146,7 +146,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  writeWelcomePhase(null);
+  resetWelcomePhase();
 });
 
 function chooseHosted() {

@@ -53,7 +53,7 @@ describe('update status queries', () => {
     expect(versionLabel(15, { '16': '0.1.0' })).toBe('an earlier version');
   });
 
-  it('uses zero for an absent installed release and queries the live build and manifest without cache', async () => {
+  it('treats an absent installed release as unknown and queries the live build and manifest without cache', async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
       .mockResolvedValueOnce(response({ release: 4 }));
@@ -61,9 +61,11 @@ describe('update status queries', () => {
     expect(fetcher.mock.calls.map(([url, options]) => [url, options?.cache])).toEqual([
       ['/build.json', 'no-store'], ['/install-manifest.json', 'no-store'],
     ]);
+    // Display fallback stays 0, but direction is unknown: never behind without a number.
     expect(result.release).toBe(0);
-    expect(result.behind).toBe(true);
-    expect(result.resolution.installedRelease).toBe(0);
+    expect(result.behind).toBe(false);
+    expect(result.installedReleaseKnown).toBe(false);
+    expect(result.resolution.installedRelease).toBeUndefined();
     expect(result.resolution.updateNowAvailable).toBeUndefined();
   });
 
@@ -75,9 +77,36 @@ describe('update status queries', () => {
     expect(withRelease).toMatchObject({ release: 4, behind: false });
     expect(withRelease.resolution).toMatchObject({ installedRelease: 4, releaseBehind: false });
     const withoutRelease = await checkHostedUpdate(health(), served());
-    expect(withoutRelease).toMatchObject({ release: 0, behind: true });
+    expect(withoutRelease).toMatchObject({ release: 0, behind: false, installedReleaseKnown: false });
+    expect(withoutRelease.resolution.installedRelease).toBeUndefined();
     const malformed = await checkHostedUpdate({ ...(health() as object), release: '4' } as never, served());
-    expect(malformed).toMatchObject({ release: 0, behind: true });
+    expect(malformed).toMatchObject({ release: 0, behind: false, installedReleaseKnown: false });
+    expect(malformed.resolution.installedRelease).toBeUndefined();
+  });
+
+  it('offers no update through checkHostedUpdate when the installed release is malformed or absent', async () => {
+    const served = () => vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
+      .mockResolvedValueOnce(response({ release: 4 }));
+    // Malformed: the field is present but is not a release number, so the direction is unknown, never behind.
+    const malformed = await checkHostedUpdate({ ...(health() as object), release: '4' } as never, served());
+    expect(malformed.behind).toBe(false);
+    expect(malformed.resolution.installedRelease).toBeUndefined();
+    expect(malformed.resolution.releaseBehind).toBeFalsy();
+    expect(malformed.installedReleaseKnown).toBe(false);
+    // Absent: a Runtime with no release field (for example a pre-release-number Runtime) is also unknown:
+    // without a number there is no basis to claim it is behind, so no update is offered from numbers alone.
+    const absent = await checkHostedUpdate(health(), served());
+    expect(absent.behind).toBe(false);
+    expect(absent.resolution.installedRelease).toBeUndefined();
+    expect(absent.resolution.releaseBehind).toBeFalsy();
+    expect(absent.installedReleaseKnown).toBe(false);
+    // A valid number is known and compares normally.
+    const known = await checkHostedUpdate(health(3), served());
+    expect(known.installedReleaseKnown).toBe(true);
+    expect(known.resolution.installedRelease).toBe(3);
+    expect(known.behind).toBe(true);
+    expect(known.resolution.releaseBehind).toBe(true);
   });
 
   it('handles equal, behind, ahead, and required release facts', async () => {
@@ -160,5 +189,29 @@ describe('update status queries', () => {
     expect((await read({ self_update: false, reason: 'source' })).resolution.updateReason).toBe('source');
     expect((await read({ self_update: true })).resolution.updateReason).toBeUndefined();
     expect((await read({})).selfUpdate).toBe(false);
+  });
+
+  it('derives behind from the release numbers on the local path exactly as on the hosted path', async () => {
+    // The launcher's `behind` is a derived field: the page never trusts it over the releases it carries,
+    // so one rule decides direction for hosted and local alike.
+    for (const [installed, served, behind] of [[4, 4, false], [3, 4, true], [5, 4, false]] as const) {
+      const read = (reportedBehind: boolean) => checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({
+        app: 'local-head', servedApp: 'served-head', release: installed, servedRelease: served, behind: reportedBehind,
+      })));
+      for (const reported of [true, false]) {
+        const status = await read(reported);
+        expect(status.behind, `${installed}<${served} reported ${reported}`).toBe(behind);
+        expect(status.resolution.releaseBehind).toBe(behind);
+      }
+    }
+  });
+
+  it('treats an absent installed release as unknown on the local path as on the hosted path', async () => {
+    // A launcher with no release for the checkout gives no basis to say behind: the direction is unknown,
+    // never 0/behind, and the resolution carries no installed release.
+    const status = await checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({ app: 'local-head', servedApp: 'served-head', servedRelease: 4, behind: true })));
+    expect(status).toMatchObject({ release: 0, servedRelease: 4, behind: false, installedReleaseKnown: false });
+    expect(status.resolution.installedRelease).toBeUndefined();
+    expect(status.resolution.releaseBehind).toBe(false);
   });
 });

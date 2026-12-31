@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename, dirname, resolve, join, isAbsolute } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 
 /** The C2 journal in the backend root, or null when no update has left one. */
 export async function readUpdateJournal(root) {
@@ -15,30 +15,46 @@ export function journalSettled(journal) {
   return !journal || ['complete', 'rolled_back'].includes(journal.step);
 }
 
-/** Locate the selected installed backend; source checkouts keep their own update instructions. */
-export function installedBackend(command) {
-  let python;
-  // Venv Python is commonly a symlink to the system interpreter. Its selected
-  // path, rather than that interpreter's realpath, identifies the installation.
-  try { if (isAbsolute(command)) python = resolve(command); } catch { /* explicit installed Python required */ }
-  if (python) {
-    let directory = dirname(python);
-    while (dirname(directory) !== directory) {
-      const marker = join(directory, 'install.json');
-      if (existsSync(marker) && existsSync(join(directory, 'current'))) {
-        const record = JSON.parse(readFileSync(marker, 'utf8'));
-        if (record.owner !== 'haus.astrid.runtime') break;
-        const selected = readFileSync(join(directory, 'current'), 'utf8').trim();
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(selected)) throw new Error('The installed backend selection is invalid');
-        const versionRoot = join(directory, 'versions', selected);
-        const version = JSON.parse(readFileSync(join(versionRoot, 'version.json'), 'utf8'));
-        if (resolve(version.root) !== versionRoot || !resolve(version.python).startsWith(`${versionRoot}/`) && !resolve(version.python).startsWith(`${versionRoot}\\`)) throw new Error('The selected installed Python is invalid');
-        return { root: directory, python: version.python, profile: version.profile, managedBy: record.managed_by };
-      }
-      directory = dirname(directory);
-    }
+const SOURCE_CHECKOUTS = 'This Astrid runs from source checkouts; update those checkouts and restart Astrid before updating the local App. An installed backend is required for npm run update.';
+
+/**
+ * The Agent's one resolver, asked through the interpreter this launcher runs the Runtime with:
+ * `python -I -m astrid.installer.installation --json` answers for that interpreter
+ * `{ program_root, version_root, python, profile, release, owner, managed_by }`, or refuses with
+ * `{ error, step: 'select-backend', code }` (`source-checkout`, exit 3; an invalid installation, exit 1).
+ * An interpreter that answers nothing (a missing Python, or one without the Agent) owns no
+ * installed backend; something that answers off the protocol is reported, never guessed past.
+ */
+function askResolver(command, { spawnProcess = spawnSync } = {}) {
+  const sourceCheckouts = () => Object.assign(new Error(SOURCE_CHECKOUTS), { step: 'select-backend' });
+  if (!isAbsolute(command)) throw sourceCheckouts();
+  const { status, stdout } = spawnProcess(command, ['-I', '-m', 'astrid.installer.installation', '--json'], {
+    stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, PYTHONPATH: '', PYTHONHOME: '' },
+  });
+  let reply;
+  try { reply = JSON.parse(stdout ?? ''); } catch { throw sourceCheckouts(); }
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw sourceCheckouts();
+  if (reply.code === 'source-checkout') throw sourceCheckouts();
+  if (typeof reply.error === 'string') throw Object.assign(new Error(reply.error), { code: reply.code });
+  if (status !== 0 || typeof reply.program_root !== 'string' || !reply.program_root || typeof reply.python !== 'string'
+    || typeof reply.profile !== 'string' || !Number.isSafeInteger(reply.release) || reply.release < 0) {
+    throw new Error('The backend resolver returned invalid data');
   }
-  throw Object.assign(new Error('This Astrid runs from source checkouts; update those checkouts and restart Astrid before updating the local App. An installed backend is required for npm run update.'), { step: 'select-backend' });
+  return reply;
+}
+
+/** The selected installed backend, as the Agent's resolver answers for `command`'s own interpreter. */
+export function installedBackend(command, options) {
+  const { program_root: root, python, profile, release, managed_by: managedBy } = askResolver(command, options);
+  return { root, python, profile, managedBy: managedBy ?? undefined, release };
+}
+
+/**
+ * The release of the selected installed backend, asked of the Agent's resolver without running it.
+ * Anything missing, malformed or refused is unknown (undefined), never a release.
+ */
+export async function installedBackendRelease(backend, options) {
+  try { return installedBackend(backend.python, options).release; } catch { return undefined; }
 }
 
 /** The Agent's run receipt from a final reply, or undefined for an older Agent that sends none. */

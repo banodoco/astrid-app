@@ -7,7 +7,7 @@
 // is validated on its own.
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { canonical, checkManifest, validateRequired } from './pin.mjs';
+import { canonical, checkCliVendorLock, checkManifest, CLI_VENDOR_LOCK_PATH, validateRequired } from './pin.mjs';
 
 export const MANIFEST_PATH = 'public/install-manifest.json';
 export const BOOTSTRAP_PATHS = ['public/install', 'public/install.ps1', 'public/install.sh'];
@@ -136,6 +136,7 @@ async function checkHeadPins(repo, headRef, headSnapshot) {
   const manifest = parseManifest(headSnapshot.manifest, 'head install-manifest.json');
   const lockBytes = readAtRef(repo, headRef, APP_RUNTIME_LOCK_PATH);
   const lockMessage = checkAppRuntimeLock(manifest, lockBytes);
+  checkCliVendorLock(manifest, parseManifest(readAtRef(repo, headRef, CLI_VENDOR_LOCK_PATH), CLI_VENDOR_LOCK_PATH));
   const pinMessage = await checkManifest(manifest);
   return `${lockMessage} ${pinMessage}`;
 }

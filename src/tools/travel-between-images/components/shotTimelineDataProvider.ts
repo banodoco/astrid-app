@@ -31,8 +31,12 @@ import { recordShotTimelinePhase } from '@/tools/video-editor/lib/shot-timeline-
 import {
   enqueueCanonicalShotPublish,
   hardDurationMs,
+  moveContentEndPausesToCut,
+  seamPauseMoveNotice,
   updateCanonicalShotTimeline,
+  type SeamPauseMove,
 } from '@/tools/video-editor/data/shotCompositionEditor.ts';
+import { toast } from '@/shared/components/ui/runtime/sonner.tsx';
 import { createLocalSaveSession, type LocalSave, type LocalSaveSession, type LocalSaveState } from '@/tools/video-editor/commands/localSaveSession.ts';
 import { bindTimelinePersistenceHandoff, type TimelinePersistenceBinding, type TimelinePersistenceHandoff } from '@/tools/video-editor/hooks/timelineLocalSaveHandoff.ts';
 import type { CanonicalDocument, CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
@@ -44,7 +48,10 @@ import type {
   TimelineConfig,
   TrackDefinition,
 } from '@/tools/video-editor/types/index.ts';
-import { timelineContentExtentMs } from '@/tools/video-editor/data/shotCompositionTiming.ts';
+import {
+  timelineContentExtentMs,
+  timelineEditOccurrenceDurationMs,
+} from '@/tools/video-editor/data/shotCompositionTiming.ts';
 import { bridgeMediaUrl } from '@/shared/lib/media/bridgeMediaUrl.ts';
 import { assembleTimelineData, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { buildAssetReferenceMap } from '@/tools/video-editor/lib/asset-registry.ts';
@@ -556,7 +563,17 @@ type PendingCanonicalPublication = {
   expectedHeadRevisionId: string;
   idempotencyKey: string;
   graph: ShotCompositionContract;
+  /** Receipt of pauses moved from an uncut content end to the cut (SWN-11). */
+  seamPauseMoves?: readonly SeamPauseMove[];
 };
+
+/** Log the publish's pause moves and show one non-blocking notice. */
+function announceSeamPauseMoves(moves: readonly SeamPauseMove[] | undefined, headRevisionId: string): void {
+  const notice = moves ? seamPauseMoveNotice(moves) : null;
+  if (!moves || !notice) return;
+  console.info('[ShotTimelinePublish] seam pause moved to cut', { headRevisionId, moves });
+  toast.info(notice);
+}
 
 type ShotTimelineDataProvider = DataProvider & {
   getProjectMediaSelection?: (query: MediaSelectionQuery) => Promise<MediaSelection>;
@@ -1179,12 +1196,20 @@ export function projectShotTimelineDraftComposition(
     && !Array.isArray(revision.internal_timeline_revision)
     ? revision.internal_timeline_revision as JsonObject
     : {};
+  const draftRowMs = timelineEditOccurrenceDurationMs(
+    occurrence.durationMs,
+    timelineContentExtentMs(internal.timeline),
+    extentMs,
+  );
   return {
     ...composition,
     occurrences: composition.occurrences.map((candidate) => candidate.occurrenceId === occurrenceId
       ? {
         ...candidate,
-        durationMs: hardLimitMs === undefined ? extentMs : Math.min(extentMs, hardLimitMs),
+        // The row publish will write (the SWN-4b writer's rule): a cut use
+        // (row below its pre-edit content) keeps its row, any other use
+        // follows the new content extent; capped at the next same-lane use.
+        durationMs: hardLimitMs === undefined ? draftRowMs : Math.min(draftRowMs, hardLimitMs),
         revision: {
           ...revision,
           internal_timeline_revision: { ...internal, timeline },
@@ -1747,17 +1772,23 @@ export function createShotTimelineDataProvider(
                 expectedHeadRevisionId: canonicalBase.headRevisionId,
                 configSignature,
               })).slice(0, 32);
-              const graph = await updateCanonicalShotTimeline(
-                canonicalBase.contract,
-                occurrenceId,
-                timeline,
-                identitySeed,
+              // A pause declared at a migrated use's uncut content end moves
+              // to the cut before the adapter's seam admission sees the graph.
+              // Graphs without that shape come back as the same object.
+              const { graph, moves: seamPauseMoves } = await moveContentEndPausesToCut(
+                await updateCanonicalShotTimeline(
+                  canonicalBase.contract,
+                  occurrenceId,
+                  timeline,
+                  identitySeed,
+                ),
               );
               candidate = {
                 configSignature,
                 expectedHeadRevisionId: canonicalBase.headRevisionId,
                 idempotencyKey: `astrid.shot-popup.${identitySeed}`,
                 graph,
+                ...(seamPauseMoves.length > 0 ? { seamPauseMoves } : {}),
               };
               pendingPublication = candidate;
             }
@@ -1862,6 +1893,7 @@ export function createShotTimelineDataProvider(
             if (timingTraceId) recordShotTimelinePhase(timingTraceId, 'canonical-ack', {
               headRevisionId: acknowledged.headRevisionId,
             });
+            announceSeamPauseMoves(candidate.seamPauseMoves, acknowledged.headRevisionId);
             return acknowledged;
           },
         );

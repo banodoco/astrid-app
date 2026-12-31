@@ -43,7 +43,7 @@ export function SaveBar({ bar, onTryAgain, onDiscard, children, actions, classNa
     <div role="alert" data-save-bar={bar.kind} aria-busy={running} className={`flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2 text-sm ${tone} ${className}`}>
       {children ?? <span>{bar.headline}{since ? ` Since ${since}.` : ''}</span>}
       {actions ?? <div className="flex items-center gap-2">
-        {bar.action === 'none' ? null
+        {bar.action === 'none' || bar.action === 'discard' ? null
           : onTryAgain ? <Button type="button" size="sm" variant={restore ? 'default' : 'outline'} disabled={running}
               onClick={() => run(onTryAgain)}>{restore ? 'Restore' : 'Try again'}</Button> : null}
         {onDiscard ? <Button type="button" size="sm" variant="outline" disabled={running} onClick={() => run(onDiscard)}>Discard</Button> : null}

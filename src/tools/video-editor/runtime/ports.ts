@@ -8,6 +8,7 @@ import type {
 } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import type { AstridAgentElementContext } from '@/tools/video-editor/runtime/element-contract.ts';
 import type { AstridElementOperationAdapter } from '@/tools/video-editor/runtime/element-adapter.ts';
+import type { LiveSceneOperationPort } from '@/tools/video-editor/runtime/liveSceneOperationPort.ts';
 export type CanonicalShotTimelineScope = Readonly<{
   projectId: string;
   parentDocumentId: string;
@@ -105,7 +106,13 @@ export interface VideoEditorAgentChatHost {
     };
     elementContext?: AstridAgentElementContext;
     elementOperationAdapter?: AstridElementOperationAdapter;
-    liveSceneOperationPort?: import('./liveSceneOperationPort').LiveSceneOperationPort;
+    liveSceneOperationPort?: LiveSceneOperationPort;
+    /** The panel agent utterances resolve against (Plan 24 LW-2 §2). */
+    focusedPanelId?: string | null;
+    /** The focused player's playhead, in seconds, read when the agent context is captured (Plan 24 `R1.12`). */
+    focusedTimeReader?: () => number | null;
+    /** The timeline's output fps, read when the agent context is captured (Plan 24 `R1.12`). */
+    fpsReader?: () => number | null;
   }) => void | (() => void);
   /** Activate this registered instance for host Chat/Gallery/Tasks. */
   activateTimeline?: () => void;

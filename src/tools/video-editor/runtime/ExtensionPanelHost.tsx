@@ -7,32 +7,11 @@ import {
   type ContributionErrorInfo,
 } from './ContributionErrorBoundary';
 import { PanelFullscreenFrame } from './PanelFullscreenFrame';
+import { placePanelNode } from './placePanelNode';
 
 /** Stable contribution identity for selection/preferences within a host. */
 export function getPanelKey(panel: Pick<VideoEditorPanelDescriptor, 'extensionId' | 'id'>): string {
   return `${panel.extensionId ?? 'host'}:${panel.id}`;
-}
-
-type MoveBeforeParent = Node & { moveBefore?: (node: Node, child: Node | null) => void };
-
-/**
- * Put a panel's node last in `parent` without recreating it. `Element.moveBefore`
- * (Chromium) keeps iframes, focus and scroll running; elsewhere `appendChild`
- * detaches and reattaches, so an iframe reloads once. React state is unaffected
- * either way because the node is only a portal container.
- */
-export function placePanelNode(node: Node, parent: Node): void {
-  if (node.parentNode === parent && node === parent.lastChild) return;
-  const target = parent as MoveBeforeParent;
-  if (typeof target.moveBefore === 'function' && node.isConnected && parent.isConnected) {
-    try {
-      target.moveBefore(node, null);
-      return;
-    } catch {
-      // Cross-document or disconnected moves throw; fall through to a plain move.
-    }
-  }
-  parent.appendChild(node);
 }
 
 export interface ExtensionPanelHostProps {

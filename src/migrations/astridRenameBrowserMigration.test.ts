@@ -366,6 +366,47 @@ describe('Astrid browser rename migration', () => {
     expect(await databaseNames()).not.toContain(OLD_DATABASES.localMedia.oldName);
   });
 
+  const denied = () => { throw new DOMException('denied', 'SecurityError'); };
+  const skipped = { success: true, skipped: 'storage-unavailable' };
+
+  it('starts without persistence when the browser refuses access to localStorage', async () => {
+    Object.defineProperty(window, 'localStorage', { configurable: true, get: denied });
+    expect(await migrateAstridBrowserStorage()).toEqual(skipped);
+  });
+
+  it('still reports an access failure that is not a storage refusal', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new Error('broken'); } });
+    expect(await migrateAstridBrowserStorage()).toMatchObject({ success: false, store: 'localStorage access' });
+    expect(warning).toHaveBeenCalledOnce();
+  });
+
+  it.each(['getItem', 'setItem'] as const)('starts without persistence when %s is refused and nothing needs moving', async method => {
+    vi.spyOn(browserStorage, method).mockImplementation(denied);
+    expect(await migrateAstridBrowserStorage()).toEqual(skipped);
+  });
+
+  it('leaves existing data alone and unmarked when reads are refused, so a later start migrates it', async () => {
+    await seedEveryListedOldName();
+    const read = vi.spyOn(browserStorage, 'getItem').mockImplementation(denied);
+    expect(await migrateAstridBrowserStorage()).toEqual(skipped);
+    read.mockRestore();
+    expect(browserStorage.getItem(COMPLETION_KEY)).toBeNull();
+    for (const key of OLD_LOCAL_STORAGE_KEYS) expect(browserStorage.getItem(key.oldName)).toBe(key.value);
+    expect(await databaseNames()).toEqual(expect.arrayContaining(Object.values(OLD_DATABASES).map(({ oldName }) => oldName)));
+
+    expect(await migrateAstridBrowserStorage()).toEqual({ success: true });
+    expect(browserStorage.getItem('astrid:videoEditor:pendingAdds')).toBe('["generation-1"]');
+  });
+
+  it('fails when writes are refused while there is data to move', async () => {
+    await seedEveryListedOldName();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(browserStorage, 'setItem').mockImplementation(denied);
+    expect(await migrateAstridBrowserStorage()).toMatchObject({ success: false, store: expect.stringContaining('localStorage') });
+    for (const key of OLD_LOCAL_STORAGE_KEYS) expect(browserStorage.getItem(key.oldName)).toBe(key.value);
+  });
+
   it('keeps the production preview origin on astrid.haus', () => {
     expect(PREVIEW_ALLOWED_HOSTS).toContain('astrid.haus');
   });

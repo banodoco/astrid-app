@@ -5,9 +5,9 @@ export const LIGHT_STUDY_SCRIPT = Object.freeze({
   logicalKey: LIGHT_STUDY_LOGICAL_IDS.script,
   label: 'Scripted example',
   request: 'Arrange these three light studies into a quiet 28-second sequence. Keep the middle scene longer and let the final frame settle.',
-  response: 'The example uses an 8-second opening, a 12-second middle scene and an 8-second finish. The last frame holds for two seconds.',
+  response: 'The shots run 8, 12 and 8 seconds. I held the last frame for two.',
   presentationRules: Object.freeze([
-    'Keep Scripted example visible inside chat.',
+    'Keep the request and its response together in the conversation.',
     'Keep Placeholder media visible on App-first/direct entry.',
     'Do not claim live generation, named integrations, tool invocations, or generated status.',
     'Do not autoplay when revealing the result.',

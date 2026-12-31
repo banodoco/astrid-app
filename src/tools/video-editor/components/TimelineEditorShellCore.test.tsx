@@ -9,6 +9,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import type { ReactNode } from 'react';
 import type { VideoEditorRenderContext } from '@/tools/video-editor/runtime/extensionSurface';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import type * as KeyboardShortcutsModule from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
+import { PANEL_PREVIEW_MAIN, type PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type * as PanelRegistryModule from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import type * as ReactModule from 'react';
 
 // ---------------------------------------------------------------------------
 // Mutable slot renderer registry for fine-grained test control
@@ -46,19 +51,89 @@ let __conflictDialog: Record<string, unknown> = {};
 /** Interaction mode reported by the mocked timeline store. */
 let __interactionMode: 'browse' | 'select' | 'move' | 'trim' | 'precision' = 'browse';
 const __seek = vi.fn();
+const __getCurrentTime = vi.fn(() => 0);
+const __togglePlayPause = vi.fn();
+const __toggleFullscreen = vi.fn();
 const __playerMount = vi.fn();
 const __playerUnmount = vi.fn();
-const __previewRef = { current: { togglePlayPause: vi.fn(), seek: __seek } };
+/**
+ * The recording player handle: every transport command the shell sends lands
+ * here. The mounted player attaches it to the ref the real panel registry hands
+ * out for `preview:main`, so a test can dispatch a real key and see whether the
+ * mounted player was reached.
+ */
+const __playerHandle: PreviewHandle = {
+  seek: __seek,
+  play: vi.fn(),
+  pause: vi.fn(),
+  togglePlayPause: __togglePlayPause,
+  toggleFullscreen: __toggleFullscreen,
+  getCurrentTime: __getCurrentTime,
+  isPlaying: false,
+};
+/**
+ * RS1.9 — the inspector fixture's own mount count. The panel is hosted at shell
+ * scope, so no layout switch may ever unmount it (and discard a draft).
+ */
+const __inspectorPanelProbe = { mounts: 0, unmounts: 0 };
+/** That registry-backed ref: populated on mount, cleared when the player unmounts. */
+const __previewRef: { current: PreviewHandle | null } = { current: null };
 let __playback = {
   currentTime: 0,
   previewRef: __previewRef,
+  // The store keeps `focusedPanelId` at the top level (Plan 24 `RS1.7`); this
+  // slice mirrors it and the seek bridge reads the top-level field.
+  focusedPanelId: PANEL_PREVIEW_MAIN as string | null,
   formatTime: (time: number) => `${time.toFixed(1)}s`,
 };
+
+/**
+ * The shell's declared playable panel (Plan 24 `R1.13`), the top-level store
+ * field `resolvePlayablePanelId` falls back to before the artist has clicked
+ * anything. `preview:main` is what the shell registers here.
+ */
+let __playablePanelId: string | null = PANEL_PREVIEW_MAIN;
 const __playbackListeners = new Set<() => void>();
+/** The bridge publishes its registry-backed seek resolver here (Plan 24 RS1.5). */
+let __focusedPreviewResolver: (() => PreviewHandle | null) | null = null;
 function __setPlaybackTime(currentTime: number) {
   __playback = { ...__playback, currentTime };
+  // Plan 24 `R1.17` — the shared clock IS the focused player's own position, so a
+  // relative seek reads the player, not this faked store echo. Mirror the fake
+  // onto the player's clock exactly as real frame reports would.
+  __getCurrentTime.mockReturnValue(currentTime);
   __playbackListeners.forEach((listener) => listener());
 }
+
+/**
+ * The provider store the shell's own readers resolve: the seek bridge
+ * (`RS1.5`/`R1.13`), the panel hosts and the layout operations all read it
+ * through the safe reader. One stable object, so an effect that lists it as a
+ * dependency does not re-run on every render, whose `getState()` reports the
+ * live module-level fixtures above.
+ */
+const __storeApi = {
+  getState: () => ({
+    playback: __playback,
+    // Plan 24 `RS1.7` — the store owns focus at the top level (the seek bridge
+    // reads `getState().focusedPanelId`); `playback.focusedPanelId` is only the
+    // mirror slice.
+    focusedPanelId: __playback.focusedPanelId,
+    setFocusedPanelId: (panelId: string | null) => {
+      __playback = { ...__playback, focusedPanelId: panelId };
+    },
+    // Plan 24 `R1.13` — the shell's declared playable panel, published by the
+    // bridge and read back through `resolvePlayablePanelId`.
+    playablePanelId: __playablePanelId,
+    setPlayablePanelId: (panelId: string | null) => {
+      __playablePanelId = panelId;
+    },
+    focusedPreviewResolver: __focusedPreviewResolver,
+    setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => {
+      __focusedPreviewResolver = resolve;
+    },
+  }),
+};
 
 /** Stable op spies, so tests can assert what a rendered control actually calls. */
 const __editorOps = {
@@ -144,13 +219,66 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
         () => selector(__playback),
       );
     },
-    useTimelineStoreApi: () => ({ getState: () => ({ playback: __playback }) }),
-    // useDataLanes reads the provider-scoped item host through this; no store means no host.
-    useTimelineStoreApiSafe: () => null,
+    useTimelineStoreApi: () => __storeApi,
+    // The shell mounts a real `TimelineStoreProvider`, so its readers resolve
+    // the store above; a consumer that reads it through the safe reader (the
+    // seek bridge, the panel hosts, the layout operations) must find it.
+    useTimelineStoreApiSafe: () => __storeApi,
     useProposalRuntimeFromStoreSafe: () => null,
     useProposalImportDiagnosticsFromStoreSafe: () => null,
+    // The safe reader applies the selector to a stand-in state carrying the two
+    // slices the focused-handle hook reads (the store API above supplies the
+    // rest), and keeps its documented null contract for every other slice.
+    // Focus *resolution* is not mocked: the real hook still resolves the panel
+    // through the shell's own registry, which is the path this file exists to
+    // exercise.
+    resolvePlayablePanelId: (state: {
+      focusedPanelId: string | null;
+      playablePanelId: string | null;
+    }) => state.focusedPanelId ?? state.playablePanelId,
+    useSafeTimelineStoreValue: (selector: (state: {
+      focusedPanelId: string | null;
+      playablePanelId: string | null;
+    }) => unknown) =>
+      selector({
+        focusedPanelId: __playback.focusedPanelId,
+        playablePanelId: __playablePanelId,
+      }) ?? null,
+    // RS1.6 proof mounts the real `TimelineCanvas` inside the shell, so the two
+    // store readers the canvas owns must resolve here too. Mutable adapters keep
+    // the shapes the canvas reads; nothing about the shell's path changes.
+    useTimelineMutableAdapters: () => ({
+      dataRef: { current: null },
+      previewRef: { current: null },
+      pendingOpsRef: { current: 0 },
+      interactionStateRef: { current: { drag: false, resize: false } },
+      selectedClipIdsRef: { current: new Set<string>() },
+      additiveSelectionRef: { current: false },
+      ops: __editorOps,
+    }),
+    useTimelineMutableAdaptersSafe: () => ({
+      dataRef: { current: null },
+      previewRef: { current: null },
+      pendingOpsRef: { current: 0 },
+      interactionStateRef: { current: { drag: false, resize: false } },
+      selectedClipIdsRef: { current: new Set<string>() },
+      additiveSelectionRef: { current: false },
+      ops: __editorOps,
+    }),
+    useTimelineEditorOpsSafe: () => __editorOps,
+    useTimelineEditorDataSafe: () => ({
+      selectedDataItems: [],
+      selectedClipIds: new Set<string>(),
+      data: null,
+      preferences: __editorPreferences,
+    }),
   });
 });
+
+// LW-2 §2: the shell resolves whole-player commands through the focused panel,
+// not the store singleton. The real `useFocusedPreviewHandle` is deliberately
+// NOT mocked here — the mounted player attaches `__playerHandle` to the ref the
+// shell's own registry hands out for `PANEL_PREVIEW_MAIN`.
 
 // AppHeader sits inside the real shell in these tests, but its Runtime
 // connection state belongs to the app-level provider and is outside this
@@ -168,9 +296,13 @@ vi.mock('@/tools/video-editor/components/ProposalPanel/ProposalPanel.tsx', () =>
       : null,
 }));
 
-vi.mock('@/tools/video-editor/hooks/useKeyboardShortcuts.ts', () => ({
-  useKeyboardShortcuts: vi.fn(),
-}));
+// A pass-through spy, not a stub: the real hook still registers its window
+// listener, so a dispatched key travels the whole path to the mounted player,
+// while tests that inspect the bound options keep reading them from `mock.calls`.
+vi.mock('@/tools/video-editor/hooks/useKeyboardShortcuts.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof KeyboardShortcutsModule>();
+  return { ...actual, useKeyboardShortcuts: vi.fn(actual.useKeyboardShortcuts) };
+});
 
 vi.mock('@/tools/video-editor/hooks/useTimelineRealtime.ts', () => ({
   useTimelineRealtime: () => ({
@@ -238,29 +370,119 @@ vi.mock('@/tools/video-editor/runtime/useVideoEditorRenderContext.ts', () => ({
 }));
 
 vi.mock('@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx', () => ({
-  PreviewPanel: () => <div data-testid="preview-panel">Preview</div>,
+  /**
+   * RS1.9 — the complete preview panel fixture. Like the real `PreviewPanel` it
+   * renders the panel's own surface mount point (and its RS1.10 hide), so the
+   * player the shell hosts is placed *inside the panel* instead of by the layout
+   * branch that used to draw it.
+   */
+  PreviewPanel: ({ surface }: { surface?: { slotRef?: (node: HTMLDivElement | null) => void; hidden?: boolean } }) => (
+    <div data-testid="preview-panel">
+      Preview
+      <div
+        ref={surface?.slotRef}
+        data-testid="video-editor-preview-surface"
+        hidden={surface?.hidden === true}
+        style={surface?.hidden === true ? { display: 'none' } : undefined}
+      />
+    </div>
+  ),
   default: () => <div data-testid="preview-panel">Preview</div>,
 }));
 
 vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx', async () => {
-  const React = await vi.importActual<typeof import('react')>('react');
-  function Player() {
+  const React = await vi.importActual<typeof ReactModule>('react');
+  const { useOptionalPanelRegistry, usePanelSlotFrom } = await vi.importActual<PanelRegistryModule>(
+    '@/tools/video-editor/runtime/PanelRegistryProvider.tsx',
+  );
+  const { DemoPreviewCaptureContext } = await vi.importActual<
+    typeof import('@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts')
+  >('@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts');
+  /**
+   * The mounted player, standing in for `<RemotionPreview>`: it attaches the
+   * recording handle to the ref the *real* registry hands out for its own
+   * panel, which is exactly the ref `useFocusedPreviewHandle` resolves.
+   */
+  function Player({ previewRef }: { previewRef?: { current: PreviewHandle | null } | null }) {
     const [playing, setPlaying] = React.useState(false);
-    React.useEffect(() => { __playerMount(); return () => { __playerUnmount(); }; }, []);
+    const captureSlot = React.useContext(DemoPreviewCaptureContext);
+    React.useEffect(() => {
+      if (!previewRef) return undefined;
+      previewRef.current = __playerHandle;
+      __playerMount();
+      // RS1.6 — mirror `<RemotionPreview>`'s demo-capture contract: the visible
+      // player publishes ITS OWN registry ref to the shared capture slot. A
+      // second, unattachable preview host (the pre-fix `timeline:main`) would
+      // overwrite this slot with a player nobody is watching.
+      if (captureSlot) captureSlot.current = { previewRef, observe: () => null, flush: () => false };
+      return () => {
+        previewRef.current = null;
+        if (captureSlot && captureSlot.current?.previewRef === previewRef) captureSlot.current = null;
+        __playerUnmount();
+      };
+    }, [previewRef, captureSlot]);
     return <div data-testid="preview-portal" data-playing={String(playing)} onClick={() => setPlaying(!playing)}>Preview portal</div>;
   }
-  return { useVideoEditorPreviewSurface: () => ({ slotRef: { current: null }, portal: <Player /> }) };
+  // The shell now reads layout metadata (no portal) while `PreviewPanelHost`
+  // renders the portal; both come from this module. Setup-only restatement of
+  // the LW-2 seam — no assertion's meaning changes (orchestrator ruling).
+  return {
+    useVideoEditorPreviewSurface: ({ panelId = PANEL_PREVIEW_MAIN }: { panelId?: string } = {}) => {
+      const slot = usePanelSlotFrom(useOptionalPanelRegistry(), panelId);
+      return { slotRef: { current: null }, portal: <Player previewRef={slot?.previewRef} /> };
+    },
+    // RS1.16 — resolve the *real* registry slot, exactly as the production hook
+    // does, so the shell's layout metadata (slotRef, hidden, previewRef) is the
+    // provider boundary under test, not a hardcoded handle. The shell passes its
+    // own registry explicitly (RS1.4: context cannot flow up to its own call).
+    usePreviewPanelMetadata: ({ panelId = PANEL_PREVIEW_MAIN, registry }: { panelId?: string; registry?: PanelSlotRegistryApi | null } = {}) => {
+      const contextRegistry = useOptionalPanelRegistry();
+      const slot = usePanelSlotFrom(registry ?? contextRegistry, panelId);
+      if (!slot) {
+        throw new Error('usePreviewPanelMetadata needs a PanelRegistryProvider or an explicit registry.');
+      }
+      return {
+        panelId,
+        slotRef: slot.slotRef,
+        portal: null,
+        hasConfig: false,
+        lifecycle: slot.lifecycle,
+        hidden: slot.hidden,
+        previewRef: slot.previewRef,
+        playerContainerRef: slot.playerContainerRef,
+      };
+    },
+  };
 });
 
-vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', () => ({
-  PropertiesPanel: () => <div data-testid="properties-panel">Properties
-    {__deviceClass !== 'desktop' && __selectedClipIds.size === 1 && <ClipInspectorActions
-      muted={false} canMoveTrack canSplit canToggleMute setActiveTab={() => {}}
-      onSetInteractionMode={__editorOps.setInteractionMode} onMoveTrackUp={() => {}} onMoveTrackDown={() => {}}
-      onSplitAtPlayhead={__editorOps.handleSplitSelectedClip} onToggleMute={() => {}}
-    />}
-  </div>,
-}));
+vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', async () => {
+  const React = await vi.importActual<typeof ReactModule>('react');
+  /**
+   * RS1.9 — the inspector fixture: an in-progress draft and its own mount count.
+   * The panel is hosted at shell scope, so no layout switch may unmount it; if
+   * one did, the draft field would be recreated (losing the typed text) and the
+   * counters would move.
+   */
+  function InspectablePropertiesPanel({ visible = true }: { visible?: boolean }) {
+    React.useEffect(() => {
+      __inspectorPanelProbe.mounts += 1;
+      return () => {
+        __inspectorPanelProbe.unmounts += 1;
+      };
+    }, []);
+    return (
+      <div data-testid="properties-panel" data-visible={String(visible)}>Properties
+        <input data-testid="inspector-draft" defaultValue="draft" />
+        {__deviceClass !== 'desktop' && __selectedClipIds.size === 1 && <ClipInspectorActions
+          muted={false} canMoveTrack canSplit canToggleMute setActiveTab={() => {}}
+          onSetInteractionMode={__editorOps.setInteractionMode} onMoveTrackUp={() => {}} onMoveTrackDown={() => {}}
+          onSplitAtPlayhead={__editorOps.handleSplitSelectedClip} onToggleMute={() => {}}
+        />}
+      </div>
+    );
+  }
+  return { PropertiesPanel: InspectablePropertiesPanel };
+});
 
 vi.mock('@/tools/video-editor/components/PropertiesPanel/VideoEditorAssetPanelSurface.tsx', () => ({
   VideoEditorAssetPanelSurface: ({ activePanelKey }: { activePanelKey?: string | null }) =>
@@ -320,7 +542,11 @@ vi.mock('@/shared/lib/typedEvents.ts', () => ({
   dispatchAppEvent: vi.fn(),
 }));
 
-vi.mock('@/shared/state/selectionStore.ts', () => ({
+vi.mock('@/shared/state/selectionStore.ts', async (importOriginal) => ({
+  // The real store module stays available (the RS1.6 proof mounts the real
+  // `TimelineCanvas`, which reads `useTimelineSelectionStore` and
+  // `systemPruneTimelineDataItems`); only the two shell entry points are spies.
+  ...(await importOriginal<typeof import('@/shared/state/selectionStore.ts')>()),
   editorReplaceTimelineSelection: vi.fn(),
   activateTimelineClipData: vi.fn(),
 }));
@@ -345,15 +571,22 @@ function __clearRuntimeContext() {
   __runtimeContext = __defaultRuntimeContext;
 }
 
-vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
+vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async (importOriginal) => ({
+  // Keep the REAL context object and provider so a component that reads the
+  // context directly (the timeline canvas reads `useContext`) sees the value a
+  // test supplies; the two hooks stay overridden for the shell's own reads.
+  ...(await importOriginal<typeof import('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx')>()),
   useOptionalVideoEditorRuntime: () => __runtimeContext,
   useVideoEditorRuntime: () => {
     if (!__runtimeContext) throw new Error('No runtime context');
     return __runtimeContext;
   },
-  VideoEditorRuntimeContext: {
-    Provider: ({ children }: any) => children,
-  },
+}));
+// RS1.6 — the real TimelineCanvas reads its data lanes through this hook. The
+// shell harness mounts no provider store, so resolve an empty, settled plane.
+vi.mock('@/tools/video-editor/data-kinds/useDataLanes.ts', () => ({
+  useDataLanePlane: () => ({ data: null, resolved: true }),
+  useDataLanes: () => null,
 }));
 
 // ---------------------------------------------------------------------------
@@ -363,6 +596,18 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
 import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore';
 import { usePaneControlsHosted } from '@/shared/state/paneControlsHost.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
+import { createRef, useEffect, useState } from 'react';
+import { TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas.tsx';
+import type { TimelineCanvasHandle, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
+import type { TrackDefinition } from '@/tools/video-editor/types/index.ts';
+import { DemoPreviewCaptureContext } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
+import type { DemoPreviewCaptureSlot } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
+import { VideoEditorRuntimeProvider } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { PANEL_TIMELINE, PANEL_INSPECTOR, PANEL_PREVIEW_STAGE, PANEL_PREVIEW_OVERLAY, PANEL_GALLERY } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
+import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { measurePanelDropRects, resolvePanelDropSlot } from '@/tools/video-editor/runtime/panelDragOperations.ts';
 
 /** Whether a page currently hosts the app's pane entry points (read outside the shell). */
 function paneControlsHosted(): boolean {
@@ -390,6 +635,7 @@ describe('TimelineEditorShellCore surface slots', () => {
     vi.clearAllMocks();
     __playback = { ...__playback, currentTime: 0 };
     __playbackListeners.clear();
+    __focusedPreviewResolver = null;
     __clearSlotRenderers();
     __clearRuntimeContext();
     __deviceClass = 'desktop';
@@ -411,10 +657,63 @@ describe('TimelineEditorShellCore surface slots', () => {
 
     expect(useRenderDiagnostic).not.toHaveBeenCalled();
     expect(screen.getByText('2.5s')).toBeTruthy();
-
+    // Plan 24 `R1.17` — the relative seek starts from the FOCUSED PLAYER's own
+    // position (2.5s, mirrored above), not a stale shared clock.
     const options = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)![0];
     options.seekRelative(1);
     expect(__seek).toHaveBeenCalledWith(3.5);
+  });
+
+  // RS1.4: the shortcut callbacks are bound inside the panel registry provider,
+  // so the focused panel's real player is what they command. Nothing here mocks
+  // focus resolution — the registry is the shell's own, the hook is the real one,
+  // and the mounted player attaches the recording handle to that registry.
+  it('reaches the mounted player once for Space, F and both relative seeks', () => {
+    const view = render(<TimelineEditorShellCore timelineId="test-timeline" />);
+    expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
+    // The mounted player attached its handle to the shell's own registry ref, and
+    // the real shortcut path (dispatched below) reaches it — nothing here mocks
+    // focus resolution, so a shell that resolved NO_PREVIEW_REF would stay silent.
+    expect(__playerMount).toHaveBeenCalledTimes(1);
+
+    act(() => __setPlaybackTime(5));
+    const shell = view.container.querySelector('[data-video-editor-instance]') as HTMLElement;
+
+    fireEvent.keyDown(shell, { key: ' ', code: 'Space' });
+    fireEvent.keyDown(shell, { key: 'f' });
+    fireEvent.keyDown(shell, { key: 'ArrowLeft' });
+    fireEvent.keyDown(shell, { key: 'ArrowRight' });
+
+    expect(__togglePlayPause).toHaveBeenCalledTimes(1);
+    // Plan 24 `R1.8` — `F` is the panel Full Screen, the hide-siblings layout
+    // operation, so the shell's key path no longer commands the player handle's
+    // own browser-fullscreen toggle. The operation's own visible proof (which
+    // siblings it hides and restores) lives in `previewTwoPlayerFocusRouting
+    // .test.tsx` and `PanelFullscreenHideSiblings.test.tsx`.
+    expect(__toggleFullscreen).not.toHaveBeenCalled();
+    expect(__seek).toHaveBeenCalledTimes(2);
+    expect(__seek).toHaveBeenNthCalledWith(1, 4);
+    expect(__seek).toHaveBeenNthCalledWith(2, 6);
+  });
+  // RS1.5: the shell publishes a seek resolver for the timeline synchroniser,
+  // which runs above this provider and so cannot read the registry itself. The
+  // resolver must name the mounted player — a captured ref above the provider
+  // would be the empty placeholder, and scrubbing would update time silently.
+  it('publishes a seek resolver that reaches the mounted player and clears on unmount', () => {
+    const view = render(<TimelineEditorShellCore timelineId="test-timeline" />);
+    expect(__playerMount).toHaveBeenCalledTimes(1);
+    // The real registry handed this ref to the mounted player; nothing here
+    // mocks resolution, so a bridge that captured a stale ref would not match.
+    expect(__focusedPreviewResolver).not.toBeNull();
+    expect(__focusedPreviewResolver?.()).toBe(__playerHandle);
+
+    __focusedPreviewResolver?.()?.seek(7.5);
+    expect(__seek).toHaveBeenLastCalledWith(7.5);
+
+    // A removed player must leave no resolver behind, so a later scrub cannot
+    // command a detached subtree.
+    view.unmount();
+    expect(__focusedPreviewResolver).toBeNull();
   });
 
   // ---- Shell grid row alignment ---------------------------------------------
@@ -452,6 +751,28 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
   });
 
+  // R1.19 — the shell hosts the inspector panel, so the shell (not the dock)
+  // must report whether it is on screen. `PropertiesPanel`'s touch reopen
+  // transition fires on a false→true `visible`; a panel that only ever sees
+  // `true` keeps the previous clip tab when the artist re-taps a selection.
+  it('reports the shell-hosted inspector visible exactly while the touch dock has it selected', () => {
+    __deviceClass = 'phone';
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+
+    const inspector = screen.getByTestId('properties-panel');
+    expect(inspector).toHaveAttribute('data-visible', 'false');
+
+    const dock = screen.getByRole('region', { name: 'Video editor right panel' });
+    fireEvent.click(within(dock).getByRole('tab', { name: 'Inspector' }));
+    expect(screen.getByTestId('properties-panel')).toHaveAttribute('data-visible', 'true');
+    // Visibility never replaces the retained panel subtree: one inspector, kept.
+    expect(screen.getByTestId('properties-panel')).toBe(inspector);
+
+    fireEvent.click(within(dock).getByRole('tab', { name: 'Video' }));
+    expect(screen.getByTestId('properties-panel')).toHaveAttribute('data-visible', 'false');
+    expect(screen.getByTestId('properties-panel')).toBe(inspector);
+  });
+
   it('gives the condensed stage the tour preview anchor, on exactly one element', () => {
     render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
 
@@ -460,17 +781,20 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(anchored[0]).toHaveAttribute('data-video-editor-shell-region', 'preview');
   });
 
-  it('mounts the shared preview portal for the condensed layout, which has no PreviewPanel', () => {
+  it('places the one complete preview panel in the condensed layout too', () => {
     render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
 
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    // RS1.9 — the preview panel is hosted at shell scope and placed here, so
+    // the condensed layout carries the same single panel (and its one player
+    // portal) as desktop, never a branch-owned copy of it.
+    expect(screen.getAllByTestId('preview-panel')).toHaveLength(1);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
   });
 
   it('keeps one preview owner when switching between condensed and desktop layouts', () => {
     const { rerender } = render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    expect(screen.getAllByTestId('preview-panel')).toHaveLength(1);
 
     rerender(<TimelineEditorShellCore timelineId="test-timeline" />);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
@@ -478,7 +802,7 @@ describe('TimelineEditorShellCore surface slots', () => {
 
     rerender(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    expect(screen.getAllByTestId('preview-panel')).toHaveLength(1);
   });
 
   it.each(['dock', 'compact'])('uses the sidebar Video tab when locked and restores the %s layout on unlock', (layout) => {
@@ -492,9 +816,13 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual(['Video', 'Inspector', 'Extensions']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
     expect(within(dock).getByTestId('video-editor-preview-surface')).toBeInTheDocument();
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    expect(within(dock).getByTestId('preview-panel')).toBeInTheDocument();
     expect(dock.style.gridRow).toBe('1 / -1');
-    const timeline = screen.getByTestId('timeline-editor').parentElement;
+    // RS1.9 — the canvas is hosted at shell scope and portalled into this grid
+    // cell, so it now sits behind the panel's transparent host node; walk up to
+    // the cell itself.
+    const timeline = screen.getByTestId('timeline-editor')
+      .closest<HTMLElement>('[data-video-editor-shell-region="timeline"]');
     expect(timeline).toHaveAttribute('data-video-editor-shell-region', 'timeline');
     expect(timeline?.style.gridColumn).toBe('1');
     expect(timeline?.style.gridRow).toBe('2');
@@ -950,6 +1278,375 @@ describe('TimelineEditorShellCore surface slots', () => {
 
     const codePlaceholder = document.querySelector('[data-video-editor-slot="codePanel"]');
     expect(codePlaceholder).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 RS1.6 — the timeline surface is not a player panel
+// ---------------------------------------------------------------------------
+/**
+ * The real `TimelineCanvas`, whose panel id defaults to `timeline:main`. Before
+ * RS1.6 it read a panel slot of its own id — lazily registering `timeline:main`
+ * — so the shell mounted a second, unattachable preview player for it, which
+ * could overwrite the demo capture handle; the canvas then read that unrelated
+ * handle for `playhead.isPlaying`.
+ */
+function Rs16ProbeCanvas({ canvasRef }: { canvasRef: { current: TimelineCanvasHandle | null } }) {
+  const rows: TimelineRow[] = [{ id: 'V1', actions: [{ id: 'clip-1', start: 0, end: 2, effectId: 'effect-clip-1' }] }];
+  const tracks: TrackDefinition[] = [{ id: 'V1', kind: 'visual', label: 'V1' }];
+  return (
+    <TimelineCanvas
+      ref={canvasRef}
+      rows={rows}
+      tracks={tracks}
+      deviceClass="desktop"
+      inputModality="mouse"
+      interactionMode="select"
+      gestureOwner="none"
+      scale={1}
+      scaleWidth={100}
+      scaleSplitCount={1}
+      startLeft={0}
+      rowHeight={48}
+      minScaleCount={1}
+      maxScaleCount={10}
+      selectedTrackId={null}
+      getActionRender={() => <div>clip</div>}
+      onSelectTrack={() => {}}
+      onTrackChange={() => {}}
+      onRemoveTrack={() => {}}
+      onTrackDragEnd={() => {}}
+      trackSensors={[] as never}
+      onCursorDrag={() => {}}
+      onClickTimeArea={() => {}}
+      setInputModalityFromPointerType={() => 'mouse'}
+      setGestureOwner={() => {}}
+      dragSessionRef={{ current: null }}
+    />
+  );
+}
+
+describe('TimelineEditorShellCore — RS1.6 preview-panel ownership', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __playback = { ...__playback, currentTime: 0 };
+    __playbackListeners.clear();
+    __focusedPreviewResolver = null;
+    __clearSlotRenderers();
+    __clearRuntimeContext();
+    __deviceClass = 'desktop';
+    __playerHandle.isPlaying = false;
+  });
+
+  it('mounts one preview player with a real TimelineCanvas, keeps the capture handle on it, and reads the playhead from it', () => {
+    const captureSlot: DemoPreviewCaptureSlot = { current: null };
+    const published: Array<{ playhead?: { time: number; isPlaying: boolean } }> = [];
+    const timelineViewStore = {
+      publish: (patch: { playhead?: { time: number; isPlaying: boolean } }) => { published.push(patch); },
+      publishSurface: vi.fn(),
+      focusSurface: vi.fn(),
+      subscribe: () => () => {},
+      getState: () => ({ playhead: { time: 0, isPlaying: false }, surfaces: {}, focusedPanelId: null }),
+    };
+    __runtimeContext = { ...__defaultRuntimeContext, timelineViewStore };
+
+    const canvasRef = createRef<TimelineCanvasHandle>();
+    render(
+      <VideoEditorRuntimeProvider value={__runtimeContext}>
+        <DemoPreviewCaptureContext.Provider value={captureSlot}>
+          <TimelineEditorShellCore
+            timelineId="test-timeline"
+            renderTimeline={() => <Rs16ProbeCanvas canvasRef={canvasRef} />}
+          />
+        </DemoPreviewCaptureContext.Provider>
+      </VideoEditorRuntimeProvider>,
+    );
+
+    // The real canvas mounted — and its surface is bound to `timeline:main`.
+    expect(canvasRef.current).not.toBeNull();
+
+    // (1)+(2) exactly one preview player, one attached host: the canvas surface
+    // is not a preview panel, so `timeline:main` gets no second, unattachable
+    // preview host (which would be a second `preview-portal`).
+    expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
+    expect(__playerMount).toHaveBeenCalledTimes(1);
+
+    // (3) the demo capture handle addresses that one visible player.
+    expect(captureSlot.current?.previewRef.current).toBe(__playerHandle);
+
+    // (4) the SDK playhead reports the focused player's actual playing state —
+    // not a hardcoded `false` and not an unrelated panel's handle.
+    __playerHandle.isPlaying = true;
+    act(() => canvasRef.current!.setTime(3));
+    expect(published.at(-1)?.playhead).toEqual({ time: 3, isPlaying: true });
+
+    __playerHandle.isPlaying = false;
+    act(() => canvasRef.current!.setTime(4));
+    expect(published.at(-1)?.playhead).toEqual({ time: 4, isPlaying: false });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 RS1.9 — one timeline panel, hosted at shell scope, not per branch
+// ---------------------------------------------------------------------------
+/**
+ * A stand-in for the canvas: it records its own mount/unmount count and holds
+ * observable state — a scroll position on its DOM node and a React selection.
+ * If the shell rendered the timeline region at each layout branch's own
+ * position, a branch switch would unmount it (count > 1) and reset both.
+ */
+const __timelinePanelProbe = { mounts: 0, unmounts: 0 };
+
+function Rs19ProbeTimeline() {
+  const [selectedClip, setSelectedClip] = useState<string | null>(null);
+  useEffect(() => {
+    __timelinePanelProbe.mounts += 1;
+    return () => {
+      __timelinePanelProbe.unmounts += 1;
+    };
+  }, []);
+  return (
+    <div
+      data-testid="rs19-timeline"
+      data-selected={selectedClip ?? ''}
+      onClick={() => setSelectedClip('clip-1')}
+    >
+      Timeline
+    </div>
+  );
+}
+
+describe('TimelineEditorShellCore — RS1.9 the timeline panel survives a layout switch', () => {
+  beforeEach(() => {
+    __timelinePanelProbe.mounts = 0;
+    __timelinePanelProbe.unmounts = 0;
+    __deviceClass = 'desktop';
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  it('keeps one canvas instance, its scroll and its selection across desktop, condensed, touch and back', () => {
+    const renderShell = (forceCondensed: boolean) => (
+      <TimelineEditorShellCore
+        timelineId="test-timeline"
+        forceCondensed={forceCondensed}
+        renderTimeline={() => <Rs19ProbeTimeline />}
+      />
+    );
+
+    const { rerender } = render(renderShell(false));
+    const canvas = screen.getByTestId('rs19-timeline');
+    expect(__timelinePanelProbe.mounts).toBe(1);
+
+    // The artist's own state: a scroll position on the canvas node and a React
+    // selection. Both must survive every later layout switch.
+    canvas.scrollTop = 120;
+    fireEvent.click(canvas);
+    expect(canvas).toHaveAttribute('data-selected', 'clip-1');
+
+    // desktop -> condensed: React replaces the layout branch around the panel.
+    rerender(renderShell(true));
+    expect(screen.getByTestId('rs19-timeline')).toBe(canvas);
+    expect(__timelinePanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    // condensed -> touch.
+    __deviceClass = 'phone';
+    rerender(renderShell(false));
+    expect(screen.getByTestId('rs19-timeline')).toBe(canvas);
+    expect(__timelinePanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    // touch -> desktop: same node, same scroll, same selection, never unmounted.
+    __deviceClass = 'desktop';
+    rerender(renderShell(false));
+    expect(screen.getByTestId('rs19-timeline')).toBe(canvas);
+    expect(canvas.scrollTop).toBe(120);
+    expect(canvas).toHaveAttribute('data-selected', 'clip-1');
+    expect(__timelinePanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it('moves one persistent host node between the branches instead of rebuilding the panel', () => {
+    /** The panel's transparent host node: registry-owned, so `display` is inline. */
+    const panelHost = (canvas: HTMLElement) => {
+      for (let node = canvas.parentElement; node; node = node.parentElement) {
+        if (node.style.display === 'contents') return node;
+      }
+      return null;
+    };
+    const renderShell = (forceCondensed: boolean) => (
+      <TimelineEditorShellCore timelineId="test-timeline" forceCondensed={forceCondensed} />
+    );
+
+    const { rerender } = render(renderShell(false));
+    const canvas = screen.getByTestId('timeline-editor');
+    const host = panelHost(canvas);
+    expect(host).not.toBeNull();
+
+    // Every later branch carries the very same host node, and it never leaves
+    // the document — so nothing under it is ever torn down or stranded.
+    rerender(renderShell(true));
+    expect(panelHost(canvas)).toBe(host);
+    expect(host!.isConnected).toBe(true);
+
+    __deviceClass = 'phone';
+    rerender(renderShell(false));
+    expect(panelHost(canvas)).toBe(host);
+    expect(host!.isConnected).toBe(true);
+
+    __deviceClass = 'desktop';
+    rerender(renderShell(false));
+    expect(panelHost(canvas)).toBe(host);
+    expect(host!.isConnected).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 RS1.9 part 2 — the preview overlay and the inspector are panels too
+// ---------------------------------------------------------------------------
+/**
+ * A stand-in for the preview overlay row. Before part 2 the shell composed the
+ * row and each layout branch drew its own copy, so a desktop <-> condensed <->
+ * touch switch unmounted it and dropped an overlay gesture in progress.
+ */
+const __overlayPanelProbe = { mounts: 0, unmounts: 0 };
+
+function Rs19OverlayProbe() {
+  const [gesture, setGesture] = useState<string | null>(null);
+  useEffect(() => {
+    __overlayPanelProbe.mounts += 1;
+    return () => {
+      __overlayPanelProbe.unmounts += 1;
+    };
+  }, []);
+  return (
+    <div data-testid="rs19-overlay" data-gesture={gesture ?? ''} onClick={() => setGesture('clip-1')}>
+      Overlay
+    </div>
+  );
+}
+
+describe('TimelineEditorShellCore — RS1.9 the preview overlay and the inspector survive a layout switch', () => {
+  beforeEach(() => {
+    __overlayPanelProbe.mounts = 0;
+    __overlayPanelProbe.unmounts = 0;
+    __inspectorPanelProbe.mounts = 0;
+    __inspectorPanelProbe.unmounts = 0;
+    __deviceClass = 'desktop';
+    // The shell requires the host runtime for editability checks; this describe
+    // is self-contained, so it never depends on an earlier one having run.
+    __clearRuntimeContext();
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  const probeShell = (forceCondensed: boolean) => (
+    <TimelineEditorShellCore
+      timelineId="test-timeline"
+      forceCondensed={forceCondensed}
+      renderPreviewOverlay={() => <Rs19OverlayProbe />}
+    />
+  );
+
+  it('keeps one overlay instance and one inspector instance, with the draft, across desktop, condensed, touch and back', () => {
+    const { rerender } = render(probeShell(false));
+    const overlay = screen.getByTestId('rs19-overlay');
+    const inspector = screen.getByTestId('properties-panel');
+    const draft = screen.getByTestId('inspector-draft');
+    expect(__overlayPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+    expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    // The artist's own work: an overlay gesture in progress and a typed draft.
+    fireEvent.click(overlay);
+    fireEvent.change(draft, { target: { value: 'Trim the in-point by 4 frames' } });
+    expect(overlay).toHaveAttribute('data-gesture', 'clip-1');
+
+    /** Every later layout must carry the same two instances and the same work. */
+    const survives = () => {
+      expect(screen.getByTestId('rs19-overlay')).toBe(overlay);
+      expect(screen.getByTestId('properties-panel')).toBe(inspector);
+      expect(screen.getByTestId('inspector-draft')).toBe(draft);
+      expect(overlay).toHaveAttribute('data-gesture', 'clip-1');
+      expect(draft).toHaveValue('Trim the in-point by 4 frames');
+      expect(__overlayPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+      expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+    };
+
+    // desktop -> condensed: React replaces the layout branch around both panels.
+    rerender(probeShell(true));
+    survives();
+
+    // condensed -> touch.
+    __deviceClass = 'phone';
+    rerender(probeShell(false));
+    survives();
+
+    // touch -> desktop: same nodes, same gesture, same draft, never unmounted.
+    __deviceClass = 'desktop';
+    rerender(probeShell(false));
+    survives();
+  });
+
+  it('keeps the real inspector panel, and the draft in it, across the same switch', () => {
+    const shell = (forceCondensed: boolean) => (
+      <TimelineEditorShellCore timelineId="test-timeline" forceCondensed={forceCondensed} />
+    );
+
+    const { rerender } = render(shell(false));
+    const panel = screen.getByTestId('properties-panel');
+    const draft = screen.getByTestId('inspector-draft');
+    fireEvent.change(draft, { target: { value: 'Hold the cut two frames longer' } });
+    expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    const survives = () => {
+      expect(screen.getByTestId('properties-panel')).toBe(panel);
+      expect(screen.getByTestId('inspector-draft')).toBe(draft);
+      expect(draft).toHaveValue('Hold the cut two frames longer');
+      expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+    };
+
+    rerender(shell(true));
+    survives();
+
+    __deviceClass = 'phone';
+    rerender(shell(false));
+    survives();
+
+    __deviceClass = 'desktop';
+    rerender(shell(false));
+    survives();
+  });
+
+  it('moves one persistent host node per panel between the branches', () => {
+    /** A panel's transparent host node: registry-owned, so `display` is inline. */
+    const panelHost = (node: HTMLElement) => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (parent.style.display === 'contents') return parent;
+      }
+      return null;
+    };
+
+    const { rerender } = render(probeShell(false));
+    const overlayHost = panelHost(screen.getByTestId('rs19-overlay'));
+    const inspectorHost = panelHost(screen.getByTestId('properties-panel'));
+    expect(overlayHost).not.toBeNull();
+    expect(inspectorHost).not.toBeNull();
+
+    // Each branch carries the very same host nodes, and neither ever leaves the
+    // document — so nothing under them is torn down or stranded.
+    for (const step of [
+      () => rerender(probeShell(true)),
+      () => { __deviceClass = 'phone'; rerender(probeShell(false)); },
+      () => { __deviceClass = 'desktop'; rerender(probeShell(false)); },
+    ]) {
+      step();
+      expect(panelHost(screen.getByTestId('rs19-overlay'))).toBe(overlayHost);
+      expect(panelHost(screen.getByTestId('properties-panel'))).toBe(inspectorHost);
+      expect(overlayHost!.isConnected).toBe(true);
+      expect(inspectorHost!.isConnected).toBe(true);
+    }
   });
 });
 
@@ -2463,4 +3160,189 @@ it('derives a mixed read-only target and declines media keyboard mutations', () 
   expect(__editorOps.handleSplitSelectedClip).not.toHaveBeenCalled();
   expect(__editorOps.setInspectorTarget).toHaveBeenCalledWith({ kind: 'selection', clipIds: ['clip-a', 'clip-b'], dataItems: __selectedDataItems });
   view.unmount(); __selectedClipIds = new Set(); __selectedDataItems = [];
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 R1.2 Slice 2 — the desktop stack rows render from registry order
+// ---------------------------------------------------------------------------
+/**
+ * A probe that reads the shell's *own* providers from inside them: the real
+ * panel registry and the real layout operations the production shell created.
+ * It is mounted through `renderPreviewOverlay`, so nothing here supplies a
+ * stand-in registry or injects layout state — the shell under test is the
+ * production `<TimelineEditorShellCore/>`.
+ */
+interface DesktopStackProbe {
+  registry: PanelSlotRegistryApi;
+  operations: LayoutOperations;
+}
+
+function ShellProviderProbe({ onReady }: { onReady: (probe: DesktopStackProbe) => void }) {
+  const registry = usePanelRegistry();
+  const operations = useLayoutOperations();
+  useEffect(() => {
+    onReady({ registry, operations });
+  });
+  return null;
+}
+
+describe('TimelineEditorShellCore — R1.2 desktop stack rows follow registry order', () => {
+  beforeEach(() => {
+    __clearRuntimeContext();
+    __deviceClass = 'desktop';
+    __assetPanels = [];
+    __editorPreferences = {
+      selectedRightPanelId: 'host:properties',
+      rightPanelLayoutSlotsByPanelId: {},
+      showDataLanes: false,
+    };
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  it('swaps the stage and timeline grid rows on a movePanel reorder, keeping both hosts mounted', () => {
+    const probeRef: { current: DesktopStackProbe | null } = { current: null };
+    render(
+      <TimelineEditorShellCore
+        timelineId="test-timeline"
+        renderPreviewOverlay={() => (
+          <ShellProviderProbe onReady={(probe) => { probeRef.current = probe; }} />
+        )}
+      />,
+    );
+    const probe = probeRef.current;
+    expect(probe).not.toBeNull();
+
+    const stageRegion = document.querySelector<HTMLElement>('[data-panel-region="stage"]')!;
+    const timelineRegion = document.querySelector<HTMLElement>('[data-panel-region="timeline"]')!;
+    const grid = document.querySelector<HTMLElement>('main.video-editor-panel-grid')!;
+    // The declared default: the preview stage is the top region, the timeline the
+    // bottom one, exactly the grid the shell has always drawn.
+    expect(stageRegion.style.gridRow).toBe('1');
+    expect(timelineRegion.style.gridRow).toBe('3');
+
+    // A recorded box is a real track, so the template's order is observable too.
+    act(() => {
+      probe!.registry.setPanelSizeBox(PANEL_PREVIEW_STAGE, { width: 700, height: 400 });
+      probe!.registry.setPanelSizeBox(PANEL_TIMELINE, { width: 900, height: 300 });
+    });
+    const templateBefore = grid.style.gridTemplateRows;
+    expect(templateBefore).toContain('400px');
+    expect(templateBefore).toContain('300px');
+
+    const stageHost = probe!.registry.hostNode(PANEL_PREVIEW_STAGE);
+    const timelineHost = probe!.registry.hostNode(PANEL_TIMELINE);
+    expect(stageHost?.isConnected).toBe(true);
+    expect(timelineHost?.isConnected).toBe(true);
+
+    // The conversational / drag reorder: the same `movePanel` both run.
+    act(() => {
+      probe!.operations.movePanel(PANEL_TIMELINE, { before: PANEL_PREVIEW_STAGE });
+    });
+
+    // The rendered rows swap: the timeline region takes the top row and the
+    // preview stage the bottom, and the template is rebuilt in that same order
+    // (the top track carries the timeline's box, the bottom the stage's).
+    expect(timelineRegion.style.gridRow).toBe('1');
+    expect(stageRegion.style.gridRow).toBe('3');
+    const templateAfter = grid.style.gridTemplateRows;
+    expect(templateAfter).not.toBe(templateBefore);
+    expect(templateAfter.indexOf('300px')).toBeLessThan(templateAfter.indexOf('400px'));
+
+    // A move is a placement, never a remount: the same host nodes, still live.
+    expect(probe!.registry.hostNode(PANEL_PREVIEW_STAGE)).toBe(stageHost);
+    expect(probe!.registry.hostNode(PANEL_TIMELINE)).toBe(timelineHost);
+    expect(stageHost?.isConnected).toBe(true);
+    expect(timelineHost?.isConnected).toBe(true);
+  });
+
+  it('gives the inspector region a real measured box, resolved by intersection', () => {
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+
+    const region = document.querySelector<HTMLElement>('[data-panel-region="inspector"]');
+    expect(region).not.toBeNull();
+    expect(region!.getAttribute('data-panel-drop-id')).toBe(PANEL_INSPECTOR);
+    // Not `display: contents`: the region carries its own box, sized to the
+    // dock's inspector body, so a browser measures a real allocation.
+    expect(region!.className).not.toContain('contents');
+    expect(region!.className).toContain('h-full');
+
+    // jsdom has no layout; supply the box a real renderer would produce for the
+    // region's own allocation and assert the release resolves it by intersection.
+    region!.getBoundingClientRect = () => new DOMRect(0, 0, 320, 600);
+    const rects = measurePanelDropRects(document);
+    const inspector = rects.find((rect) => rect.panelId === PANEL_INSPECTOR);
+    expect(inspector).toBeDefined();
+    expect(inspector!.width).toBeGreaterThan(0);
+    expect(inspector!.height).toBeGreaterThan(0);
+    expect(resolvePanelDropSlot(PANEL_TIMELINE, rects, { x: 5, y: 5 })).toBe(inspector);
+  });
+});
+
+describe('TimelineEditorShellCore — R1.2 condensed and touch branches expose the regions', () => {
+  beforeEach(() => {
+    __clearRuntimeContext();
+    __deviceClass = 'desktop';
+    __assetPanels = [];
+    __editorPreferences = {
+      selectedRightPanelId: 'host:properties',
+      rightPanelLayoutSlotsByPanelId: {},
+      showDataLanes: false,
+    };
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  /** R1.2 (Slice 3) — the branch really places each participating region as a box
+   *  the drag driver's own reader finds, carrying the same grip the desktop
+   *  branch binds, so a region is dragged here exactly as it is on desktop. */
+  const expectRegions = () => {
+    const ids = measurePanelDropRects(document).map((rect) => rect.panelId);
+    expect(ids).toEqual(expect.arrayContaining([PANEL_PREVIEW_STAGE, PANEL_TIMELINE]));
+    expect(document.querySelector(`[data-testid="region-grip-${PANEL_PREVIEW_STAGE}"]`)).not.toBeNull();
+    expect(document.querySelector(`[data-testid="region-grip-${PANEL_TIMELINE}"]`)).not.toBeNull();
+  };
+
+  it('resolves a release to the region it landed on in the condensed layout', () => {
+    render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
+    expectRegions();
+
+    // jsdom has no layout; give the two regions the boxes a browser would, then
+    // assert a release resolves the region under the pointer through the same
+    // reader the drag driver runs, so this is the production path, not a copy.
+    const stage = document.querySelector<HTMLElement>(`[data-panel-drop-id="${PANEL_PREVIEW_STAGE}"]`)!;
+    const timeline = document.querySelector<HTMLElement>(`[data-panel-drop-id="${PANEL_TIMELINE}"]`)!;
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 640, 360);
+    timeline.getBoundingClientRect = () => new DOMRect(0, 400, 1200, 300);
+
+    const rects = measurePanelDropRects(document);
+    expect(resolvePanelDropSlot(PANEL_TIMELINE, rects, { x: 10, y: 10 }))
+      .toBe(rects.find((rect) => rect.panelId === PANEL_PREVIEW_STAGE));
+    expect(resolvePanelDropSlot(PANEL_PREVIEW_STAGE, rects, { x: 10, y: 500 }))
+      .toBe(rects.find((rect) => rect.panelId === PANEL_TIMELINE));
+  });
+
+  it('places the stage and timeline as real drop targets in the touch layout', () => {
+    __deviceClass = 'phone';
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+    expectRegions();
+  });
+
+  it('gives the gallery and the overlay their own drop-target regions, not bare mount points', () => {
+    render(<TimelineEditorShellCore timelineId="test-timeline" renderGallery={() => <div data-testid="gallery-body" />} />);
+
+    const gallery = document.querySelector<HTMLElement>('[data-panel-region="gallery"]');
+    expect(gallery).not.toBeNull();
+    expect(gallery!.getAttribute('data-panel-drop-id')).toBe(PANEL_GALLERY);
+    expect(gallery!.querySelector(`[data-testid="region-grip-${PANEL_GALLERY}"]`)).not.toBeNull();
+
+    const overlay = document.querySelector<HTMLElement>('[data-panel-region="overlay"]');
+    expect(overlay).not.toBeNull();
+    expect(overlay!.getAttribute('data-panel-drop-id')).toBe(PANEL_PREVIEW_OVERLAY);
+    expect(overlay!.querySelector(`[data-testid="region-grip-${PANEL_PREVIEW_OVERLAY}"]`)).not.toBeNull();
+  });
 });

@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { analyse, firstPacketDifference, packetDigest, packets } from './analyze.mjs';
+import { analyse, firstPacketDifference, packetDigest, packets, probe } from './analyze.mjs';
 import { browserRoots, browserTree, decodeAll, killBrowser, stillAlive } from './crashtools.mjs';
 import { writeAll } from './media.mjs';
 
@@ -1200,8 +1200,9 @@ async function crashOnce(capture, device, read, report) {
     result.alive = left;
     check(
       `the browser really died: no process of it is left (${capture} crash)`,
-      killed.signalled.every((one) => one.status === 0) && left.length === 0,
-      `${killed.pids.length} processes killed, still alive: ${JSON.stringify(left)}, kill statuses ${JSON.stringify(killed.signalled.map((one) => one.status))}`,
+      killed.signalled.some((one) => one.status === 0) && left.length === 0,
+      // A child that went with its parent before its own signal arrived answers `kill` with 1: it is gone, which is the point.
+      `${killed.pids.length} processes found, ${killed.signalled.filter((one) => one.status === 0).length} signalled, still alive: ${JSON.stringify(left)}`,
     );
     // Playwright learns of it by itself; closing what is already gone must not hold the run.
     await Promise.race([first.context.close().catch(() => undefined), wait(10_000)]);
@@ -1249,12 +1250,29 @@ async function crashOnce(capture, device, read, report) {
       `recorded ${result.recordedBeforeKillS}s, recovered ${durationS}s (a measurement that disagrees with itself is not a proof)`,
       '≥ −1 s',
     );
-    if (kept === null || durationS === null) return;
+    if (kept === null) return;
 
     // ---- the file: every frame and sample, start to end
     const uploaded = await call(second.page, 'uploadTakeFiles', id, name);
     result.uploaded = uploaded;
     const played = uploaded.repaired === null ? `${name}.webm` : `${name}.repaired.webm`;
+    if (durationS === null) {
+      // The take came back without a length, so there is no file the pack would play.
+      // What the saved pieces are, and how far a decoder gets through them, is evidence.
+      const decodedRaw = decodeAll(path.join(filesDir, played));
+      let probed;
+      try {
+        probed = probe(path.join(filesDir, played)).format.duration;
+      } catch (error) {
+        probed = `ffprobe: ${String(error.message ?? error).slice(0, 200)}`;
+      }
+      result.withoutALength = { file: played, bytes: uploaded.raw, ffprobeDuration: probed, decode: decodedRaw, engineNote: entry?.note ?? null };
+      process.stdout.write(
+        `  ${capture}: the recovered take has no length (engine note ${JSON.stringify(entry?.note ?? null)}); ${uploaded.raw} bytes saved, ` +
+          `ffprobe duration ${JSON.stringify(probed)}, a decode ran ${decodedRaw.seconds}s (exit ${decodedRaw.exitCode}, errors ${JSON.stringify(decodedRaw.errors.slice(0, 300))}), repaired copy ${uploaded.repaired === null ? 'none' : 'saved'}\n`,
+      );
+      return;
+    }
     const file = path.join(filesDir, played);
     const decoded = decodeAll(file);
     const analysis = analyseFile(played, capture === 'camera' ? read : null);

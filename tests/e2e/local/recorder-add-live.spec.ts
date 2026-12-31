@@ -627,9 +627,10 @@ function runPacks(harness: DirectHarness, cli: PacksCli, args: string[], input =
 }
 
 /**
- * The release-pinned browser build toolchain the Agent builds the pack's editor panel with (`packs add --toolchain`, the
- * same lock format the direct journey's pack case writes): this Node, the App's own esbuild 0.27.7 and the App build's
- * shared-module lock, which is what makes the panel's `react-dom` import resolve to the host's own React.
+ * The release-pinned browser build toolchain the Agent builds the pack's editor panel with (`packs add --toolchain`):
+ * exactly the nine fields `astrid.core.pack.cli_manage._TOOLCHAIN_FIELDS` names — this Node, the App's own esbuild
+ * 0.27.7, and the App build's shared-module lock with the digest the Agent re-checks before it builds. The lock is what
+ * makes the panel's `react-dom` import resolve to the host's own React, so it is never a copy made by hand.
  */
 function recorderToolchain(harness: DirectHarness): string {
   const sha256File = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -646,6 +647,7 @@ function recorderToolchain(harness: DirectHarness): string {
     esbuild_version: esbuildVersion,
     esbuild_sha256: sha256File(esbuild),
     shared_modules_lock: sharedModulesLock,
+    shared_modules_lock_sha256: sha256File(sharedModulesLock),
   };
   const file = path.join(harness.tmp, 'recorder-toolchain.json');
   writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);

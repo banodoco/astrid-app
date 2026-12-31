@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { assertNativeEditorConnection } from "@/integrations/astrid/nativeEditorConnection.ts";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -8,6 +8,7 @@ const timelineSchema = z.looseObject({
   timeline_id: z.string().min(1),
   timeline_ulid: z.string().optional(),
   head_revision_id: z.string().nullable().optional(),
+  head_publication_id: z.string().nullable().optional(),
   project_id: z.string().optional(),
   name: z.string().nullable().optional(),
   slug: z.string().optional(),
@@ -177,26 +178,26 @@ export function useRuntimeEditorDiscovery({
     refetchInterval: (query) => runtimeDiscoveryRecoveryPoll(query) || TIMELINE_METADATA_POLL_MS,
     staleTime: 0,
   });
+  // One identity key per rendered timeline: project, timeline, revision and
+  // publication. The six-second catalog refresh above still renames or
+  // archives a timeline, but an unchanged key stays cached, so an editor
+  // session never re-reads revision history it already has. Only a changed
+  // head (revision or publication) or a newly listed timeline fetches.
   const timelineEditQueries = useQueries({
     queries: (timelinesQuery.data ?? []).map((timeline) => ({
-      queryKey: ["runtime-editor", canonicalProjectId, "timeline-edit", timeline.timeline_id],
+      queryKey: [
+        "runtime-editor",
+        canonicalProjectId,
+        "timeline-edit",
+        timeline.timeline_id,
+        timeline.head_revision_id ?? null,
+        timeline.head_publication_id ?? null,
+      ],
       enabled: enabled && !!project,
       queryFn: ({ signal }: { signal: AbortSignal }) => client.withSignal(signal).latestTimelineEditAt(canonicalProjectId!, timeline.timeline_id),
       staleTime: 60_000,
     })),
   });
-  // Refresh edit times when the timeline list itself refreshes (e.g. after a rename),
-  // not on its first load: the per-timeline queries above already fetch then.
-  const listUpdatedAt = useRef(0);
-  useEffect(() => {
-    const updatedAt = timelinesQuery.dataUpdatedAt;
-    const previous = listUpdatedAt.current;
-    listUpdatedAt.current = updatedAt;
-    if (!canonicalProjectId || !updatedAt || !previous || previous === updatedAt) return;
-    void queryClient.invalidateQueries({
-      queryKey: ["runtime-editor", canonicalProjectId, "timeline-edit"],
-    });
-  }, [canonicalProjectId, queryClient, timelinesQuery.dataUpdatedAt]);
   const { refetch: refreshProjects } = projectsQuery,
     { refetch: refreshTimelines } = timelinesQuery;
   useEffect(() => {

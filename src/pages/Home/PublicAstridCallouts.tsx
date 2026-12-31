@@ -53,8 +53,7 @@ interface CalloutDefinition {
   side: CalloutSide;
   /** Card edge the connector leaves from on phones, where cards hang over the stage's top/bottom edges. */
   phoneSide: CalloutSide;
-  /** Card edge and target point on tablets and small laptops, where a card sits somewhere else. */
-  tabletSide?: CalloutSide;
+  /** Target point on tablets and small laptops. */
   tabletAt?: readonly [number, number];
   /** Target point on phones, when the target's layout differs enough there to need its own. */
   phoneAt?: readonly [number, number];
@@ -146,13 +145,12 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     body: 'Work on the same timeline as your agent.',
     target: '.astrid-timeline-surface',
     // Panel fallback until the actual second clip is measurable.
-    at: [0.6, 0.2],
-    atTop: 57,
+    at: [0.66, 0.2],
+    atTop: 36,
     // On phones the chip sits top-right: its connector runs down beside the miniature and comes in to
     // the timeline's top edge, just inside its top right corner.
     phoneAt: [0.955, 0],
-    side: 'bottom',
-    tabletSide: 'top',
+    side: 'left',
     phoneTitle: 'Agentic editing',
     phoneSide: 'bottom',
     phoneAnchor: 0.93,
@@ -305,6 +303,23 @@ function cardAnchor(card: DOMRect, side: CalloutSide, target: { x: number; y: nu
 interface Point { x: number; y: number }
 interface CurveControls { c1: Point; c2: Point }
 
+// Leave the editing card horizontally and arrive at the clip vertically.
+// On narrow layouts the clip can sit directly below the card. Give the
+// curve enough room to round the corner before turning back underneath it.
+function editingControls(start: Point, end: Point): CurveControls {
+  const across = start.x - end.x;
+  const drop = end.y - start.y;
+  // When the pin falls under the card, swing clear of its lower-left
+  // corner even with the description expanded.
+  const underCard = Math.min(44, Math.max(0, -across));
+  const reach = Math.max(across * .62, 44 + 3 * underCard);
+  const descent = drop * Math.max(.3, Math.min(.62, .5 + across / 180));
+  return {
+    c1: { x: start.x - reach, y: start.y },
+    c2: { x: end.x, y: end.y - descent },
+  };
+}
+
 function connectorControls(start: Point, end: Point, side: CalloutSide, phone: boolean): CurveControls {
   // A phone's lower chip meets the reply on its left edge. Bend around
   // both the result and the send button as the chip opens and closes.
@@ -403,7 +418,7 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
   const panelFallback = !precise && !chatFallback && phone && !!callout.phoneTarget;
   const resolved = precise ?? (chatFallback || panelFallback ? resolveVisibleTarget(stage, callout.target) : null);
   if (!resolved) return null;
-  const side = phone ? callout.phoneSide : tablet ? callout.tabletSide ?? callout.side : callout.side;
+  const side = phone ? callout.phoneSide : callout.side;
   const [ax, preferredY] = panelFallback ? callout.at : phone ? callout.phoneAt ?? callout.at : tablet ? callout.tabletAt ?? callout.at : callout.at;
   const ay = chatFallback ? callout.at[1] : preferredY;
   const box = resolved.rect;
@@ -415,13 +430,13 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
     end.y = Math.min(end.y, box.top + 36);
   }
   if (!phone && callout.id === 'timeline') {
-    // Passing Shapes spans 8–20s. Resolve 12s from its actual rendered width
-    // so the pin follows zoom and perspective, even in a clipped viewport.
+    // Measure the visible top edge of Passing Shapes in the tilted editor.
     const clip = resolveVisibleTarget(resolved.element,
       `.clip-action[data-clip-id="${LIGHT_STUDY_LOGICAL_IDS.clips.passingShapes}"]`)?.rect;
     if (clip) {
-      end.x = Math.min(box.right - 12, Math.max(box.left + 12, clip.left + clip.width / 3));
-      end.y = Math.min(box.bottom - 12, Math.max(box.top + 12, clip.top + clip.height / 2));
+      const middle = (Math.max(box.left, clip.left) + Math.min(box.right, clip.right)) / 2;
+      end.x = Math.min(box.right - 6, Math.max(box.left + 6, middle));
+      end.y = Math.min(box.bottom - 12, Math.max(box.top + 12, clip.top));
     }
   }
   // In the tablet side gutters the cable meets the facing edges.
@@ -700,7 +715,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         if (!path || dots.length !== 2 || !card || !cardBox) continue;
         const destination = connectorGeometry(stageElement, callout, phone, tablet, cardBox);
         if (move) move.targetReady[index] = !!destination;
-        const side = destination?.side ?? (phone ? callout.phoneSide : tablet ? callout.tabletSide ?? callout.side : callout.side);
+        const side = destination?.side ?? (phone ? callout.phoneSide : callout.side);
         const staggerIndex = move?.staggerIndices[index] ?? calloutSequenceIndex(audience, callout.id, phone);
         const slotExtendAt = Number.isFinite(baseExtendAt)
           ? baseExtendAt + staggerIndex * CALLOUT_VACUUM_RECONNECT_STAGGER_MS
@@ -713,11 +728,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // endpoint as a temporary destination, then hold the retracted endpoint.
         const end = destination?.end ?? (oldEnd ? { x: oldEnd.x + originX, y: oldEnd.y + originY } : null);
         if (!end) continue;
-        // On tablets both cards sit below the timeline. Route editing up
-        // the outside of the launcher so the two wires never cross.
-        const outerEdge = tablet && callout.id === 'timeline' ? launcher?.getBoundingClientRect().right : undefined;
-        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side,
-          outerEdge === undefined ? point : { x: outerEdge + 48, y: point.y }, phone ? callout.phoneAnchor : undefined);
+        const editing = !phone && callout.id === 'timeline';
+        const fraction = phone ? callout.phoneAnchor : editing ? 0.5 : undefined;
+        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side, point, fraction);
         const start = anchor(cardBox, end);
         const sx = start.x - originX;
         const sy = start.y - originY;
@@ -832,12 +845,6 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         }
         const effectiveEnd = { x: ex, y: ey };
         const curveStart = { x: sx, y: sy };
-        const baseControls = outerEdge === undefined
-          ? connectorControls(curveStart, effectiveEnd, side, phone)
-          : {
-              c1: { x: curveStart.x, y: effectiveEnd.y },
-              c2: { x: curveStart.x, y: effectiveEnd.y },
-            };
         const extensionAt = move?.extensionStartedAt[index] ?? slotExtendAt;
         const wave = move
           ? connectorSnakeWave(elapsed, retractUntil, extensionAt, extendDuration)
@@ -852,8 +859,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // Keep a small shared normal offset in the resting shape. The animated
         // bend is layered on top of that same canonical curve so the connector
         // retains a little tension instead of becoming rigid at rest.
-        const canonicalControls = ropeSlack(snakeBend(
-          baseControls,
+        const canonicalControls = editing ? editingControls(curveStart, effectiveEnd) : ropeSlack(snakeBend(
+          connectorControls(curveStart, effectiveEnd, side, phone),
           curveStart,
           effectiveEnd,
           restingBendAmount(curveLength),

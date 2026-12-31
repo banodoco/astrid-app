@@ -2997,8 +2997,11 @@ test('the hero editing callout and cable leave the launcher clear on tablets', a
               return -1;
             if (!el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)))
               return -1;
-            // In landscape the card docks beside the launcher instead of below it.
-            return Math.min(c.left - models.right, Math.max(c.left - b.right, c.top - b.bottom), line.getTotalLength());
+            const clip = document.querySelector('.clip-action[data-clip-id="light-study-02"]')!.getBoundingClientRect();
+            const start = line.getPointAtLength(0).matrixTransform(line.getScreenCTM()!);
+            const end = line.getPointAtLength(line.getTotalLength()).matrixTransform(line.getScreenCTM()!);
+            if (Math.abs(start.x - c.left) > 2 || Math.abs(end.y - clip.top) > 2) return -1;
+            return Math.min(c.left - models.right, b.top - c.bottom, clip.top - c.bottom, line.getTotalLength());
           }),
         { message: width + ' × ' + height },
       )

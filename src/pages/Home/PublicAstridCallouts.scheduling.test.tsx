@@ -665,7 +665,7 @@ describe('bounded stage passes', () => {
     }
     const path = stage.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
     const wire = path.parentElement!;
-    const hinge = phone ? '93.0px 80.0px' : '60.0px 80.0px';
+    const hinge = phone ? '93.0px 80.0px' : '0.0px 40.0px';
     view.rerender(<Stage active={false} />);
     expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
     path.style.strokeDashoffset = '0.6';

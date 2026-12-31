@@ -1232,8 +1232,9 @@
 }
 .astrid-callout[data-callout="timeline"] {
   right: var(--astrid-callout-overhang);
-  /* Keep the cable clear of the second clip on narrower editors. */
-  bottom: max(29%, 98% - var(--astrid-player-height, 60%) - 43px);
+  /* Leave room for the turn into the clip and for the expanded card on smaller laptops. */
+  --editing-gap: clamp(19px, 19px + (1200px - 100vw) * .17, 36px);
+  bottom: max(33%, 98% - var(--astrid-player-height, 60%) - var(--editing-gap));
 }
 .astrid-callout[data-callout="community"] { left: var(--astrid-callout-overhang); top: 12%; }
 .astrid-callout[data-callout="workflows"] { left: var(--astrid-callout-overhang); bottom: 14%; }
@@ -1710,8 +1711,7 @@
   .astrid-public-site[data-audience="app"] { --astrid-centre-x: 2.8%; }
   .astrid-public-site[data-audience="agent"] { --astrid-centre-x: 2.9%; }
   /* A touch denser so the whole exchange fits the smaller conversation card (tablet and phone). */
-  /* Labels sit in the corners, clear of the panels: effects over the inspector's top edge, the other two
-     hanging below the timeline. */
+  /* Keep editing above the timeline and the models card below it. */
   .astrid-callout[data-callout="effects"] { top: 2%; }
   .astrid-callout[data-callout="models"] {
     left: var(--astrid-track-midpoint, calc(14% + 26px));
@@ -1724,9 +1724,19 @@
     --astrid-callout-width: min(242px, 45%);
     padding: 8px 12px;
   }
-  .astrid-callout[data-callout="timeline"] { bottom: -1%; }
+  .astrid-callout[data-callout="timeline"] { bottom: 51%; }
   .astrid-callout { --astrid-callout-width: 184px; --astrid-callout-overhang: -32px; padding: 10px 12px; }
   .astrid-callout p { font-size: 12px; }
+}
+
+/* Keep the inspector and its cable visible above the editing card on short tablets. */
+@media (641px <= width < 900px) and (height < 820px) {
+  .astrid-public-site[data-audience="app"] .astrid-inspector-surface {
+    top: min(100px, 17%);
+  }
+  .astrid-callouts[data-audience="app"] .astrid-callout:is([data-callout="timeline"], [data-callout="effects"]) {
+    --astrid-callout-overhang: max(calc(50% - 50vw + 16px), -100px);
+  }
 }
 
 /* Tablet and small-laptop widths, upright or on their side: one screen, never scrolled, like

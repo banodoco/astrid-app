@@ -92,11 +92,10 @@
        endpoints and the launcher remain visible. */
     .astrid-callouts[data-audience="app"] .astrid-callout {
       --astrid-callout-width: clamp(190px, 26vw, 224px);
+    }
+    .astrid-callouts[data-audience="app"] .astrid-callout[data-callout="models"] {
       top: calc(89.2% - 8px);
       bottom: auto;
-    }
-    .astrid-callouts[data-audience="app"] .astrid-callout[data-callout="timeline"] {
-      top: calc(89.2% - 20px);
     }
     .astrid-callouts .astrid-callout[data-callout="effects"] {
       top: auto;
@@ -128,10 +127,6 @@
     .astrid-callouts .astrid-callout:is([data-callout="models"], [data-callout="workflows"]) {
       top: auto;
       bottom: 0;
-    }
-    .astrid-callouts .astrid-callout[data-callout="timeline"] {
-      top: auto;
-      bottom: 12px;
     }
   }
 }

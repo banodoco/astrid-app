@@ -65,7 +65,7 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   await expect(page.locator('[data-card-audience="agent"] h2')).toContainText(['Reusable workstreams']);
 });
 
-test('App cards connect to the Astrid launcher and 12s and morph by position', async ({ page }) => {
+test('App cards connect to the Astrid launcher and the top of the second clip and morph by position', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open(page);
   const slots = page.locator('article[data-callout]');
@@ -81,15 +81,24 @@ test('App cards connect to the Astrid launcher and 12s and morph by position', a
     const second = rect('.clip-action[data-clip-id="light-study-02"]');
     const models = rect('.astrid-callout-dot-end[data-callout="models"]');
     const edit = rect('.astrid-callout-dot-end[data-callout="timeline"]');
+    const editingCard = rect('article[data-callout="timeline"]');
+    const line = document.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
+    const point = (distance: number) => line.getPointAtLength(distance).matrixTransform(line.getScreenCTM()!);
+    const start = point(0);
+    const leaving = point(6);
+    const arriving = point(line.getTotalLength() - 6);
     return {
       icon: Math.abs(models.left + models.width / 2 - launcher.left) < 2
         && Math.abs(models.top + models.height / 2 - (launcher.top + launcher.height / 2)) < 2,
-      editing: Math.abs(edit.left + edit.width / 2 - (second.left + second.width / 3)) < 2
-        && Math.abs(edit.top + edit.height / 2 - (second.top + second.height / 2)) < 2,
+      editing: Math.abs(edit.left + edit.width / 2 - (second.left + second.width / 2)) < 2
+        && Math.abs(edit.top + edit.height / 2 - second.top) < 2,
+      routing: Math.abs(start.x - editingCard.left) < 2 && Math.abs(start.y - (editingCard.top + editingCard.height / 2)) < 2
+        && leaving.x < start.x - 5 && Math.abs(leaving.y - start.y) < 1
+        && arriving.y < second.top - 4 && Math.abs(arriving.x - (second.left + second.width / 2)) < 2,
       positions: Math.abs(card.left - (gutter.left + gutter.width / 2)) < 2
-        && card.right < launcher.left && rect('article[data-callout="timeline"]').bottom < second.top,
+        && card.right < launcher.left && editingCard.bottom < second.top,
     };
-  })).toEqual({ icon: true, editing: true, positions: true });
+  })).toEqual({ icon: true, editing: true, routing: true, positions: true });
   await checkPins();
   const toggle = page.locator('.astrid-audience-switch');
   const outgoing = await toggle.getByRole('button', { name: 'Agent', exact: true }).evaluate(async button => {

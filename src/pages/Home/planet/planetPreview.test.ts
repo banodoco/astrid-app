@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterFirstDraw } from './firstFrame.js';
 import { gridRows, handoffCols, previewColumns, previewFrame, previewProgress, previewSteps, projectPlanet } from './planetPreview';
-import { afterFirstDraw } from '../../../../public/living-planet/src/firstFrame.js';
 
 function silhouette(hour: number, compact: boolean) {
   const width = handoffCols, height = gridRows(width);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Group, type Mesh, type ShaderMaterial, type PlaneGeometry } from 'three';
 import { contacts } from '../../../../public/living-planet/src/gestures.js';
 import { studio, watchChannel } from '../../../../public/living-planet/src/listening.js';
-import { breakLength, listeningPose } from '../../../../public/living-planet/src/listeningTime.js';
+import { breakLength, listeningPose } from './listeningTime.js';
 import { studioOnPlanet } from './planetTime';
 
 describe('the artist’s listening break', () => {

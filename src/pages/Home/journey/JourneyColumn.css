@@ -269,16 +269,6 @@
     outline: 2px solid var(--astrid-accent);
     outline-offset: 4px;
   }
-  .j-home-link::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: -50px -128px -21px -108px;
-    backdrop-filter: blur(14px);
-    background-color: color-mix(in srgb, var(--astrid-paper) 14%, transparent);
-    mask-image: radial-gradient(ellipse at 48% 58%, black 47%, transparent 76%);
-    pointer-events: none;
-  }
   .j-home-skip {
     display: none;
   }

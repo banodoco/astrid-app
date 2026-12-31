@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { STACKED_QUERY } from './publicAstridLayout';
+import { LIGHT_STUDY_LOGICAL_IDS } from './content/light-study-v1/logical-ids';
 import { ArrowDown } from 'lucide-react';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
@@ -143,16 +144,15 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     chapter: EDIT,
     title: 'Agentic editing',
     body: 'Work on the same timeline as your agent.',
-    // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
-    // connector holds still when the timeline is scrolled.
     target: '.astrid-timeline-surface',
-    // The middle of the first track sits ~57px below the panel's top at every desktop and tablet size.
-    at: [0.27, 0.2],
+    // Panel fallback until the actual second clip is measurable.
+    at: [0.6, 0.2],
     atTop: 57,
     // On phones the chip sits top-right: its connector runs down beside the miniature and comes in to
     // the timeline's top edge, just inside its top right corner.
     phoneAt: [0.955, 0],
-    side: 'top',
+    side: 'bottom',
+    tabletSide: 'top',
     phoneTitle: 'Agentic editing',
     phoneSide: 'bottom',
     phoneAnchor: 0.93,
@@ -162,15 +162,14 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     chapter: GENERATE,
     title: 'Run models locally',
     body: 'Generate images and video on your machine.',
-    target: '[data-astrid-agent-launcher]',
-    at: [0.5, 0],
-    // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets
-    // it rises from the label hanging below the timeline to the launcher's lower edge.
+    // Inherit the left slot's first-track pin. Phones keep their separate launcher layout.
+    target: '.astrid-timeline-surface',
+    at: [0.27, 0.2],
+    atTop: 57,
+    phoneTarget: '[data-astrid-agent-launcher]',
     phoneAt: [0, 0.5],
     phoneTitle: 'Run models locally',
-    tabletSide: 'top',
-    tabletAt: [0.5, 1],
-    side: 'bottom',
+    side: 'top',
     phoneSide: 'right',
   },
 ];
@@ -238,11 +237,11 @@ function usePhoneLayout() {
   );
 }
 
-function calloutsFor(audience: PublicAstridAudience) {
+function calloutsFor(audience: PublicAstridAudience, phone = false) {
   const definitions = audience === 'agent' ? AGENT_CALLOUTS : APP_CALLOUTS;
-  // This is the established desktop introduction order. Phone timing below uses
-  // the same source with a separate slot map for the top rail.
-  const order = audience === 'agent' ? ['community', 'tools', 'workflows'] : ['timeline', 'effects', 'models'];
+  // Cards and their wires morph by slot index, independently of their chapter.
+  const order = audience === 'agent' ? ['community', 'tools', 'workflows']
+    : phone ? ['timeline', 'effects', 'models'] : ['models', 'effects', 'timeline'];
   return order.map(id => definitions.find(callout => callout.id === id)!);
 }
 
@@ -278,6 +277,7 @@ function calloutTiming(index: number, audience: PublicAstridAudience, id: string
 
 const ORDERED_AGENT_CALLOUTS = calloutsFor('agent');
 const ORDERED_APP_CALLOUTS = calloutsFor('app');
+const PHONE_APP_CALLOUTS = calloutsFor('app', true);
 
 interface PublicAstridCalloutsProps {
   stageRef: RefObject<HTMLDivElement>;
@@ -412,12 +412,29 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
   const ay = chatFallback ? callout.at[1] : preferredY;
   const box = resolved.rect;
   const end = { x: box.left + box.width * ax, y: box.top + (!phone && callout.atTop !== undefined ? callout.atTop : box.height * ay) };
+  if (!phone && !tablet && callout.id === 'effects' && card.left > box.left) {
+    // Both right-hand notes can expand. Aim into the exposed upper-left
+    // part of the inspector, clear of the editing card below.
+    end.x = Math.min(end.x, Math.max(box.left + 12, card.left - 24));
+    end.y = Math.min(end.y, box.top + 36);
+  }
+  if (!phone && callout.id === 'timeline') {
+    // Passing Shapes spans 8–20s. Resolve 12s from its actual rendered width
+    // so the pin follows zoom and perspective, even in a clipped viewport.
+    const clip = resolveVisibleTarget(resolved.element,
+      `.clip-action[data-clip-id="${LIGHT_STUDY_LOGICAL_IDS.clips.passingShapes}"]`)?.rect;
+    if (clip) {
+      end.x = Math.min(box.right - 12, Math.max(box.left + 12, clip.left + clip.width / 3));
+      end.y = Math.min(box.bottom - 12, Math.max(box.top + 12, clip.top + clip.height / 2));
+    }
+    if (tablet && card.left > box.right) return { side: 'left' as const, end };
+  }
   // In the tablet side gutters the cable meets the facing edges.
   // Use the actual gap so this also holds during a browser resize.
-  if (tablet && (callout.id === 'models' || callout.id === 'effects') && card.left > box.right) {
+  if (tablet && callout.id === 'effects' && card.left > box.right) {
     return { side: 'left' as const, end: { x: box.right, y: box.top + box.height / 2 } };
   }
-  if (tablet && callout.id === 'timeline' && card.right < box.left) {
+  if (tablet && callout.id === 'models' && card.right < box.left) {
     return { side: 'right' as const, end };
   }
   // Surface-relative fallback coordinates are already inside the panel, even if
@@ -436,14 +453,14 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
  * on both the card and the surface they describe, including under parallax.
  */
 export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active = true }: PublicAstridCalloutsProps) {
-  const callouts = audience === 'agent' ? ORDERED_AGENT_CALLOUTS : ORDERED_APP_CALLOUTS;
+  const phone = usePhoneLayout();
+  const callouts = audience === 'agent' ? ORDERED_AGENT_CALLOUTS : phone ? PHONE_APP_CALLOUTS : ORDERED_APP_CALLOUTS;
   const svgRef = useRef<SVGSVGElement>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const moveRef = useRef<CalloutMove | null>(null);
   const settledCanonicalCurves = useRef<number[][]>([]);
   const settledCanonicalEpoch = useRef<number | undefined>(undefined);
   // The entire phone chip is one disclosure. Its destination is inside the note.
-  const phone = usePhoneLayout();
   // Rotating the device mid-beat must not send a visible note back into its delay.
   const openingPhone = useRef(phone).current;
   const bodyIdPrefix = useId();

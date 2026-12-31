@@ -515,7 +515,7 @@ describe('bounded stage passes', () => {
   it.each([
     [false, 'agent', ['community', 'tools', 'workflows']],
     [true, 'agent', ['community', 'workflows', 'tools']],
-    [false, 'app', ['timeline', 'effects', 'models']],
+    [false, 'app', ['models', 'effects', 'timeline']],
     [true, 'app', ['effects', 'timeline', 'models']],
   ] as const)('staggers reconnect pulses in the %s %s introduction order', (isPhone, audience, order) => {
     phone = isPhone;
@@ -570,7 +570,7 @@ describe('bounded stage passes', () => {
   });
 
   it.each([
-    [false, 'app', ['timeline', 'effects', 'models']],
+    [false, 'app', ['models', 'effects', 'timeline']],
     [false, 'agent', ['community', 'tools', 'workflows']],
     [true, 'app', ['effects', 'timeline', 'models']],
     [true, 'agent', ['community', 'workflows', 'tools']],
@@ -665,7 +665,7 @@ describe('bounded stage passes', () => {
     }
     const path = stage.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
     const wire = path.parentElement!;
-    const hinge = phone ? '93.0px 80.0px' : '27.0px 0.0px';
+    const hinge = phone ? '93.0px 80.0px' : '60.0px 80.0px';
     view.rerender(<Stage active={false} />);
     expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
     path.style.strokeDashoffset = '0.6';

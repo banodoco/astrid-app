@@ -54,7 +54,7 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   await expect(clip.locator('.truncate')).toBeHidden();
   const app = page.locator('[data-card-audience="app"]');
   await expect(app.locator('h2')).toHaveText([
-    'Agentic editing', 'Live-code visuals', 'Run models locally',
+    'Run models locally', 'Live-code visuals', 'Agentic editing',
   ]);
   const heights = (side: string) => page.locator('[data-card-audience="' + side + '"] .astrid-callout-preview')
     .evaluateAll(previews => previews.map(preview => preview.clientHeight));
@@ -63,6 +63,61 @@ test('the hero ignores retired comparison links and keeps the selected presentat
   await page.locator('.astrid-audience-switch').getByRole('button', { name: 'Agent', exact: true }).click();
   await expect.poll(() => heights('agent')).toEqual(originals);
   await expect(page.locator('[data-card-audience="agent"] h2')).toContainText(['Reusable workstreams']);
+});
+
+test('App cards connect to the first clip and 12s and morph by position', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page);
+  const slots = page.locator('article[data-callout]');
+  await expect(page.locator('.astrid-callout-connectors [data-tip="landed"]')).toHaveCount(3);
+  const nodes = await slots.elementHandles();
+  const ids = () => Promise.all(nodes.map(node => node.getAttribute('data-callout')));
+  expect(await ids()).toEqual(['models', 'effects', 'timeline']);
+  await expect.poll(() => page.evaluate(() => {
+    const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const first = rect('.clip-action[data-clip-id="light-study-01"]');
+    const second = rect('.clip-action[data-clip-id="light-study-02"]');
+    const models = rect('.astrid-callout-dot-end[data-callout="models"]');
+    const edit = rect('.astrid-callout-dot-end[data-callout="timeline"]');
+    return {
+      firstClip: models.left > first.left && models.right < first.right && models.top > first.top && models.bottom < first.bottom,
+      editing: Math.abs(edit.left + edit.width / 2 - (second.left + second.width / 3)) < 2
+        && Math.abs(edit.top + edit.height / 2 - (second.top + second.height / 2)) < 2,
+      positions: rect('article[data-callout="models"]').left < first.left
+        && rect('article[data-callout="timeline"]').bottom < second.top,
+    };
+  })).toEqual({ firstClip: true, editing: true, positions: true });
+  const toggle = page.locator('.astrid-audience-switch');
+  const outgoing = await toggle.getByRole('button', { name: 'Agent', exact: true }).evaluate(async button => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    return [...document.querySelectorAll('article[data-callout] .astrid-callout-outgoing h2')]
+      .map(title => title.textContent?.trim());
+  });
+  expect(outgoing).toEqual(['Live-code visuals', 'Agentic editing', 'Run models locally']);
+  await expect.poll(ids).toEqual(['community', 'tools', 'workflows']);
+  await toggle.getByRole('button', { name: 'App', exact: true }).click();
+  await expect.poll(ids).toEqual(['models', 'effects', 'timeline']);
+});
+
+test('the pinned wordmark leaves the sky clear while the headline passes', async ({ page }) => {
+  await open(page);
+  const home = page.locator('.j-home-link');
+  const heading = page.locator('#astrid-hero-title');
+  await page.mouse.move(560, 40);
+  await page.mouse.down();
+  try {
+    const top = (await heading.boundingBox())!.y;
+    await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), top);
+    await expect(home).toBeVisible();
+    await expect.poll(() => home.evaluate(el => getComputedStyle(el, '::before').backdropFilter)).toBe('none');
+    await expect(heading).not.toHaveCSS('mask-image', 'none');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(home).toBeHidden();
+    await expect(heading).toHaveCSS('mask-image', 'none');
+  } finally {
+    await page.mouse.up();
+  }
 });
 
 test('the hero keeps the single thumbnail through the Light study handoff', async ({ page }) => {

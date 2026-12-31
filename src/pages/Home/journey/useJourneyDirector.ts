@@ -199,6 +199,21 @@ export function useJourneyDirector(
     const home = page.querySelector<HTMLElement>('.j-home-link');
     let readingLayout = page.hasAttribute('data-reading');
     let pinAt = Infinity;
+    // Let only the passing copy fade under the pinned wordmark. Blurring the
+    // backdrop here blurred the sky too and made bright text flash like clouds.
+    const passingCopy = Array.from(page.querySelectorAll<HTMLElement>(
+      '.j-intro .j-sheet > *, .j-intro .astrid-hero-note, .j-story .j-note',
+    ), element => ({ element, start: Infinity, end: Infinity }));
+    function updateBrandMask(y?: number) {
+      for (const { element, start, end } of passingCopy) {
+        if (y === undefined || y < start - 32 || y > end) {
+          if (element.style.maskImage) element.style.removeProperty('mask-image');
+          continue;
+        }
+        const edge = Math.round(y - start);
+        element.style.maskImage = `linear-gradient(transparent ${edge}px, black ${edge + 32}px)`;
+      }
+    }
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function destinationTop({ section, card }: Landing) {
       if (section === 1) return 0;
@@ -338,6 +353,7 @@ export function useJourneyDirector(
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = isStackedLayout();
       page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
+      if (!phone) updateBrandMask(y);
       // A deliberate reversal can interrupt the finish before we ever
       // reach the heading. Return from the example already on screen.
       // Measure real wheel travel, excluding our own glide and tiny jitter.
@@ -657,6 +673,7 @@ export function useJourneyDirector(
         const pending = landing;
         landing = confirmed = undefined;
         page.removeAttribute('data-brand-pinned');
+        updateBrandMask();
         deckHash = location.hash;
         lastRead = undefined;
         showDeck(pending?.section ?? current.current, pending);
@@ -709,6 +726,13 @@ export function useJourneyDirector(
           const origin = wordmark.getBoundingClientRect();
           const target = home.getBoundingClientRect();
           pinAt = Math.max(1, y + origin.top - target.top + (origin.height - target.height) / 2);
+          for (const part of passingCopy) {
+            const box = part.element.getBoundingClientRect();
+            part.start = y + box.top - target.bottom;
+            part.end = y + box.bottom;
+          }
+        } else {
+          updateBrandMask();
         }
         tops = anchors;
         // Read the same stable note boxes for section changes, links
@@ -1097,6 +1121,7 @@ export function useJourneyDirector(
     window.addEventListener('popstate', interruptLanding);
     return () => {
       stopSwipes();
+      updateBrandMask();
       turn?.clear();
       chapterMove.current = undefined;
       localChapter.current = undefined;

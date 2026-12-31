@@ -317,7 +317,7 @@
           calc(40ms + (2 - var(--order)) * var(--j-note-step));
         /* Deep links have no measured pin until the first visit home. */
         @media (width > 640px) {
-          &:is([data-callout='timeline'], [data-callout='community'], [data-callout='workflows']) {
+          &:is([data-callout='models'], [data-callout='community'], [data-callout='workflows']) {
             --j-note-edge: -100vw;
           }
         }

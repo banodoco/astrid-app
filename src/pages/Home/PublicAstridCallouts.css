@@ -95,6 +95,9 @@
       top: calc(89.2% - 8px);
       bottom: auto;
     }
+    .astrid-callouts[data-audience="app"] .astrid-callout[data-callout="timeline"] {
+      top: calc(89.2% - 20px);
+    }
     .astrid-callouts .astrid-callout[data-callout="effects"] {
       top: auto;
       bottom: calc(100% - 100px);
@@ -122,9 +125,13 @@
       top: 0;
       bottom: auto;
     }
-    .astrid-callouts .astrid-callout:is([data-callout="timeline"], [data-callout="models"], [data-callout="workflows"]) {
+    .astrid-callouts .astrid-callout:is([data-callout="models"], [data-callout="workflows"]) {
       top: auto;
       bottom: 0;
+    }
+    .astrid-callouts .astrid-callout[data-callout="timeline"] {
+      top: auto;
+      bottom: 12px;
     }
   }
 }
@@ -188,7 +195,9 @@
     padding: 12px 14px 14px;
   }
   .astrid-callouts .astrid-callout-content .astrid-callout-preview {
-    height: clamp(52px, 8.5svh, 84px);
+    /* A narrow editor brings the timeline higher. Preserve the inspector
+       gap between the right-hand notes even when one opens on hover. */
+    height: clamp(48px, min(8.5svh, var(--astrid-player-height, 320px) - 212px), 84px);
     margin-bottom: 12px;
   }
   .astrid-callouts .astrid-callout-content[data-card-audience="agent"] > p {

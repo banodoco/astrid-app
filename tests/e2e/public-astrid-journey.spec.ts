@@ -2959,7 +2959,7 @@ test('the story follows the score without a transport or a soundtrack download',
   expect(audio).toEqual([]);
 });
 
-test('the hero callout leaves the launcher and its connector clear on tablets', async ({ page }) => {
+test('the hero editing callout and cable leave the launcher clear on tablets', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home');
@@ -2968,7 +2968,7 @@ test('the hero callout leaves the launcher and its connector clear on tablets', 
   });
   await page.evaluate(() => document.fonts.ready);
   const icon = page.locator('[data-astrid-agent-launcher]');
-  const note = page.locator('article[data-callout="models"]');
+  const note = page.locator('article[data-callout="timeline"]');
   for (const [width, height] of [
     [820, 1180],
     [1024, 768],
@@ -2983,8 +2983,8 @@ test('the hero callout leaves the launcher and its connector clear on tablets', 
         () =>
           icon.evaluate((el) => {
             const b = el.getBoundingClientRect();
-            const c = document.querySelector('article[data-callout="models"]')!.getBoundingClientRect();
-            const line = document.querySelector<SVGPathElement>('path[data-callout="models"]')!;
+            const c = document.querySelector('article[data-callout="timeline"]')!.getBoundingClientRect();
+            const line = document.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
             if (!el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)))
               return -1;
             // In landscape the card docks beside the launcher instead of below it.

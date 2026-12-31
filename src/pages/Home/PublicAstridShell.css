@@ -1222,13 +1222,25 @@
   padding: 1px;
   filter: brightness(1.22) contrast(1.1);
 }
-/* Label layout: one card size, and every card hangs about a fifth of its width over the stage's
-   left or right edge. App and Agent mirror each other: App keeps two labels on the right and one on
-   the left, Agent two on the left and one on the right. */
+/* App keeps two labels on the right and one on the left. Agent mirrors those slots. */
 .astrid-callout { --astrid-callout-width: 210px; --astrid-callout-overhang: -42px; }
 .astrid-callout[data-callout="effects"] { right: var(--astrid-callout-overhang); top: 2.5%; }
-.astrid-callout[data-callout="models"] { right: var(--astrid-callout-overhang); bottom: 25%; }
-.astrid-callout[data-callout="timeline"] { left: var(--astrid-callout-overhang); bottom: 3%; }
+.astrid-callout[data-callout="models"] {
+  /* Halfway from the normal overhang to the timeline's inset edge. */
+  left: calc((var(--astrid-callout-overhang) + 24px) / 2);
+  bottom: clamp(-5%, 98% - var(--astrid-player-height, 60%) - 248px, 3%);
+}
+.astrid-callout[data-callout="timeline"] {
+  right: var(--astrid-callout-overhang);
+  /* Keep the cable clear of the second clip on narrower editors. */
+  bottom: max(29%, 98% - var(--astrid-player-height, 60%) - 43px);
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
+  .astrid-callout[data-callout="models"] {
+    /* With perspective on, the timeline edge sits farther inside the stage. */
+    left: calc((var(--astrid-callout-overhang) + 8%) / 2);
+  }
+}
 .astrid-callout[data-callout="community"] { left: var(--astrid-callout-overhang); top: 12%; }
 .astrid-callout[data-callout="workflows"] { left: var(--astrid-callout-overhang); bottom: 14%; }
 .astrid-callout[data-callout="tools"] { right: var(--astrid-callout-overhang); top: 34%; }
@@ -1707,15 +1719,14 @@
   /* Labels sit in the corners, clear of the panels: effects over the inspector's top edge, the other two
      hanging below the timeline. */
   .astrid-callout[data-callout="effects"] { top: 2%; }
-  /* The 48px launcher sits inside the timeline. Leave 16px of visible
-     connector below the button and keep the label clear of the footer. */
   .astrid-callout[data-callout="models"] {
+    left: calc((var(--astrid-callout-overhang) + 7%) / 2);
     top: calc(89.2% - 15px);
     bottom: auto;
     --astrid-callout-width: min(242px, 45%);
     padding: 8px 12px;
   }
-  .astrid-callout[data-callout="timeline"] { bottom: -4%; }
+  .astrid-callout[data-callout="timeline"] { bottom: -1%; }
   .astrid-callout { --astrid-callout-width: 184px; --astrid-callout-overhang: -32px; padding: 10px 12px; }
   .astrid-callout p { font-size: 12px; }
 }
@@ -2398,7 +2409,7 @@
     --astrid-arrival-x: 36px;
     transform-origin: left center;
     animation: astrid-callout-in var(--astrid-card-duration) ease-out var(--astrid-callout-start) backwards;
-    &:is([data-callout="timeline"], [data-callout="community"], [data-callout="workflows"]) {
+    &:is([data-callout="models"], [data-callout="community"], [data-callout="workflows"]) {
       --astrid-arrival-x: -36px;
       transform-origin: right center;
     }

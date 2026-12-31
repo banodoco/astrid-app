@@ -400,9 +400,9 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     const destinations = cards.map(card => card.getBoundingClientRect());
     const move = this.props.move.current;
     if (!move || move.epoch !== snapshot.epoch) return;
-    // Which old card each slot morphs from. Desktop: Agent's visual order enters counterclockwise from App,
-    // so App -> Agent pairs Effects -> Community, Models -> Tools, Timeline -> Workflows, and the reverse
-    // keeps the established Agent -> App path.
+    // Keep the desktop choreography tied to positions as the copy changes.
+    // App's upper right, lower right and lower left feed Agent's upper left,
+    // right and lower left. The return still uses the original direct path.
     const phone = typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
     const tablet = !phone && typeof window.matchMedia === 'function' && window.matchMedia(STACKED_QUERY).matches;
     if (phone) this.foldConversation(root, snapshot.conversation);

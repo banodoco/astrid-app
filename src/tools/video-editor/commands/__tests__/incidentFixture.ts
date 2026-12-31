@@ -12,18 +12,21 @@
  * `CommitRequest` that carries the same `PatchChange[]` array twice — once as
  * `commands[0].args.changes` and once as `steps[0].patch`. A removal therefore repeats
  * the removed row's entire `before` state, so an inline scene document is charged to the
- * wire body twice. `measureIncidentDeleteBodies()` reads the exact string the outbox
- * would POST and reports its UTF-8 length, next to the semantic `clip.delete`
- * alternative, which names the clip and carries no payload at all.
+ * wire body twice. `measureIncidentDeleteBodies()` reads the exact string that join
+ * produces and reports its UTF-8 length, next to the bare semantic `clip.delete`
+ * the editor sends instead, which names the clip and carries no copy of it.
+ *
+ * An edit this large can no longer be authored: `localSaveSession` measures the request
+ * before it enters the outbox and declines one that could never be sent. The row this
+ * fixture reads the join from is therefore the one an older build stranded mid-flight,
+ * which the outbox measures again rather than sends.
  */
 import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import type { CanonicalDocument, CommitRequest, EditCommand } from '@/integrations/runtime/generated.ts';
-import type { TimelinePatch } from '@/sdk/video/timeline/patch.ts';
-import { authoringBundleFromDocument } from '../authoringBundle.ts';
-import { toOutboxJson, type OutboxRecord, type OutboxScope } from '../commitOutbox.ts';
-import type { PhysicalRootBinding } from '../documentPatchIntent.ts';
+import { bareClipDeletes } from '../bareClipDelete.ts';
+import { toOutboxJson, type OutboxJson, type OutboxRecord, type OutboxRequest, type OutboxScope } from '../commitOutbox.ts';
+import { documentPatchIntent, type PhysicalRootBinding } from '../documentPatchIntent.ts';
 import type { LocalSaveSession } from '../localSaveSession.ts';
-import { captureOrdinaryStructuralBatch } from '../ordinaryStructuralMember.ts';
 import { environment, h0, scope } from './localSaveSessionEnvironment.ts';
 
 /** The clip that carries the inline scene document. */
@@ -231,11 +234,22 @@ export function commitRequestWireBytes(request: CommitRequest): number {
   return wireUtf8Bytes(commitRequestBody(request));
 }
 
+/** The durable owner row an older build leaves behind: this removal, never acknowledged. */
+export const STRANDED_OWNER_ID = 'incident-stranded-owner';
+/** The single intent that row holds. */
+export const STRANDED_INTENT_ID = 'incident-oversized-removal';
+
 export type IncidentBodies = {
   documents: IncidentDocuments;
-  /** Removing the clip through the generated `doc.patch` document channel. */
-  docPatch: { body: string; bytes: number; scenesOnWire: number; changes: number };
-  /** Removing the clip through the semantic `clip.delete` command. */
+  /**
+   * The request production joins for this removal through the generated `doc.patch` channel: the
+   * removed row's `before` state — the whole inline scene document — is charged to the wire twice,
+   * once as `commands[0].args.changes` and again as `steps[0].patch`.
+   */
+  docPatch: { body: string; bytes: number; scenesOnWire: number; changes: number; request: OutboxRequest };
+  /** The `too_large` refusal production records for that exact body, before it sends anything. */
+  refusal: { kind: string; message: string; sizeBytes: number; limitBytes: number; sends: number };
+  /** Removing the same clip through the bare semantic `clip.delete` the editor sends instead. */
   semantic: { body: string; bytes: number; scenesOnWire: number; command: EditCommand };
 };
 
@@ -252,50 +266,88 @@ async function retainedBody(session: LocalSaveSession, boxes: RetainedBodies): P
   return body;
 }
 
+/** What the editor stores for this removal: its own save fields plus the intent production captures. */
+export function removalSave(documents: IncidentDocuments): OutboxJson {
+  const intent = documentPatchIntent({ before: documents.before, after: documents.after, roots: documents.roots,
+    label: INCIDENT_LABEL, step: removalStep(), basis: { head: h0 } });
+  if (!intent) throw new Error('Incident fixture removal produced no document-patch intent');
+  return toOutboxJson({ before: toOutboxJson(documents.before), after: toOutboxJson(documents.after),
+    roots: documents.roots, label: INCIDENT_LABEL, step: removalStep(), kind: 'local-save',
+    displayBasis: { head: h0, canonicalDocument: toOutboxJson(documents.before) }, documentIntent: intent });
+}
+
+/** The stranded owner row, in the shape an older build leaves when it closes on an unconfirmed intent. */
+export function strandedRemovalRow(documents: IncidentDocuments) {
+  return { scope, ownerId: STRANDED_OWNER_ID, generation: 1,
+    intents: [{ id: STRANDED_INTENT_ID, basis: { head: h0 }, readyBase: h0, payload: removalSave(documents) }] };
+}
+
 /**
- * The semantic `clip.delete` command that production captures for this removal, taken
- * from the real structural capture rather than restated here.
+ * The request the production join builds for this removal, and the refusal production records for
+ * its size: the outbox measures the body it has just built and declines it without a send.
  */
-async function semanticDeleteCommand(document: CanonicalDocument, clipId: string): Promise<EditCommand> {
-  const patch: TimelinePatch = { version: 1, source: 'timeline.native-structural',
-    operations: [{ op: 'clip.remove', target: clipId, order: 0 }] };
-  const captured = captureOrdinaryStructuralBatch(await authoringBundleFromDocument(document), patch);
-  const [command] = captured.commands;
-  if (!command) throw new Error('Structural capture produced no command for the removal');
+async function readStrandedRemoval(documents: IncidentDocuments) {
+  const env = environment();
+  await env.putRow(strandedRemovalRow(documents));
+  const session = await env.mount();
+  await session.recover(STRANDED_OWNER_ID);
+  const [record] = await env.outboxes.list(scope);
+  const pending = record?.pending;
+  if (!pending) throw new Error('The incident removal never reached the outbox join');
+  if (pending.outcome?.kind !== 'rejected') throw new Error('The incident removal was not refused as too large');
+  await session.dispose().catch(() => {});
+  return { request: pending.request, error: pending.outcome.error as Record<string, unknown>,
+    sends: env.send.mock.calls.length };
+}
+
+/**
+ * The stranded row an older build left mid-flight, carrying the exact request production built for it.
+ * The outbox never judges a stored request by its size, so this is the flight that must still replay.
+ */
+export async function strandedOversizedFlight(documents: IncidentDocuments) {
+  const { request } = await readStrandedRemoval(documents);
+  return { request, row: { ...strandedRemovalRow(documents),
+    pending: { intentId: STRANDED_INTENT_ID, request,
+      outcome: { kind: 'retry', error: { message: 'Lost acknowledgement' } } } } };
+}
+
+/** The command production captures for this removal: `clip.delete`, naming the clip and nothing else. */
+export function bareRemovalCommand(document: CanonicalDocument): EditCommand {
+  const [command] = bareClipDeletes(document, [LIVE_SCENE_CLIP_ID]) ?? [];
+  if (!command) throw new Error('The incident removal is not a provably bare semantic clip.delete');
   return command;
 }
 
 /**
- * Measures both removal channels through the real session and outbox, using only the
- * production join and the production wire encoding. Deterministic: no clock, no random
- * identity and no captured project data reach the returned bodies.
+ * Measures both removal channels through the production join and the production wire encoding.
+ * Deterministic: no clock and no random identity reach the joined `doc.patch` body, and no captured
+ * project data reaches either.
  */
 export async function measureIncidentDeleteBodies(): Promise<IncidentBodies> {
   const documents = incidentDocuments();
   const offline = new Error('Runtime is unreachable');
 
-  const patchEnv = environment();
-  const patchSession = await patchEnv.mount({ head: h0, canonicalDocument: documents.before });
-  patchEnv.send.mockRejectedValue(offline);
-  await patchSession.appendDocument({ before: documents.before, after: documents.after,
-    roots: documents.roots, label: INCIDENT_LABEL, step: removalStep() });
-  const patchBody = await retainedBody(patchSession, patchEnv.outboxes);
-  const patchRequest = JSON.parse(patchBody) as CommitRequest;
+  const stranded = await readStrandedRemoval(documents);
+  const patchRequest = JSON.parse(stranded.request.body) as CommitRequest;
+  const details = (stranded.error.details ?? {}) as Record<string, unknown>;
 
   const semanticEnv = environment();
   const semanticSession = await semanticEnv.mount({ head: h0, canonicalDocument: documents.before });
   semanticEnv.send.mockRejectedValue(offline);
-  const command = await semanticDeleteCommand(documents.before, documents.liveSceneClipId);
+  const command = bareRemovalCommand(documents.before);
   await semanticSession.append({ before: toOutboxJson(documents.before), after: toOutboxJson(documents.after),
-    label: INCIDENT_LABEL, commands: [command],
-    steps: [{ ...removalStep(), command_ordinals: [0], patch: [] }] });
+    label: 'Delete clip', commands: [command] });
   const semanticBody = await retainedBody(semanticSession, semanticEnv.outboxes);
 
   return {
     documents,
-    docPatch: { body: patchBody, bytes: wireUtf8Bytes(patchBody),
-      scenesOnWire: sceneDocumentOccurrences(patchBody),
-      changes: (patchRequest.commands[0].args.changes as unknown[]).length },
+    docPatch: { body: stranded.request.body, bytes: wireUtf8Bytes(stranded.request.body),
+      scenesOnWire: sceneDocumentOccurrences(stranded.request.body),
+      changes: (patchRequest.commands[0].args.changes as unknown[]).length,
+      request: stranded.request },
+    refusal: { kind: String(stranded.error.kind), message: String(stranded.error.message),
+      sizeBytes: Number(details.size_bytes), limitBytes: Number(details.limit_bytes),
+      sends: stranded.sends },
     semantic: { body: semanticBody, bytes: wireUtf8Bytes(semanticBody),
       scenesOnWire: sceneDocumentOccurrences(semanticBody), command },
   };

@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CommitRequest } from '@/integrations/runtime/generated.ts';
+import { LocalSaveDeclined } from '../localSaveSession.ts';
 import {
   COMMIT_BODY_LIMIT_BYTES,
   INCIDENT_LABEL,
   LIVE_SCENE_CLIP_ID,
   LIVE_SCENE_HTML_BYTES,
+  STRANDED_OWNER_ID,
   authoredSceneHtml,
   commitRequestBody,
   commitRequestWireBytes,
@@ -16,10 +18,13 @@ import {
   measureIncidentDeleteBodies,
   removalStep,
   sceneDocumentOccurrences,
+  strandedOversizedFlight,
   wireUtf8Bytes,
   type IncidentDocuments,
 } from './incidentFixture.ts';
 import { environment, h0, scope } from './localSaveSessionEnvironment.ts';
+
+const h1 = { revisionId: 'r1', publicationId: 'p1' };
 
 const sceneClip = (documents: IncidentDocuments) => compositionOf(documents.before).clips.find(
   (clip) => clip.id === LIVE_SCENE_CLIP_ID)!;
@@ -62,12 +67,11 @@ describe('inline live-scene incident fixture', () => {
       contentDigest: first.before.parent_revision.content_digest }]);
   });
 
-  it('charges the doc.patch body the inline document twice, and shows the op name is no size predictor', async () => {
+  it('charges the doc.patch body the inline document twice, and production refuses it before it is queued', async () => {
     const bodies = await measureIncidentDeleteBodies();
     const request = JSON.parse(bodies.docPatch.body) as CommitRequest;
     const changes = request.commands[0].args.changes as Array<Record<string, unknown>>;
     const steps = request.steps!;
-    const html = liveSceneHtml();
 
     // The doc.patch body carries the removed row's whole `before` state twice: once as
     // commands[0].args.changes and once as steps[0].patch. The inline scene document is
@@ -97,26 +101,57 @@ describe('inline live-scene incident fixture', () => {
     expect(commitRequestWireBytes(request)).toBe(bodies.docPatch.bytes);
     expect(commitRequestWireBytes(request)).toBeGreaterThan(COMMIT_BODY_LIMIT_BYTES);
 
-    // The semantic alternative is payload-free at the op name — `args` is empty and the
-    // command names the clip — but measuring the op name alone predicts nothing: the
-    // capture's own guard states still ship the inline document twice, and the request is
-    // just as far over the limit as the doc.patch body.
-    expect(bodies.semantic.command).toMatchObject({ schema_version: 1, op: 'clip.delete', version: '1',
-      select: `parent/clip:${LIVE_SCENE_CLIP_ID}`, args: {} });
-    expect(bodies.semantic.body).toContain('"op":"clip.delete"');
-    expect(bodies.semantic.scenesOnWire).toBe(2);
-    expect(bodies.semantic.bytes).toBeGreaterThan(COMMIT_BODY_LIMIT_BYTES);
-    expect(bodies.semantic.bytes).toBeGreaterThanOrEqual(1_929_000);
-    expect(bodies.semantic.bytes).toBeLessThanOrEqual(1_930_000);
-    expect(bodies.semantic.body.includes(html)).toBe(true);
-    expect(sceneDocumentOccurrences(bodies.semantic.body)).toBe(sceneDocumentOccurrences(bodies.docPatch.body));
+    // Nothing was sent for it: production measured that exact body and declined it.
+    expect(bodies.refusal).toMatchObject({ kind: 'too_large', sizeBytes: bodies.docPatch.bytes,
+      limitBytes: COMMIT_BODY_LIMIT_BYTES, sends: 0 });
+    expect(bodies.refusal.message).toContain(`it needs ${bodies.docPatch.bytes}`);
   });
 
-  it('keeps the retained oversized flight and its dependent edit through a reload', async () => {
+  it('removes the same clip through the bare semantic clip.delete, well under the limit', async () => {
+    const bodies = await measureIncidentDeleteBodies();
+    const html = liveSceneHtml();
+
+    // The bare command names the clip and carries no copy of it, so the clip's own size never
+    // reaches the request: the same removal that needs 1.81 MiB as a doc.patch needs a few hundred bytes.
+    expect(bodies.docPatch.bytes).toBeGreaterThan(COMMIT_BODY_LIMIT_BYTES);
+    expect(bodies.semantic.command).toEqual({ schema_version: 1, op: 'clip.delete', version: '1',
+      select: `parent/clip:${LIVE_SCENE_CLIP_ID}`, args: {} });
+    expect(bodies.semantic.body).toContain('"op":"clip.delete"');
+    expect(bodies.semantic.scenesOnWire).toBe(0);
+    expect(bodies.semantic.body.includes(html)).toBe(false);
+    expect(bodies.semantic.bytes).toBeLessThan(4_096);
+  });
+
+  it('declines the oversized removal before it enters the outbox, and the next edit still saves', async () => {
+    const documents = incidentDocuments();
+    const env = environment();
+    const session = await env.mount({ head: h0, canonicalDocument: documents.before });
+    const removal = { before: documents.before, after: documents.after, roots: documents.roots,
+      label: INCIDENT_LABEL, step: removalStep() };
+
+    expect(() => session.appendDocument(removal)).toThrow(LocalSaveDeclined);
+    expect(() => session.appendDocument(removal)).toThrow(
+      `This change is too large to save. The limit is ${COMMIT_BODY_LIMIT_BYTES} bytes and it needs 1899535.`);
+    // Nothing entered the queue, so nothing can hold the edits that follow behind it.
+    expect(env.send).not.toHaveBeenCalled();
+    expect((await env.outboxes.list(scope)).flatMap((owner) => owner.intents)).toHaveLength(0);
+
+    const dependent = dependentEdit(documents.before, 5);
+    env.send.mockResolvedValue(env.accepted(dependent, h1));
+    await session.appendDocument({ before: documents.before, after: dependent, roots: documents.roots,
+      label: INCIDENT_LABEL, step: dependentStep() });
+    await session.flush();
+    expect(env.send).toHaveBeenCalledTimes(1);
+    expect(session.getState().status).toBe('saved');
+    await session.dispose();
+  });
+
+  it('keeps a flight an older build stranded, and its dependent edit, through a reload', async () => {
     const documents = incidentDocuments();
     const dependent = dependentEdit(documents.after, 5);
-    const basis = { head: h0, canonicalDocument: documents.before };
+    const { row, request: stranded } = await strandedOversizedFlight(documents);
     const env = environment();
+    await env.putRow(row);
     const sent: Array<{ body: string; request: CommitRequest; key: string }> = [];
     let oversizedFlights = 0;
     env.send.mockImplementation(async (request, key) => {
@@ -124,23 +159,23 @@ describe('inline live-scene incident fixture', () => {
       if (request.base_revision_id === h0.revisionId) {
         oversizedFlights += 1;
         if (oversizedFlights === 1) throw new Error('Lost acknowledgement'); // classified 'unknown'
-        return env.accepted(documents.after, { revisionId: 'r1', publicationId: 'p1' });
+        return env.accepted(documents.after, h1);
       }
       return env.accepted(dependent, { revisionId: 'r2', publicationId: 'p2' });
     });
 
-    const first = await env.mount(basis);
-    await first.appendDocument({ before: documents.before, after: documents.after,
-      roots: documents.roots, label: INCIDENT_LABEL, step: removalStep() });
-    await expect(first.flush()).rejects.toThrow('draft retained');
+    // Reload: the stranded row is offered back, and its draft is what the person is looking at.
+    const first = await env.mount();
+    expect(first.getState()).toMatchObject({ status: 'recovery', recoverableOwners: [STRANDED_OWNER_ID] });
+    expect(env.send).not.toHaveBeenCalled();
+    await first.recover(STRANDED_OWNER_ID);
     await vi.waitFor(() => expect(first.getState().status).toBe('retry'));
-    const owner = first.getState().ownerId!;
 
-    // The unknown flight is retained verbatim: one intent, its exact oversized body.
+    // The unconfirmed flight goes back out verbatim: the same bytes, the same key, still oversized.
     const [retained] = await env.outboxes.list(scope);
     const oversizedBody = retained.pending!.request.body;
-    expect(retained.pending!.outcome).toMatchObject({ kind: 'retry' });
-    expect(retained.intents).toHaveLength(1);
+    expect(oversizedBody).toBe(stranded.body);
+    expect(retained.pending!.request.key).toBe(stranded.key);
     expect(wireUtf8Bytes(oversizedBody)).toBeGreaterThan(COMMIT_BODY_LIMIT_BYTES);
     expect(sceneDocumentOccurrences(oversizedBody)).toBe(2);
     expect(sent).toHaveLength(1);
@@ -152,14 +187,13 @@ describe('inline live-scene incident fixture', () => {
     expect(queued.intents).toHaveLength(2);
     expect(queued.intents[1].basis).toEqual({ after: queued.intents[0].id });
     expect(queued.pending!.request.body).toBe(oversizedBody);
-    expect(queued.pending!.request.key).toBe(retained.pending!.request.key);
+    expect(queued.pending!.request.key).toBe(stranded.key);
     await first.dispose();
 
     // Reload: the retained bytes and the dependency survive, and replay in order.
-    const reopened = await env.mount(basis);
-    expect(reopened.getState()).toMatchObject({ status: 'recovery', recoverableOwners: [owner] });
-    expect(sent).toHaveLength(1);
-    await reopened.recover(owner);
+    const reopened = await env.mount();
+    expect(reopened.getState()).toMatchObject({ status: 'recovery', recoverableOwners: [STRANDED_OWNER_ID] });
+    await reopened.recover(STRANDED_OWNER_ID);
 
     const oversized = sent.filter((entry) => wireUtf8Bytes(entry.body) > COMMIT_BODY_LIMIT_BYTES);
     expect(oversized.length).toBeGreaterThanOrEqual(2);

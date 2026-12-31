@@ -127,6 +127,9 @@ import type {
   PanelMediaImportProgress,
   PanelMediaImportRequest,
   PanelMediaImportResult,
+  PanelMediaPlacementRefusal,
+  PanelMediaPlacementRequest,
+  PanelMediaPlacementResult,
   PanelVideoAdapter,
   RenderBlocker,
   RenderBlockerReason,
@@ -255,6 +258,35 @@ export async function importRecordedTake(
   });
   void progress;
   return imported ?? null;
+}
+
+/**
+ * Demonstrate a recorder panel putting a take it already stored on the open
+ * timeline: the panel names the media its own import returned and hands the
+ * host its own `app` namespace for the new clip. A placement answers with the
+ * clip and the track it landed on, or refuses with a machine-readable reason
+ * and one sentence — and has left the timeline untouched — so the panel shows
+ * the sentence and never parses it. Nothing here holds the host's ids beyond
+ * the call.
+ */
+export async function placeRecordedTake(
+  video: PanelVideoAdapter,
+  media: PanelMediaImportResult,
+  app: Readonly<Record<string, unknown>>,
+): Promise<PanelMediaPlacementResult | null> {
+  const request: PanelMediaPlacementRequest = { media, app };
+  const placement = await video.placeMedia?.(request);
+  return placement ?? null;
+}
+
+/**
+ * The reason a placement was refused, for a panel that keeps a machine-readable
+ * record beside the sentence it showed. Null when the media was placed.
+ */
+export function placementRefusal(
+  result: PanelMediaPlacementResult,
+): PanelMediaPlacementRefusal | null {
+  return result.placed ? null : result.reason;
 }
 
 /** Demonstrate a host-rendered data-lane action descriptor. */

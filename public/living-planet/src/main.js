@@ -14,7 +14,7 @@ import {clockMenu,lightAt,hhmm,minuteOfDay} from './daylight.js'
 import {discovery} from './guide.js'
 import {diagnostics} from './readout.js'
 import {renderer,render,camera,prepareScreen,prepareWorld} from './renderer.js'
-import {afterFirstDraw} from './firstFrame.js'
+import {afterFirstDraw} from '../../../src/pages/Home/planet/firstFrame.js'
 
 const $=s=>document.querySelector(s),canvas=$('#world'),rad=Math.PI/180,level=.285
 const icons={

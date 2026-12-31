@@ -1,5 +1,5 @@
 import {T,G,TAU,sin,step,tick} from './kit.js'
-import {breakLength,listeningPose} from './listeningTime.js'
+import {breakLength,listeningPose} from '../../../src/pages/Home/planet/listeningTime.js'
 
 // The screen runs first in the scene tick. Every joint, light and note reads
 // this same pose, including when a hidden tab or the host pauses the planet.

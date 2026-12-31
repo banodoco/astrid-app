@@ -16,7 +16,7 @@
  *   ASTRID_CHECKOUT=/path/to/astrid-agent ASTRID_RUNTIME_CHECKOUT=/path/to/astrid-runtime \
  *   npx playwright test -c playwright.recorder-live.config.ts
  */
-import { chromium, expect, test as base, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
+import { chromium, expect, test as base, type Browser, type BrowserContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -232,7 +232,7 @@ async function runtimeGenerations(harness: DirectHarness): Promise<RuntimeItem[]
 const documentIdOf = (item: RuntimeItem): string => String(item.document_id ?? item.id);
 
 async function headRevision(harness: DirectHarness, timelineId: string): Promise<string> {
-  const found = await harness.runtimeJson('GET', `/v1/projects/${harness.seed.projectId}/timelines/${timelineId}/composition-revisions?limit=1`);
+  const found = await harness.runtimeJson('GET', `/v1/projects/${harness.seed.projectId}/timelines/${timelineId}/composition-revisions?limit=100`);
   const head = itemsOf(found.body).find((item) => item.is_current_head);
   if (head?.revision_id === undefined) throw new Error('the timeline has no current head');
   return head.revision_id;
@@ -333,8 +333,13 @@ class Wire {
 // ---------------------------------------------------------------------------------------------
 // The page
 
-async function shot(page: Page, name: string): Promise<void> {
+/** One picture of the page and one of the right panel, with the row it is about scrolled to the bottom of the panel. */
+async function shot(page: Page, name: string, focus?: Locator): Promise<void> {
   mkdirSync(OUT, { recursive: true });
+  if (focus) {
+    await focus.evaluate((element) => element.scrollIntoView({ block: 'end' })).catch(() => undefined);
+    await page.waitForTimeout(250);
+  }
   const whole = path.join(OUT, `${name}--dark.png`);
   await page.screenshot({ path: whole });
   written.push(path.relative(REPO_ROOT, whole));
@@ -412,6 +417,9 @@ const safe = (id: string) => id.replace(/[^A-Za-z0-9._~-]/g, '-');
 const documentIdFor = (takeId: string) => `document:take-${safe(takeId)}`;
 const localRow = (page: Page, takeId: string) => page.locator(`li[data-take="${takeId}"]`);
 const astridRow = (page: Page, takeId: string) => page.locator(`li[data-take-document="${documentIdFor(takeId)}"]`);
+
+/** A take's row, wherever the panel lists it. */
+const rowOf = (page: Page, takeId: string) => page.locator(`li[data-take="${takeId}"], li[data-take-document="${documentIdFor(takeId)}"]`).first();
 
 /** The only take on this device (every journey has a context of its own). */
 async function onlyLocalTake(page: Page, j: Journey): Promise<LocalTake> {
@@ -502,38 +510,46 @@ async function placeAndUndo(page: Page, harness: DirectHarness, j: Journey, opti
     }
     j.check('the clip is not silenced', clip.muted !== true && !(typeof clip.volume === 'number' && clip.volume <= 0), JSON.stringify({ muted: clip.muted, volume: clip.volume }));
     await expect(page.locator(`.clip-action[data-clip-id="${clip.id}"]`).first()).toBeVisible({ timeout: 15_000 });
+    let withClip: Buffer | null = null;
     if (!voice) {
-      const drawn = await page.evaluate(async () => {
-        const surface = document.querySelector('[data-testid="video-editor-preview-surface"]');
-        const videos = [...(surface?.querySelectorAll('video') ?? [])] as HTMLVideoElement[];
-        const deadline = Date.now() + 8000;
-        while (Date.now() < deadline && !videos.some((video) => video.readyState >= 2 && video.videoWidth > 0)) await new Promise((resolve) => setTimeout(resolve, 200));
-        const video = videos.find((candidate) => candidate.readyState >= 2 && candidate.videoWidth > 0);
-        if (!video) return { videos: videos.length, drawn: false, variance: 0 };
-        const canvas = document.createElement('canvas');
-        canvas.width = 32; canvas.height = 18;
-        const context = canvas.getContext('2d')!;
-        try {
-          context.drawImage(video, 0, 0, 32, 18);
-          const pixels = context.getImageData(0, 0, 32, 18).data;
-          let sum = 0; let squares = 0; const n = pixels.length / 4;
-          for (let i = 0; i < pixels.length; i += 4) { const v = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3; sum += v; squares += v * v; }
-          return { videos: videos.length, drawn: true, width: video.videoWidth, variance: squares / n - (sum / n) ** 2 };
-        } catch (error) {
-          return { videos: videos.length, drawn: true, width: video.videoWidth, variance: -1, error: String(error) };
-        }
-      });
-      j.measure('preview video', drawn);
-      j.check('the preview draws a picture from a video of the editor', drawn.drawn === true, JSON.stringify(drawn));
+      const mediaId = String(asset?.media_id ?? '');
+      // The preview's own evidence: a clip of the preview says which media it decoded a frame of.
+      const decoded = await page.waitForFunction(
+        (id) => [...document.querySelectorAll('[data-testid="video-editor-preview-surface"] span[data-preview-decoded-frame="true"]')].some((element) => {
+          const src = element.getAttribute('data-preview-media-src') ?? '';
+          return src.includes(id) || src.includes(encodeURIComponent(id));
+        }),
+        mediaId,
+        { timeout: 30_000 },
+      ).then(() => true, () => false);
+      j.check('the preview decoded a frame of this recording', decoded, mediaId);
+      withClip = await page.locator('[data-testid="video-editor-preview-surface"] .__remotion-player').first().screenshot({ animations: 'disabled' });
+      mkdirSync(OUT, { recursive: true });
+      writeFileSync(path.join(OUT, `${options.shotName}--preview-with-clip.png`), withClip);
+      written.push(path.relative(REPO_ROOT, path.join(OUT, `${options.shotName}--preview-with-clip.png`)));
     }
     j.check('the editor shows the new track(s)', (await trackCount(page)) === uiTracksBefore + created.length, `${await trackCount(page)} vs ${uiTracksBefore} + ${created.length}`);
-    await shot(page, options.shotName);
+    await shot(page, options.shotName, astridRow(page, takeId));
 
     // One Undo removes the clip, and any track it made.
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.locator(`.clip-action[data-clip-id="${clip.id}"]`)).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(() => trackCount(page), { timeout: 15_000 }).toBe(uiTracksBefore);
     j.check('one Undo removed the clip and the track(s) it created from the editor', true, `tracks ${uiTracksBefore}`);
+    if (withClip !== null) {
+      const player = page.locator('[data-testid="video-editor-preview-surface"] .__remotion-player').first();
+      let without: Buffer = withClip;
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        without = await player.screenshot({ animations: 'disabled' });
+        if (!without.equals(withClip)) break;
+        await page.waitForTimeout(400);
+      }
+      mkdirSync(OUT, { recursive: true });
+      writeFileSync(path.join(OUT, `${options.shotName}--preview-after-undo.png`), without);
+      written.push(path.relative(REPO_ROOT, path.join(OUT, `${options.shotName}--preview-after-undo.png`)));
+      j.check('the preview picture with the clip is not the picture without it', !without.equals(withClip), `${withClip.length} bytes with, ${without.length} bytes without`);
+    }
     await expect.poll(async () => {
       const now = await headPayload(harness, timelineId);
       return clipsOf(now.payload).filter((candidate) => candidate.app?.recorder?.take_id === documentId).length === 0
@@ -579,7 +595,7 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
 
     await expect(localRow(page, takeId)).toBeVisible();
     await expect(localRow(page, takeId).getByRole('button', { name: 'Add to Astrid', exact: true })).toBeVisible();
-    await shot(page, '1-takes-list-before-adding');
+    await shot(page, '1-takes-list-before-adding', localRow(page, takeId));
     const base = await counts(harness);
 
     // While the recording is being sent: nothing is in the project yet, and the take is still here.
@@ -588,7 +604,7 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
     await sending.arrived;
     const sendingText = await settledText(page, `li[data-take="${takeId}"]`);
     j.check('while sending, the row says the recording is being sent', /Sending the recording/.test(sendingText), sendingText);
-    await shot(page, '2-adding-sending-the-recording');
+    await shot(page, '2-adding-sending-the-recording', localRow(page, takeId));
     const midOne = await counts(harness);
     const requestWhileSending = (await storedTakes(page))[0]?.add_request;
     j.check('while sending, nothing is in the project yet', midOne.gens === base.gens && midOne.docs === base.docs, JSON.stringify({ base, midOne }));
@@ -601,7 +617,7 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
     await saving.arrived;
     const savingText = await settledText(page, `li[data-take="${takeId}"]`);
     j.check('while saving the take, the row says so', /Saving the take/.test(savingText), savingText);
-    await shot(page, '2b-adding-saving-the-take');
+    await shot(page, '2b-adding-saving-the-take', localRow(page, takeId));
     const midTwo = await counts(harness);
     const requestWhileSaving = (await storedTakes(page))[0]?.add_request;
     j.check('after the import the gallery holds the recording once and there is no take document yet', midTwo.gens === base.gens + 1 && midTwo.docs === base.docs, JSON.stringify({ base, midTwo }));
@@ -610,7 +626,7 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
 
     await expect(astridRow(page, takeId)).toBeVisible({ timeout: 45_000 });
     await expect(localRow(page, takeId)).toHaveCount(0, { timeout: 30_000 });
-    await shot(page, '3-takes-list-after-adding');
+    await shot(page, '3-takes-list-after-adding', astridRow(page, takeId));
     const done = await counts(harness);
     j.check('exactly one gallery item and one take document were made', done.gens === base.gens + 1 && done.docs === base.docs + 1, JSON.stringify({ base, done }));
     const stored = (await runtimeTakes(harness)).find((item) => documentIdOf(item) === documentId);
@@ -630,7 +646,7 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
     await expect(localRow(page, takeId)).toHaveCount(0);
     j.check('after a reload the take shows once, as In Astrid', (await astridRow(page, takeId).count()) === 1 && /In Astrid/.test(await settledText(page, `li[data-take-document="${documentId}"]`)) && (await localRow(page, takeId).count()) === 0);
     j.check('after a reload nothing is left on this device', (await storedTakes(page)).length === 0);
-    await shot(page, '3b-takes-list-after-reload');
+    await shot(page, '3b-takes-list-after-reload', astridRow(page, takeId));
 
     await placeAndUndo(page, harness, j, { takeId, timelineId: mediaTimelineId, voice: false, shotName: '4-after-placing-camera-take' });
     void wire;
@@ -647,7 +663,7 @@ test('2. voice-only take: Add to Astrid once, then Add to timeline, then one Und
     j.check('it is a voice take', take?.capture === 'voice', take?.capture);
     const takeId: string = take.id;
     const documentId = documentIdFor(takeId);
-    await shot(page, 'voice-1-takes-list-before-adding');
+    await shot(page, 'voice-1-takes-list-before-adding', localRow(page, takeId));
     const base = await counts(harness);
 
     await localRow(page, takeId).getByRole('button', { name: 'Add to Astrid', exact: true }).click();
@@ -658,7 +674,7 @@ test('2. voice-only take: Add to Astrid once, then Add to timeline, then one Und
     const stored = (await runtimeTakes(harness)).find((item) => documentIdOf(item) === documentId);
     j.check('the take document says voice, and has the engine\'s length', stored?.content?.capture === 'voice' && Math.abs(Number(stored?.content?.duration_seconds) - Number(take.duration_seconds)) < 0.01, JSON.stringify({ capture: stored?.content?.capture, length: stored?.content?.duration_seconds, local: take.duration_seconds }));
     j.check('the local copy is cleared afterwards', (await storedTakes(page)).length === 0);
-    await shot(page, 'voice-3-takes-list-after-adding');
+    await shot(page, 'voice-3-takes-list-after-adding', astridRow(page, takeId));
 
     await page.reload();
     await expectConnected(page);
@@ -696,7 +712,7 @@ test('3. the answer to the import is lost, then Try again: still one of each', a
     j.check('the Runtime did receive the import (its answer was dropped)', lost.count() >= 1, lost.count());
     j.check('the panel says in words what happened, and that the take is still here', /Astrid did not take the recording/.test(said) && /still on this device/.test(said) && /try again/i.test(said), said);
     j.check('the take is still on this device, and the button reads Try again', (await storedTakes(page)).length === 1 && (await localRow(page, takeId).getByRole('button', { name: 'Try again', exact: true }).count()) === 1);
-    await shot(page, '5-refusal-answer-lost-before-retry');
+    await shot(page, '5-refusal-answer-lost-before-retry', rowOf(page, takeId));
     const stalled = await counts(harness);
     j.check('the Runtime holds the recording once even though the page never heard', stalled.gens === base.gens + 1 && stalled.docs === base.docs, JSON.stringify({ base, stalled }));
 
@@ -709,7 +725,7 @@ test('3. the answer to the import is lost, then Try again: still one of each', a
     j.check('the local copy is cleared only after it was in Astrid', (await storedTakes(page)).length === 0);
     const stored = (await runtimeTakes(harness)).filter((item) => documentIdOf(item) === documentId);
     j.check('one take document under the derived id', stored.length === 1, stored.length);
-    await shot(page, '5b-after-retry-answer-lost');
+    await shot(page, '5b-after-retry-answer-lost', astridRow(page, takeId));
   }, problems);
 });
 
@@ -722,8 +738,9 @@ test('4. the answer to the take document is lost, then Try again: still one of e
     const base = await counts(harness);
     const lost = wire.drop(isTakeCreate);
     await localRow(page, takeId).getByRole('button', { name: 'Add to Astrid', exact: true }).click();
-    await expect(localRow(page, takeId).locator(ADD_PROBLEM)).toBeVisible({ timeout: 60_000 });
-    const said = await settledText(page, `li[data-take="${takeId}"] ${ADD_PROBLEM}`);
+    const problemAt = `li[data-take="${takeId}"] ${ADD_PROBLEM}, li[data-take-document="${documentId}"] ${ADD_PROBLEM}`;
+    await expect(page.locator(problemAt).first()).toBeVisible({ timeout: 60_000 });
+    const said = await settledText(page, problemAt);
     j.measure('what the panel said when the answer was lost', said);
     j.measure('answers dropped', lost.count());
     j.check('the Runtime did receive the take document (its answer was dropped)', lost.count() >= 1, lost.count());
@@ -731,16 +748,19 @@ test('4. the answer to the take document is lost, then Try again: still one of e
     j.check('the take is still on this device', (await storedTakes(page)).length === 1);
     const stalled = await counts(harness);
     j.check('the Runtime holds the recording once and the take document once', stalled.gens === base.gens + 1 && stalled.docs === base.docs + 1, JSON.stringify({ base, stalled }));
-    await shot(page, '5c-refusal-take-document-answer-lost');
+    await shot(page, '5c-refusal-take-document-answer-lost', rowOf(page, takeId));
 
     lost.stop();
-    await localRow(page, takeId).getByRole('button', { name: 'Try again', exact: true }).click();
+    // The take document is in Astrid by now, so the take is listed there once, and the button to finish is on that row.
+    await page.locator(`li[data-take="${takeId}"], li[data-take-document="${documentId}"]`).getByRole('button', { name: 'Try again', exact: true }).first().click();
     await expect(astridRow(page, takeId)).toBeVisible({ timeout: 60_000 });
     await expect(localRow(page, takeId)).toHaveCount(0, { timeout: 30_000 });
     const done = await counts(harness);
     j.check('after the retry there is still exactly one gallery item and one take document', done.gens === base.gens + 1 && done.docs === base.docs + 1, JSON.stringify({ base, done }));
     j.check('the local copy is cleared only after it was in Astrid', (await storedTakes(page)).length === 0);
     j.check('one take document under the derived id', (await runtimeTakes(harness)).filter((item) => documentIdOf(item) === documentId).length === 1);
+    j.check('the take shows once, as In Astrid', (await astridRow(page, takeId).count()) === 1 && (await localRow(page, takeId).count()) === 0);
+    await shot(page, '5e-after-retry-take-document-answer-lost', astridRow(page, takeId));
   }, problems);
 });
 
@@ -768,7 +788,7 @@ test('5. two tabs press Add on the same take: still one of each', async ({ page,
     const said = await settledText(other, `li[data-take="${takeId}"] ${ADD_PROBLEM}`);
     j.measure('what the second tab said', said);
     j.check('the second tab says the take is being added in another tab', /being added in another tab/.test(said), said);
-    await shot(other, '6-two-tabs-second-tab-while-first-is-adding');
+    await shot(other, '6-two-tabs-second-tab-while-first-is-adding', localRow(other, takeId));
     const midway = await counts(harness);
     j.check('while the first tab is partway, the second made nothing', midway.gens === base.gens && midway.docs === base.docs, JSON.stringify({ base, midway }));
     sending.release();
@@ -839,6 +859,6 @@ test('7. Astrid already holds something else under the take\'s name: refused, no
     const after = await counts(harness);
     j.check('no recording was added to the gallery and no second document was made', after.gens === base.gens && after.docs === base.docs, JSON.stringify({ base, after }));
     j.check('the take is still on this device, playable', (await storedTakes(page)).length === 1 && (await localRow(page, takeId).getByRole('button', { name: 'Play', exact: true }).count()) === 1);
-    await shot(page, '5d-refusal-astrid-holds-something-else');
+    await shot(page, '5d-refusal-astrid-holds-something-else', localRow(page, takeId));
   }, problems);
 });

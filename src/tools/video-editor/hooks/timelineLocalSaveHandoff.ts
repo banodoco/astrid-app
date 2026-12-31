@@ -316,7 +316,11 @@ function checkHead(initial: TimelineCommandBasis, value: TimelineSaveSource,
     if (sameTimeline && verified.headRevisionId && verified.headPublicationId) {
       throw markTimelineSaveRejection(new TimelineVersionConflictError('Local document save retained: original verified authoring head is unavailable'), reason);
     }
-    refuse('original verified authoring head is unavailable', reason);
+    // A displayed head with no acceptance of its own is the same missing pin as a
+    // basis with none: there is no version to author against either way, and it is
+    // never reported as a timeline that moved on.
+    refuse('original verified authoring head is unavailable', reason, false,
+      sameTimeline && !(verified.headRevisionId && verified.headPublicationId) ? 'missing-pin' : undefined);
   }
 }
 function checkSource(initial: TimelineCommandBasis, source: TimelineSaveSource) {

@@ -14,7 +14,7 @@ import { recalcActionEnd } from '../lib/clip-editing-utils.ts';
 import { withHeldClipSourceFields } from '../lib/serialize.ts';
 import { buildTimelineData, configToRows, materializeAuthoredOutput, rowsToConfig, type ClipMeta } from '../lib/timeline-data.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
-import { createTimelineLocalSaveHandoff, isTimelineAuthoringRefusal, type TimelineGestureReadBasis, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
+import { createTimelineLocalSaveHandoff, isDraftOfDocument, isTimelineAuthoringRefusal, type TimelineGestureReadBasis, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
 
 interface StoredDocument { config: Record<string, unknown>; clips?: Array<Record<string, unknown>>; registry: AssetRegistry; occurrences: Array<Record<string, unknown>> }
 const corpus = Object.entries(import.meta.glob('./__fixtures__/corpus/*.json', { eager: true, import: 'default' }) as Record<string, StoredDocument>)
@@ -122,6 +122,16 @@ function drop(env: Env, trackId: string, selected = true) {
   return { prepared, clipId, capture };
 }
 
+/** The recovery draft of `next` is recognised as what the outbox now holds; the draft of the state before it is not. */
+function expectDraftOf(env: Env, next: TimelineConfig) {
+  const held = env.session.getDocument() as unknown as Parameters<typeof isDraftOfDocument>[1];
+  const draft = { config: next, registry: env.source.registry, bundle: env.source.bundle ?? null };
+  expect(isDraftOfDocument(draft, held)).toBe(true);
+  // The same edit made in an editor whose provider had filled in every default output field.
+  expect(isDraftOfDocument({ ...draft, config: withDefaultTimelineOutput(next) }, held)).toBe(true);
+  expect(isDraftOfDocument({ ...draft, config: env.source.config }, held)).toBe(false);
+}
+
 describe('anonymised long-lived corpus is a faithful stand-in', () => {
   it('has the shapes the guards used to trip on', () => {
     expect(corpus.map(item => item.name)).toEqual(['doc-a.json', 'doc-b.json', 'doc-c.json']);
@@ -158,6 +168,7 @@ describe.each(corpus)('$name through the local save handoff', ({ document }) => 
     await expect(env.handoff.capture({ ...env.source, config: next }, basis)).resolves.toBeUndefined();
     expect(ids(writtenClips(env))).toEqual(clipIds);
     expect(writtenClips(env).find(clip => clip.id === clipId)!.at).toBe(next.clips.find(clip => clip.id === clipId)!.at);
+    expectDraftOf(env, next);
     await env.session.dispose();
   });
 
@@ -166,6 +177,7 @@ describe.each(corpus)('$name through the local save handoff', ({ document }) => 
     const { next, basis } = gestures(env, clipId).trimEnd();
     await expect(env.handoff.capture({ ...env.source, config: next }, basis)).resolves.toBeUndefined();
     expect(ids(writtenClips(env))).toEqual(clipIds);
+    expectDraftOf(env, next);
     await env.session.dispose();
   });
 
@@ -184,6 +196,7 @@ describe.each(corpus)('$name through the local save handoff', ({ document }) => 
     await expect(env.handoff.capture({ ...env.source, config: next }, basis)).resolves.toBeUndefined();
     expect(ids(writtenClips(env)).filter(id => !clipIds.includes(id))).toEqual([split]);
     expect(ids(writtenClips(env)).filter(id => clipIds.includes(id))).toEqual(clipIds);
+    expectDraftOf(env, next);
     await env.session.dispose();
   });
 

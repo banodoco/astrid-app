@@ -77,6 +77,11 @@ interface Options {
   /** Called each time an intent is accepted: the save is making progress. */
   progress?(): void;
   /**
+   * Every edit retained by a recovered owner has been accepted. `document` is the last of them as it was authored,
+   * which the accepted head can differ from when the Runtime merged it with another editor's change.
+   */
+  recoverySettled?(ownerId: string, document: OutboxJson): void;
+  /**
    * Runs one due automatic retry. An editor flushes through its own handoff here, so a save accepted by a retry moves
    * the baseline of the next edit exactly as one it waited for does. Without it the session only sends.
    */
@@ -305,6 +310,8 @@ export async function createLocalSaveSession(options: Options) {
   let adoptedAcceptance: string | undefined;
   let replaying = false;
   let rejectedDisplayReady = false;
+  // The last authored document of a recovered owner, until all its retained edits are accepted.
+  let recovering: OutboxJson | undefined;
   let recoveryError: unknown;
   let writeError: unknown;
   let state: LocalSaveState = { status: 'saved', recoverableOwners: [] };
@@ -479,8 +486,11 @@ export async function createLocalSaveSession(options: Options) {
         }
         if (closed || writeError || at !== generation) return;
         if (!record.intents.length) {
+          const settled = recovering;
+          recovering = undefined;
           replaying = false;
           publish('saved');
+          if (settled !== undefined) options.recoverySettled?.(record.ownerId, settled);
           return;
         }
         const save = saveOf(record.intents[0].payload);
@@ -564,6 +574,7 @@ export async function createLocalSaveSession(options: Options) {
         checkBasis(basis);
       }
       box = claimed;
+      recovering = record.intents.length ? saveOf(record.intents[record.intents.length - 1].payload).after : undefined;
       state = { status: 'saved', recoverableOwners: state.recoverableOwners.filter((owner) => owner !== id), ownerId: id };
       // A recovered accepted prefix must win over its old optimistic suffix,
       // including when the next request already has uncertain durable bytes.
@@ -620,6 +631,7 @@ export async function createLocalSaveSession(options: Options) {
       ? oversizedTimelineBody(JSON.stringify(commitRequest(options.scope, save, crypto.randomUUID(), basis.head))) : undefined;
     if (tooLarge) throw new LocalSaveDeclined(tooLargeReason(tooLarge));
     document = clone(save.after);
+    if (recovering !== undefined) recovering = document;
     generation++;
     if (!retaining) publish('dirty');
     const write = writes.then(async () => {

@@ -29,7 +29,7 @@ import { isDataProviderPersistenceEnabled, TimelineSaveError, type DataProvider,
 import type { TimelineDraftRecord } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
 import { canonicalJsonStringify, parseTimelineBundle, type TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
-import { createTimelineLocalSaveHandoff, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
+import { createTimelineLocalSaveHandoff, isDraftOfDocument, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
 import { createLocalSaveSession, isPermanentLocalSaveRejection, saveFailureOf, type LocalSaveSession, type LocalSaveState } from '../commands/localSaveSession.ts';
 import { downloadBlobAsFile } from '@/shared/runtime/browserDownloadRuntime.ts';
 import { toOutboxJson } from '../commands/commitOutbox.ts';
@@ -449,6 +449,18 @@ export function useTimelineSave(
           send: (request, key) => provider.commitTimeline!(request, key),
           loadLatest: () => provider.loadTimelineCommandBasis!(timelineId),
           progress: () => { if (isCurrent()) saveProgressRef.current(); },
+          // The draft of a recovered edit was written by an editor that is gone, so no save of this one clears it. The
+          // slot is shared and one outbox can leave drafts of edits it never kept: only a draft of the accepted
+          // document goes, and only if the slot still holds that same record when it is deleted.
+          recoverySettled: (ownerId, document) => {
+            const key = provider.getTimelineDraftRecoveryMetadata?.().recoveryKey ?? timelineId;
+            void loadTimelineDraft(key).then(async (record) => {
+              if (record?.outboxOwnerId === ownerId
+                && isDraftOfDocument(record.draft, document as unknown as TimelineCommandBasis['canonicalDocument'])) {
+                await clearTimelineDraftIfSnapshotMatches(key, record);
+              }
+            }).catch(() => {});
+          },
           // Through the handoff, so the next edit is authored on the head this retry lands on. The edit itself is
           // acknowledged by the effect on the session's saved state, as for a retry the person asks for.
           retry: async () => {

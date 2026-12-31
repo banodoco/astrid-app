@@ -10,6 +10,7 @@ import {
   advanceTimelineDraftBaseAfterHeadAcknowledgement,
   clearTimelineDraft,
   clearTimelineDraftIfMatches,
+  clearTimelineDraftIfSnapshotMatches,
   createTimelineDraftRecord,
   loadTimelineDraft,
   reconcileTimelineDraftHeadMarker,
@@ -280,6 +281,19 @@ describe('timelineDraftIndexedDb — one-slot recovery draft (plan-v5 B9)', () =
     expect((await loadTimelineDraft('tl-a'))?.draft).toEqual({ config: { name: 'a' } });
     expect((await loadTimelineDraft('tl-b'))?.draft).toEqual({ config: { name: 'b' } });
   });
+});
+
+it('clearTimelineDraftIfSnapshotMatches deletes only the exact stored record, whoever its owners are', async () => {
+  resetFakeIndexedDB();
+  const owners = { ownerId: 'owner', outboxOwnerId: 'outbox', draftIdentity: 'identity' };
+  await saveTimelineDraft('clear', { config: 'read' }, 1, owners);
+  const read = (await loadTimelineDraft('clear'))!;
+  const replacement = { ...read, draft: { config: 'replacement' } };
+  await replaceTimelineDraftIfUnchanged(read, replacement);
+  expect(await clearTimelineDraftIfSnapshotMatches('clear', read)).toBe(false);
+  expect(await loadTimelineDraft('clear')).toEqual(replacement);
+  expect(await clearTimelineDraftIfSnapshotMatches('clear', replacement)).toBe(true);
+  expect(await loadTimelineDraft('clear')).toBeNull();
 });
 
 describe('replaceTimelineDraftIfUnchanged', () => {

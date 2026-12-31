@@ -166,6 +166,8 @@ interface PersistenceSession {
   cancelledRanges: Array<{ from: number; through: number }>;
   captures?: Set<Promise<void>>;
   captureFailure?: unknown;
+  /** The newest edit the outbox kept: once the outbox is drained, it and every edit before it are saved. */
+  latestCaptured?: ScheduledSave;
   /** A refused edit that was undone on screen; the next flush reports it once, so a caller never believes it saved. */
   undoneRefusal?: { error: TimelineSaveError; seq: number };
   /** A declined-revert refusal already shown to the user, so a later reload does not repeat it. */
@@ -240,6 +242,14 @@ interface SaveAttempt extends ScheduledSave {
 
 function cloneAttemptValue<T>(value: T): T {
   return structuredClone(value);
+}
+
+/** Note an edit the outbox kept. One that changed nothing can settle before an earlier edit's write does. */
+function noteCaptured(save: ScheduledSave): void {
+  const { session, generation } = save;
+  const latest = session.latestCaptured;
+  if (generation !== session.generation || (latest?.generation === generation && latest.seq > save.seq)) return;
+  session.latestCaptured = save;
 }
 
 /**
@@ -1209,7 +1219,11 @@ export function useTimelinePersistence({
     if (!attempt || attempt.session !== activeTargetRef.current || attempt.session.localDocumentSave?.status?.() !== 'saved'
       || isSavingRef.current || reloadInProgressRef.current || recoveryPendingRef?.current || recoveryActiveRef?.current) return;
     retainedAttemptRef.current = null;
-    await doSave(attempt, { attemptKind: 'transport-retry' });
+    // The session sends in order, so it has also saved every later edit it kept. A conflict drops the save that was
+    // waiting behind this one, and nothing else would acknowledge that edit. One it did not keep is never covered.
+    const captured = attempt.session.latestCaptured;
+    await doSave(captured?.generation === attempt.generation && captured.seq >= attempt.seq ? captured : attempt,
+      { attemptKind: 'transport-retry' });
   }, [doSave, recoveryActiveRef, recoveryPendingRef]);
 
   // Construct recovery data without writing storage or capturing a command.
@@ -1316,9 +1330,14 @@ export function useTimelinePersistence({
     record.ownerId !== undefined && record.ownerId === session.draftOwnerId, [session]);
 
   const createScheduledSave = useCallback((nextData: TimelineData, seq: number, gestureBasis?: TimelineGestureReadBasis): ScheduledSave => {
-    const published = publishedRecoveryRef.current;
+    const offered = publishedRecoveryRef.current;
+    const recovering = offered !== null && offered.snapshot.data === nextData;
     // A published Retry is already in the slot. Another tab may have replaced it since, so it is not written again.
-    const snapshot = published ? { ...published.snapshot, data: nextData, seq } : buildRecoverySnapshot(nextData, seq);
+    // Only the exact edit it was published for takes it, once: commit listeners can schedule edits of their own first.
+    const published = recovering && offered.snapshot.seq === seq
+      && session.draftOwnerId === offered.snapshot.draftOwnerId ? offered : null;
+    if (published) publishedRecoveryRef.current = null;
+    const snapshot = published?.snapshot ?? buildRecoverySnapshot(nextData, seq);
     const draftWrite = published ? Promise.resolve() : writeRecoverySnapshot(snapshot);
     // Capture every local edit before debounce coalescing. Retries reuse it.
     const captures = session.captures ??= new Set();
@@ -1331,7 +1350,7 @@ export function useTimelinePersistence({
       // An edit can be reverted only to the screen state it was authored on;
       // consume that state so a later unrelated schedule cannot reuse it. The
       // recovery retry replaces the whole document and is never reverted.
-      const restoreTo = published ? null : stripTransientRows(beforeEditRef.current);
+      const restoreTo = recovering ? null : stripTransientRows(beforeEditRef.current);
       beforeEditRef.current = null;
       localCapture = localCapture.catch((error: unknown) => {
         // An authoring guard refused only THIS edit before it entered the
@@ -1356,10 +1375,10 @@ export function useTimelinePersistence({
       captures.add(localCapture);
       // The browser store now keeps this edit, distinct from `gesture-end`
       // (still local to the editor) and `post-sent` (dispatched to the Runtime).
-      void localCapture.then(
-        () => recordTimelineSaveMark(snapshot.traceId, 'browser-kept', { browserWriteBytes: timelineSaveJsonBytes(localWrite) }),
-        () => {},
-      );
+      void localCapture.then(() => {
+        noteCaptured(scheduledSave);
+        recordTimelineSaveMark(snapshot.traceId, 'browser-kept', { browserWriteBytes: timelineSaveJsonBytes(localWrite) });
+      }, () => {});
     }
     void localCapture?.catch(() => {});
     const scheduledSave: ScheduledSave = { ...snapshot, draftWrite, localCapture };
@@ -1539,9 +1558,11 @@ export function useTimelinePersistence({
     commitData(restore, { save: false, skipHistory: true });
     // Rewrite the browser recovery slot without the refused edit and send the
     // restored state, so a queued earlier edit is flushed and acknowledged.
-    const flush = createRecoverySave(restore, editSeqRef.current);
-    scheduleSaveWithCapture(restore, { preserveStatus: true },
-      { ...flush, localCapture: Promise.resolve() });
+    const flush = { ...createRecoverySave(restore, editSeqRef.current), localCapture: Promise.resolve() };
+    // There is nothing new to capture: `restore` is kept as soon as the edits before the refused one are.
+    const earlier = [...(session.captures ?? [])].filter((capture) => capture !== refused.localCapture);
+    void Promise.all(earlier).then(() => noteCaptured(flush), () => {});
+    scheduleSaveWithCapture(restore, { preserveStatus: true }, flush);
     toast.error(timelineSaveRefusalMessage(error.message));
     return true;
   };

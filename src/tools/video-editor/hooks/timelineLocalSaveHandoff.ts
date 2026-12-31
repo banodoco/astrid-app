@@ -4,6 +4,7 @@ import type { CanonicalDocument, CommitRequest, EditCommand, HistoryEntry, Histo
 import { LocalSaveDeclined, type LocalSaveSession, type LocalSaveState, type RejectedSaveReceipt } from '../commands/localSaveSession.ts';
 import { toOutboxJson, type OutboxJson } from '../commands/commitOutbox.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '../data/typed/timelineBundle.ts';
+import { persistedTranscriptItems } from '../data/typed/projectTranscript.ts';
 import { authoringBundleFromDocument, type AuthoringBundle } from '../commands/authoringBundle.ts';
 import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineHeadRevision, type TimelineSaveFailure, type TimelineSaveReceipt } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
@@ -109,6 +110,28 @@ const configById = (config: TimelineConfig): unknown => ({ ...config,
   ...(Array.isArray(config.clips) ? { clips: byRowId(config.clips) } : {}),
   ...(Array.isArray(config.tracks) ? { tracks: byRowId(config.tracks) } : {}) });
 const sameConfig = (a: TimelineConfig, b: TimelineConfig) => same(authoredJson(configById(a)), authoredJson(configById(b)));
+
+/**
+ * Whether a recovery draft holds exactly what `document`, the last edit an outbox owner kept, was authored to say. Once
+ * that document is accepted such a draft has nothing left to recover. Both sides are read the way the editor displays
+ * a stored timeline, so the defaults it fills in are not a difference; anything else is.
+ */
+export function isDraftOfDocument(draft: Record<string, unknown>, document: CanonicalDocument): boolean {
+  const displayed = (stored: TimelineConfig, media: AssetRegistry, bundle?: TimelineBundleEnvelope | null) => {
+    const pair = canonicalizeTimelinePair(withDefaultTimelineOutput(stored), media);
+    const config = projectTimelineTracksForDisplay(pair.config);
+    return authoredJson({ config: { ...config, clips: byRowId(config.clips) },
+      registry: { ...pair.registry, assets: pair.registry.assets ?? {} },
+      items: bundle ? persistedTranscriptItems(bundle.itemsBySchemaRef) : null,
+      references: bundle?.transcriptReferences ?? null });
+  };
+  const saved = draft as unknown as TimelineSaveSource;
+  const stored = document.parent_revision.payload as unknown as Pick<TimelineSaveSource, 'registry'>
+    & Pick<TimelineConfig, 'clips'> & { config: TimelineConfig & Pick<TimelineSaveSource, 'bundle'> };
+  // Some stored timelines keep their clips only beside the config.
+  const { bundle, ...config } = { ...stored.config, clips: stored.config.clips ?? stored.clips };
+  return same(displayed(saved.config, saved.registry, saved.bundle), displayed(config, stored.registry, bundle));
+}
 
 // Rows serialization can materialize legacy placement defaults during a trim.
 // Compare and write the timing edit against the verified view before those

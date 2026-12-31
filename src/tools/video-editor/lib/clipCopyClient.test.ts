@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLIP_PREVIEW_QUALITY,
+  clipCopyCarriedForward,
   clipCopyDecodedDimensions,
   clipCopyFailure,
   clipCopyPlayback,
@@ -13,6 +14,7 @@ import {
   type DeclaredClipCopy,
 } from './clipCopyClient.ts';
 import { CLIP_COPY_DIGEST, clipCopyFixtureResult, declaredClipCopyFixture } from '../compositions/fixtures/clipCopy.ts';
+import { TH1_DELIVERY_CANVAS, TH1_PREVIEW_CANVAS } from '../compositions/fixtures/deliveryReference.ts';
 import type { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
 
@@ -276,5 +278,74 @@ describe('manual clip preview', () => {
     expect(clipCopyView(retry).status).toBe('stale');
     expect(new Set(fetcher.mock.calls.map(([, init]) => init.headers['Idempotency-Key']))).toEqual(new Set(['retry-key']));
     expect(fetcher.mock.calls.every(([, init]) => JSON.parse(init.body).quality === 'preview')).toBe(true);
+  });
+});
+
+// ---- delivery quality (TH-2b): a warm preview is never the delivery ----
+
+describe('delivery quality', () => {
+  it('starts from a warm preview: one lookup returns the settled copy and opens no job', async () => {
+    const { client, fetcher } = fixture();
+    const result = await client.lookup(selection, 'warm', signal());
+    // The saved source already carries a settled copy, so the warm start is a hit, not a render.
+    expect(clipCopyView(result).status).toBe('current');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/runtime/v1/clip-renders/lookup');
+  });
+
+  it('hits the same copy on a repeat lookup of the same saved source', async () => {
+    const { client, fetcher } = fixture();
+    const first = await client.lookup(selection, 'warm', signal());
+    const second = await client.lookup(selection, 'warm', signal());
+    // Repeat hit: the same saved selector names the same copy bytes and the same job identity.
+    expect(second.copy?.outputs.clip_copy.object_id).toBe(first.copy?.outputs.clip_copy.object_id);
+    expect(second.copy?.managed_copy.managedCopy.digest).toBe(first.copy?.managed_copy.managedCopy.digest);
+    expect(second.copy?.task_id).toBe(first.copy?.task_id);
+    expect(second.copy?.attempt_id).toBe(first.copy?.attempt_id);
+    // The adapter frames: both requests carry only the saved selector, at the preview quality.
+    for (const [, init] of fetcher.mock.calls) expect(JSON.parse(init.body)).toEqual(selection);
+  });
+
+  it('misses on a changed source and carries the warm copy forward as stale', async () => {
+    const changed = { ...selection, revision: 'revision-2' };
+    const { client, fetcher } = fixture({
+      data: clipCopyFixtureResult({
+        revision: 'revision-2', current: false, status: 'stale',
+        declared: declaredClipCopyFixture({ revision: 'revision-2' }),
+      }),
+      receipt: {},
+    });
+    const result = await client.lookup(changed, 'warm', signal());
+    // The request names the changed source, so the server can only report a miss.
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).revision).toBe('revision-2');
+    expect(clipCopyView(result).status).toBe('stale');
+    // The warm copy under the retired revision is carried forward marked stale, never promoted.
+    expect(clipCopyCarriedForward(clipCopyFixtureResult()).copy?.copy_status).toBe('stale');
+    expect(clipCopyCarriedForward(clipCopyFixtureResult()).copy?.current).toBe(false);
+  });
+
+  it('refuses a failed copy with the task message and reports no settled copy', async () => {
+    const { client } = fixture({
+      data: clipCopyFixtureResult({ state: 'failed', error: 'Renderer unavailable', copy: false, phase: 'copy' }),
+      receipt: {},
+    });
+    const result = await client.render(selection, 'fail', signal());
+    // A failed delivery attempt is an explicit refusal, never a silent empty scene.
+    expect(clipCopyFailure(result)).toBe('Renderer unavailable');
+    expect(clipCopyView(result)).toEqual({ status: 'unavailable', quality: null, provenance: null });
+  });
+
+  it('names the preview at half the TH-1 delivery size and never as the delivery resolution', () => {
+    // The media element that played the copy reports the actual decoded frames.
+    const decoded = clipCopyDecodedDimensions({ videoWidth: TH1_PREVIEW_CANVAS.width, videoHeight: TH1_PREVIEW_CANVAS.height });
+    expect(decoded).toEqual({ width: 160, height: 90 });
+    // TH-1 renders at 320x180: the preview is half on each axis, so it is never the delivery size.
+    expect(decoded!.width * 2).toBe(TH1_DELIVERY_CANVAS.width);
+    expect(decoded!.height * 2).toBe(TH1_DELIVERY_CANVAS.height);
+    expect(decoded!.width).toBeLessThan(TH1_DELIVERY_CANVAS.width);
+    // The caption marks the copy a preview, so a half-resolution proxy is never read as delivery.
+    expect(clipCopyPreviewCaption(decoded)).toBe('Preview 160×90');
+    expect(clipCopyPreviewCaption({ width: TH1_DELIVERY_CANVAS.width, height: TH1_DELIVERY_CANVAS.height }, 'full'))
+      .toBe('Full quality 320×180');
   });
 });

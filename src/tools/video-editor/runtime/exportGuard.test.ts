@@ -29,6 +29,13 @@ import type {
 } from '@/tools/video-editor/clip-types/ClipTypeRegistry.ts';
 import type { VideoEditorProcessDescriptor } from '@/tools/video-editor/runtime/extensionSurface.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import {
+  TH1_CAMERA,
+  TH1_DELIVERY_CANVAS,
+  TH1_DELIVERY_RESOLUTION,
+  TH1_FRAME_TIMES,
+  TH1_PYTHON_OVERLAY_INPUTS,
+} from '@/tools/video-editor/compositions/fixtures/deliveryReference.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2906,5 +2913,63 @@ describe('scanExportConfig — edge cases', () => {
     );
 
     expect(result.inactiveExtensionIds.clipTypeIds.has('future-clip')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Delivery export without a preview (TH-2b)
+// ---------------------------------------------------------------------------
+
+describe('scanExportConfig — delivery export without a preview', () => {
+  // TH-1's delivery reference renders the saved world and title at 320x180 @ 30fps with the Python
+  // overlay on its own track. The preview copy is derived output: the delivery export is admitted
+  // from the resolved config alone, for the same saved revision the editor previews, with no copy.
+  const deliveryConfig = (): ResolvedTimelineConfig => ({
+    output: { resolution: TH1_DELIVERY_RESOLUTION, fps: TH1_DELIVERY_CANVAS.fps, file: 'film.mp4' },
+    tracks: [
+      { id: 'worlds', kind: 'visual', label: 'Worlds' },
+      { id: 'titles', kind: 'visual', label: 'Titles' },
+      { id: TH1_PYTHON_OVERLAY_INPUTS.track, kind: 'visual', label: 'Overlay' },
+    ],
+    clips: [
+      makeClip('world_180_210', {
+        track: 'worlds', clipType: 'media', at: 0, speed: 2,
+        from: TH1_FRAME_TIMES.source_window_start_seconds, to: TH1_FRAME_TIMES.source_window_end_seconds,
+      }),
+      makeClip('title_180_210', {
+        track: 'titles', clipType: 'text', at: 0, hold: TH1_CAMERA.end_frame - TH1_CAMERA.start_frame,
+      }),
+      // The App admits the pack element through its own catalog id; the placement and color are TH-1's.
+      makeClip(TH1_PYTHON_OVERLAY_INPUTS.id, {
+        track: TH1_PYTHON_OVERLAY_INPUTS.track, clipType: 'am-callout',
+        at: TH1_PYTHON_OVERLAY_INPUTS.at, hold: TH1_PYTHON_OVERLAY_INPUTS.hold,
+        params: { ...TH1_PYTHON_OVERLAY_INPUTS.params },
+      }),
+    ],
+    registry: {},
+    app: { canonicalComposition: { projectId: 'project', headRevisionId: 'revision-1' } },
+  });
+
+  it('admits the delivery export for the saved revision with no preview copy in the config', () => {
+    const result = scanExportConfig(
+      deliveryConfig(),
+      collectBuiltInKnownIds(),
+      collectExtensionDeclaredIds([]),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { managedRuntimeAdmission: { projectId: 'project', timelineId: 'timeline' } },
+    );
+
+    // No preview copy exists anywhere in the resolved config, yet delivery is admitted.
+    expect(result.hasBlockingErrors).toBe(false);
+    expect(result.blockers).toEqual([]);
+    expect(result.unknownClipTypes).toEqual([]);
+    // The planner agrees: both delivery routes are open, so export never rides the preview.
+    const planned = planRender({ diagnostics: [...result.findings, ...result.blockers] });
+    expect(planned.canBrowserExport).toBe(true);
+    expect(planned.canWorkerExport).toBe(true);
   });
 });

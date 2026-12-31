@@ -157,6 +157,7 @@
     min-width: 0;
   }
   & .hx-fields[data-group="app"] { grid-template-columns: 1.2fr 1.1fr 1.2fr 1.08fr .67fr; }
+  & .hx-fields[data-group="agent"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   & .hx-fields[data-group="cards"] { grid-template-columns: .75fr .9fr 1.25fr .85fr 1.25fr; }
   & .hx-fields[data-group="interaction"] { grid-template-columns: repeat(3, 1fr); align-items: center; }
   & .hx-field {
@@ -274,6 +275,8 @@
     & .hx-field > span:first-child { font-size: 11px; }
     & .hx-switch { flex-direction: row; align-items: center; justify-content: space-between; }
     & [data-group=app] .hx-switch { grid-column: span 2; justify-content: center; gap: 12px; }
+    & [data-group=agent] .hx-range { grid-column: span 2; flex-direction: row; align-items: center; gap: 12px; }
+    & [data-group=agent] .hx-range > span { flex: none; gap: 8px; }
     & [data-group=cards] .hx-field:nth-child(4) { grid-row: 3; grid-column: span 2; justify-content: center; gap: 12px; }
     & [data-group=interaction] .hx-track { order: 1; }
     & [data-group=interaction] .hx-field { grid-column: span 2; justify-content: space-between; }
@@ -288,4 +291,32 @@
     & .hx-panel { padding-inline: 8px; }
   }
   @media (prefers-reduced-motion: reduce) { & .hx-track i { transition: none; } }
+}
+
+.astrid-public-site[data-hx] {
+  /* The contact sheets use frames from each clip in story order. */
+  &:is([data-hx~='timeline-Both'],[data-hx~='timeline-Thumbnails']) {
+    & .clip-action[data-clip-id='light-study-01'] { --hx-shots: url('./first-light.webp'); }
+    & .clip-action[data-clip-id='light-study-02'] { --hx-shots: url('./passing-shapes.webp'); }
+    & .clip-action[data-clip-id='light-study-03'] { --hx-shots: url('./quiet-finish.webp'); }
+    & .clip-action[data-clip-id^='light-study-'] {
+      & > :has(> img) { display: none; }
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 2px;
+        border-radius: 3px;
+        pointer-events: none;
+        background: var(--hx-shots) center / auto 100% repeat-x;
+      }
+    }
+  }
+  &[data-hx~='timeline-Both'] .clip-action[data-clip-id^='light-study-'] .truncate {
+    padding: 1px 5px;
+    background-color: color-mix(in srgb, var(--astrid-panel) 92%, transparent);
+    background-origin: content-box;
+    border-radius: 3px;
+    width: fit-content;
+    max-width: 100%;
+  }
 }

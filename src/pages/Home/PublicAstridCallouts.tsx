@@ -122,13 +122,13 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
     chapter: EXTEND,
-    title: 'Live-code effects',
+    title: 'Live-code visuals',
     body: 'Build effects and see them change as you edit.',
     // Target the whole card so the connector also works with no clip selected.
     target: '.astrid-inspector-surface',
     at: [0.5, 0.5],
     side: 'bottom',
-    phoneTitle: 'Live effects',
+    phoneTitle: 'Live-code visuals',
     phoneSide: 'bottom',
     // On phones the inspector is a compact strip of tabs right under this chip: land inside the Effects
     // tab, in the middle of the clear space to the left of its label.
@@ -141,7 +141,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'timeline',
     chapter: EDIT,
-    title: 'Edit with Astrid',
+    title: 'Agent-powered editing',
     body: 'Work on the same timeline as your agent.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
     // connector holds still when the timeline is scrolled.
@@ -153,7 +153,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     // the timeline's top edge, just inside its top right corner.
     phoneAt: [0.955, 0],
     side: 'top',
-    phoneTitle: 'Edit together',
+    phoneTitle: 'Agent-powered editing',
     phoneSide: 'bottom',
     phoneAnchor: 0.93,
   },

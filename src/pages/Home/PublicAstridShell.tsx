@@ -7,6 +7,7 @@ import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } 
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
 import { isEditorImportFailure, loadEditorPayload } from './publicEditorDelivery';
 import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
+import { defaultAppearance, DefaultHeroConversation } from './experiments/useHeroTreatment';
 import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
 import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
@@ -752,6 +753,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     <main
       ref={mainRef}
       className="astrid-public-site"
+      data-hx={experiments ? undefined : defaultAppearance.tags}
       data-journey={journey.section}
       data-journey-scene={sceneFor(journey.section)}
       data-reading={journey.reading || undefined}
@@ -773,6 +775,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       data-motion-duration={motionTiming.duration}
       style={{
         ...desktopScene,
+        ...(!experiments && defaultAppearance.style),
         '--astrid-motion-duration': `${motionTiming.duration}ms`,
         '--astrid-assembly-delay': `${motionTiming.assemblyDelay}ms`,
         '--astrid-assembly-duration': `${motionTiming.assemblyDuration}ms`,
@@ -799,12 +802,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       </div>
       <JourneyContext.Provider value={journey}>
       <ConversationWindow minimizeHero={agentView ? () => updateState({ audience: 'app' }) : undefined}>
-      {experiments && (
+      {experiments ? (
         <Suspense fallback={null}>
           <HeroExperiments root={mainRef} active={atHero && visualActive} audience={state.audience}
             onSwitch={audience => updateState({ audience })} />
         </Suspense>
-      )}
+      ) : <DefaultHeroConversation active={atHero && visualActive} audience={state.audience} />}
       <div className="j-rooms">
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">

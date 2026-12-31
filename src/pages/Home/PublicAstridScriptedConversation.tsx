@@ -22,7 +22,7 @@ export function PublicAstridScriptedConversation({
   active?: boolean;
 }) {
   const example = usePublicAstridExample();
-  const setOpening = useConversationWindow()?.setOpening;
+  const { setOpening, preview } = useConversationWindow() ?? {};
   const presentation = useMemo(
     () => deriveScriptedReplayPresentation(example.script, createInitialScriptedReplayState()),
     [example.script],
@@ -63,11 +63,12 @@ export function PublicAstridScriptedConversation({
               </button>
             )}
           </div>
+          {!verifiedResultTarget && preview}
         </article>
       ),
       active,
     });
     return () => setOpening(undefined);
-  }, [setOpening, presentation, example, verifiedResultTarget, openVerifiedResult, active]);
+  }, [setOpening, presentation, example, verifiedResultTarget, openVerifiedResult, active, preview]);
   return null;
 }

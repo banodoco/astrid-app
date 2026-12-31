@@ -1,6 +1,8 @@
-/* Experiments end at the opening. The same surfaces are used again by
-   the tour, so no change may outlive that first chapter. */
-.astrid-public-site[data-journey='1'][data-hx] {
+/* The route changes before the opening clips have rolled under the label.
+   Keep their existing appearance until the editor replaces the actual row.
+   A reversal or a cut with reduced motion needs no additional timer. */
+.astrid-public-site[data-hx]:is([data-journey='1'],
+  [data-journey-from='1']:has(.astrid-timeline-surface [data-action-id|='light-study'])) {
   --hx-label: color-mix(in srgb, currentColor var(--hx-ink), transparent);
   --hx-frame: color-mix(in srgb, var(--astrid-panel) var(--hx-chrome), transparent);
   --hx-hairline: color-mix(in srgb, var(--astrid-ink) calc(var(--hx-chrome) * .17), transparent);
@@ -59,53 +61,41 @@
     }
   }
 
-  /* The contact sheets use frames from each clip in story order. */
-  &:is([data-hx~='timeline-Both'],[data-hx~='timeline-Thumbnails']) {
-    & .clip-action[data-clip-id='light-study-01'] { --hx-shots: url('./first-light.webp'); }
-    & .clip-action[data-clip-id='light-study-02'] { --hx-shots: url('./passing-shapes.webp'); }
-    & .clip-action[data-clip-id='light-study-03'] { --hx-shots: url('./quiet-finish.webp'); }
-    & .clip-action[data-clip-id^='light-study-'] {
-      & > :has(> img) { display: none; }
-      &::before {
-        content: '';
-        position: absolute;
-        inset: 2px;
-        border-radius: 3px;
-        pointer-events: none;
-        background: var(--hx-shots) center / auto 100% repeat-x;
-      }
-    }
-  }
-  &[data-hx~='timeline-Thumbnails'] .clip-action[data-clip-id^='light-study-'] .truncate { visibility: hidden; }
-  &[data-hx~='timeline-Both'] .clip-action[data-clip-id^='light-study-'] .truncate {
-    padding: 1px 5px;
-    background-color: color-mix(in srgb, var(--astrid-panel) 92%, transparent);
-    background-origin: content-box;
-    border-radius: 3px;
-    width: fit-content;
-    max-width: 100%;
-  }
+  /* Single keeps the editor's one left-hand poster and its layout box. */
+  &:is([data-hx~='timeline-Single'], [data-hx~='timeline-Thumbnails'])
+    .clip-action[data-clip-id^='light-study-'] .truncate { visibility: hidden; }
   &[data-hx~='no-inspector'] {
     & .astrid-inspector-surface { visibility: hidden !important; pointer-events: none !important; }
     & .astrid-callout-connectors g:has([data-callout='effects']) { display: none; }
   }
+}
 
+/* The dock may finish moving one paint before its preview unmounts. */
+.astrid-example-result .hx-output { display: none; }
+
+.astrid-public-site[data-hx]:is([data-journey='1'], :has(.j-chat-frame[data-launcher='dock'])) {
   /* Keep the shapes and wrapping of the real conversation while trying
      quieter copy. The thread itself remains fully keyboard accessible. */
-  &[data-hx~='bubble-Muted'] .astrid-chat-surface .j-prompt {
+  &[data-hx~='fade-messages'] :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) {
+    & [data-opening] :is(.j-prompt,.j-bubble) > span:not(.astrid-visually-hidden),
+    & .astrid-next:not(:hover, :focus-visible) > span:first-child {
+      opacity: var(--hx-message-ink);
+    }
+  }
+  &[data-hx~='bubble-Muted'] :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) .j-prompt {
     background: color-mix(in srgb, #ff8538 28%, var(--astrid-panel));
     color: var(--astrid-ink);
   }
-  &[data-hx~='bubble-Neutral'] .astrid-chat-surface .j-prompt {
+  &[data-hx~='bubble-Neutral'] :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) .j-prompt {
     background: color-mix(in srgb, var(--astrid-ink) 12%, var(--astrid-panel));
     color: var(--astrid-ink);
   }
-  &:is([data-hx~='messages-Hidden'],[data-hx~='messages-Abstract']) .astrid-chat-surface [data-opening]
+  &:is([data-hx~='messages-Hidden'],[data-hx~='messages-Abstract']) :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) [data-opening]
     :is(.j-prompt,.j-bubble) > span:not(.astrid-visually-hidden) {
     -webkit-text-fill-color: transparent;
     text-shadow: none;
   }
-  &[data-hx~='messages-Abstract'] .astrid-chat-surface [data-opening]
+  &[data-hx~='messages-Abstract'] :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) [data-opening]
     :is(.j-prompt,.j-bubble) > span:not(.astrid-visually-hidden) {
     background: linear-gradient(color-mix(in srgb, currentColor 35%, transparent) 0 0) left center / 100% .39em no-repeat;
     -webkit-box-decoration-break: clone;
@@ -113,14 +103,17 @@
   }
   @media (width <= 640px) {
     /* On phones the composer is a second, unrelated scripted prompt. */
-    &[data-hx~='brief'] .astrid-chat-surface .j-composer:has(.astrid-next) { display: none; }
-  }
-  &:is([data-hx~='output-Large'],[data-hx~='output-Dominant']) .astrid-chat-surface {
-    /* A phone normally sizes the chat *from* its content. A size query
-       needs the opposite, so give the preview the space between the cards. */
-    @media (width <= 640px) {
+    &[data-hx~='brief'] :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) .j-composer:has(.astrid-next) { display: none; }
+    &:is([data-hx~='output-Large'],[data-hx~='output-Dominant']) .astrid-chat-surface {
+      /* Phone chat normally sizes to fit the messages. Let the larger
+         result use the full space between the cards instead. */
       height: calc(100% / var(--astrid-phone-chat-scale));
-      & :is(.j-chat-frame, .j-chat-dock, .astrid-scripted-conversation) { height: 100%; }
+      & .j-chat-frame, & .astrid-scripted-conversation { height: 100%; }
+    }
+  }
+  &:is([data-hx~='output-Large'],[data-hx~='output-Dominant']) :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) {
+    @media (width <= 640px) {
+      & .j-chat-dock { height: 100%; }
       & .j-thread { flex: 1 1 0; }
     }
     & .j-thread { container: exchange / size; }
@@ -128,15 +121,26 @@
     & .j-thread-flow { width: 100%; padding-block: 8px; }
     & .j-exchange[data-opening] { margin: 0; gap: 6px; flex: 1 0 auto; justify-content: center; }
     & .j-prompt, & .j-bubble { flex: none; padding: 5px 10px; max-width: 95%; }
-    & .hx-output {
+    /* Keep the same project in the log while its preview opens and closes. */
+    & .astrid-example-result:has(.hx-output) {
       position: relative;
-      display: grid;
-      place-items: center;
       align-self: center;
       width: 72%;
       flex: 1 0 62px;
       max-height: 48cqh;
       min-height: 62px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      & > :is(img, div) { display: none; }
+    }
+    & .hx-output {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      width: 100%;
+      height: 100%;
       padding: 0;
       background: #e5ddd3;
       overflow: hidden;
@@ -171,13 +175,15 @@
       & .j-prompt, & .j-bubble { padding: 3px 8px; }
     }
   }
-  &[data-hx~='output-Dominant'] .astrid-chat-surface {
-    & .hx-output { width: 100%; max-height: 66cqh; }
+  &[data-hx~='output-Dominant'] :is(.astrid-chat-surface, .j-chat-frame[data-launcher='dock']) {
+    & .astrid-example-result:has(.hx-output) { width: 100%; max-height: 66cqh; }
     & .j-thread-flow { max-width: none; padding-inline: 8px; }
     & .j-composer { display: none; }
     & .j-chat-dock { grid-template-rows: var(--chat-head) minmax(0,1fr) 0; }
   }
+}
 
+.astrid-public-site[data-journey='1'][data-hx] {
   &[data-hx~='no-cards'] .astrid-callouts,
   &[data-hx~='no-lines'] .astrid-callout-connectors,
   &[data-hx~='no-art'] .astrid-callout-preview,

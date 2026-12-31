@@ -134,6 +134,11 @@
 @media (width <= 640px) {
   .astrid-callout[data-compact][data-callout="models"] { padding: 0; }
   .astrid-callout .astrid-callout-toggle { scroll-margin-block-start: 100svh; }
+  .astrid-callout:is([data-callout="effects"], [data-callout="timeline"]) .astrid-callout-toggle > span:first-child {
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.1;
+  }
   .astrid-callout-heading .astrid-callout-toggle-icon { color: var(--astrid-muted); }
   .astrid-callout :is(.astrid-callout-body-inner, .astrid-closing-note) > p {
     padding: 0;
@@ -176,23 +181,19 @@
   }
 }
 
-/* Give the Agent previews a taller frame. Short screens keep space
-   between the left notes. */
+/* Use one artwork frame for both sides, including the two faces of a
+   moving card. Short windows still need room between the notes. */
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (height >= 640px) {
   .astrid-callouts .astrid-callout:is([data-callout="community"], [data-callout="workflows"], [data-callout="tools"]) {
     padding: 12px 14px 14px;
   }
-  /* Both faces briefly share a frame. Keep the taller preview with
-     the Agent copy while it rolls into or out of an App card. */
-  .astrid-callouts .astrid-callout-content[data-card-audience="agent"] {
-    & .astrid-callout-preview {
-      height: clamp(52px, 8.5svh, 84px);
-      margin-bottom: 12px;
-    }
-    & > p {
-      margin-top: 6px;
-      line-height: 1.4;
-    }
+  .astrid-callouts .astrid-callout-content .astrid-callout-preview {
+    height: clamp(52px, 8.5svh, 84px);
+    margin-bottom: 12px;
+  }
+  .astrid-callouts .astrid-callout-content[data-card-audience="agent"] > p {
+    margin-top: 6px;
+    line-height: 1.4;
   }
 }
 @media (width >= 1100px), (width <= 640px), (orientation: portrait), (any-pointer: coarse) {

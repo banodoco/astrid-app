@@ -8,14 +8,17 @@ describe('hero experiments', () => {
     for (const [name, mix] of Object.entries(presets)) {
       expect(presetFor(decode(encode(mix)))).toBe(name);
     }
-    expect(presets.Subdued).toMatchObject({ chrome: 80, text: 45, chat: 'Short', descriptions: 'On hover' });
+    expect(presets.Subdued).toMatchObject({
+      chrome: 80, text: 45, timeline: 'Single', chat: 'Current', messages: 'Normal',
+      messageOpacity: 62, bubble: 'Muted', output: 'Large', descriptions: 'On hover',
+    });
     expect(presets.Illustrative).toMatchObject({ type: 'Abstract lines', chat: 'Minimal', descriptions: 'Hidden' });
   });
 
   it('shares all layers together including zero opacity and disabled switches', () => {
     const mix: Settings = {
       ...presets.Illustrative, text: 0, chrome: 72, inspector: false, timeline: 'Both',
-      messages: 'Hidden', bubble: 'Neutral', chat: 'Short', output: 'Large',
+      messages: 'Hidden', messageOpacity: 32, bubble: 'Neutral', chat: 'Short', output: 'Large',
       descriptions: 'On hover', background: 'Translucent', lines: false,
       cards: false, illustrations: false, dim: true, restore: true,
     };
@@ -24,7 +27,7 @@ describe('hero experiments', () => {
   });
 
   it('ignores unknown controls and invalid values in old or hand-edited links', () => {
-    expect(decode('text=-20&chrome=129&cards=no&messages=Invisible&chat=Short&extra=yes'))
+    expect(decode('text=-20&chrome=129&messageOpacity=130&cards=no&messages=Invisible&chat=Short&extra=yes'))
       .toEqual({ ...original, chrome: 100, chat: 'Short' });
   });
 });

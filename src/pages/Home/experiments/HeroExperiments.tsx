@@ -5,19 +5,22 @@ import {
   MousePointer2, PanelBottom, PanelTop, SlidersHorizontal,
 } from 'lucide-react';
 import type { PublicAstridAudience } from '../publicAstridMotion';
-import { decode, encode, options, original, presetFor, presets, type Choice, type Toggle } from './heroSettings';
+import { decode, defaultHero, encode, options, original, presetFor, presets, type Choice, type Settings, type Toggle } from './heroSettings';
 import { useHeroTreatment } from './useHeroTreatment';
 import './HeroExperiments.css';
-import './HeroTreatments.css';
 
 function initialSettings() {
-  return decode(new URLSearchParams(location.search).get('mix') ?? '');
+  const mix = new URLSearchParams(location.search).get('mix');
+  // An explicitly empty mix is a link to Authentic.
+  return mix === null ? defaultHero : decode(mix);
 }
 
 const tabs = [
   ['app', 'App', AppWindow], ['agent', 'Agent', MessageSquare],
   ['cards', 'Cards', Layers], ['interaction', 'Interaction', MousePointer2],
 ] as const;
+// Keep previously shared timeline values stable.
+const timelineLabels = { Labels: 'With names', Single: 'Thumbnail only', Thumbnails: 'Filmstrip', Both: 'Filmstrip + names' };
 type Page = typeof tabs[number][0];
 
 interface Props {
@@ -109,7 +112,7 @@ export default function HeroExperiments({ root, audience, onSwitch, active }: Pr
     } catch { setManualLink(url.href); }
   }
 
-  function range(field: 'text' | 'chrome', label: string) {
+  function range(field: 'text' | 'chrome' | 'messageOpacity', label: string) {
     return (
       <label className="hx-field hx-range">
         <span>{label} <span className="hx-value">{mix[field]}%</span></span>
@@ -124,7 +127,9 @@ export default function HeroExperiments({ root, audience, onSwitch, active }: Pr
       <label className="hx-field"><span>{label}</span>
         <span className="hx-select">
           <select aria-label={label} value={mix[field]} onChange={event => setMix({ ...mix, [field]: event.target.value })}>
-            {options[field].map(item => <option key={item}>{item}</option>)}
+            {options[field].map(item => <option key={item} value={item}>
+              {field === 'timeline' ? timelineLabels[item as Settings['timeline']] : item}
+            </option>)}
           </select>
           <ChevronDown size={14} />
         </span>
@@ -202,6 +207,7 @@ export default function HeroExperiments({ root, audience, onSwitch, active }: Pr
               {page === 'agent' && <>
                 {select('chat', 'Conversation')}{select('bubble', 'Bubble colour')}
                 {select('messages', 'Message text')}{select('output', 'Output preview')}
+                {range('messageOpacity', 'Text opacity')}
               </>}
               {page === 'cards' && <>
                 {toggle('cards', 'All cards')}{toggle('illustrations', 'Illustrations')}

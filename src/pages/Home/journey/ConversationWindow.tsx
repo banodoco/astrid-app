@@ -11,11 +11,14 @@ export interface Opening {
   active: boolean;
 }
 
+type OpeningSample = Partial<Pick<Opening, 'request' | 'reply'>> & { preview?: ReactNode };
+
 interface Conversation {
   frame: HTMLDivElement | null;
   opening?: Opening;
   setOpening: (value?: Opening) => void;
-  setSample: (sample?: Partial<Omit<Opening, 'active'>>) => void;
+  preview?: ReactNode;
+  setSample: (sample?: OpeningSample) => void;
   minimizeHero?: () => void;
 }
 
@@ -32,7 +35,7 @@ export function ConversationWindow({
   minimizeHero?: () => void;
 }) {
   const [opening, setOpening] = useState<Opening>();
-  const [sample, setSample] = useState<Partial<Omit<Opening, 'active'>>>();
+  const [sample, setSample] = useState<OpeningSample>();
   const [frame] = useState(() => {
     if (typeof document === 'undefined') return null;
     const element = document.createElement('div');
@@ -41,7 +44,8 @@ export function ConversationWindow({
   });
   return (
     <WindowContext.Provider value={{
-      frame, opening: opening && sample ? { ...opening, ...sample } : opening, setOpening, setSample, minimizeHero,
+      frame, opening: opening && sample ? { ...opening, ...sample } : opening, setOpening,
+      preview: sample?.preview, setSample, minimizeHero,
     }}>
       {children}
     </WindowContext.Provider>

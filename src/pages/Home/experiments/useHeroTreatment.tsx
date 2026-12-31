@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 import { useConversationWindow } from '../journey/ConversationWindow';
 import { HeroOutput } from './HeroOutput';
-import { exchanges, original, type Settings } from './heroSettings';
+import { defaultHero, exchanges, original, type Settings } from './heroSettings';
 import type { PublicAstridAudience } from '../publicAstridMotion';
+import './HeroTreatments.css';
 
 const surfaces = [
   '.astrid-player-surface', '.astrid-preview-transport-outlet', '.astrid-inspector-surface',
@@ -47,52 +48,91 @@ function useProductIntent(root: RefObject<HTMLElement>, enabled: boolean) {
   return enabled && engaged;
 }
 
+function appearance(settings: Settings, engaged: boolean) {
+  // Restore legibility on focus without interrupting playback or moving a
+  // pressed control. The original comparison restores even the example mix.
+  const product = engaged && settings.restore ? original : settings;
+  const tags = [
+    'type-' + product.type.split(' ')[0],
+    'timeline-' + product.timeline,
+    !product.inspector && 'no-inspector',
+    product.chrome !== 100 && 'fade-chrome',
+    product.text !== 100 && 'fade-ink',
+    'messages-' + product.messages.split(' ')[0],
+    product.messageOpacity !== 100 && 'fade-messages',
+    settings.chat !== 'Current' && 'brief',
+    'bubble-' + product.bubble,
+    'output-' + settings.output,
+    'background-' + settings.background,
+    !settings.cards && 'no-cards',
+    !settings.lines && 'no-lines',
+    !settings.illustrations && 'no-art',
+    settings.descriptions === 'Hidden' && 'no-description',
+    settings.descriptions === 'On hover' && 'reveal',
+    settings.dim && engaged && 'dim',
+  ];
+  return {
+    tags: tags.filter(Boolean).join(' '),
+    style: {
+      '--hx-ink': product.text + '%',
+      '--hx-chrome': product.chrome + '%',
+      '--hx-message-ink': product.messageOpacity + '%',
+    },
+  };
+}
+
+// Apply the regular homepage's appearance in the very first render.
+// Only the interactive panel needs to update the mix imperatively.
+export const defaultAppearance = appearance(defaultHero, false);
+
+export function DefaultHeroConversation({ active, audience }: {
+  active: boolean; audience: PublicAstridAudience;
+}) {
+  useHeroConversation(active, audience, defaultHero);
+  return null;
+}
+
+function useHeroConversation(active: boolean, audience: PublicAstridAudience, settings: Settings) {
+  const { frame, setSample } = useConversationWindow() ?? {};
+  const { chat, output } = settings;
+  useLayoutEffect(() => {
+    if (!active || !setSample) return;
+    setSample(audience === 'agent' && (chat !== 'Current' || output !== 'Current') ? {
+      ...(chat !== 'Current' && exchanges[chat]),
+      ...(output !== 'Current' && { preview: <HeroOutput /> }),
+    } : undefined);
+  }, [active, audience, chat, output, setSample]);
+
+  // The phone keeps the opening exchange inside the very same frame as
+  // it docks. Wait for that trip, unless the visitor has reversed it.
+  useEffect(() => {
+    if (active || !setSample) return;
+    if (frame?.dataset.launcher !== 'dock') {
+      setSample(undefined);
+      return;
+    }
+    let current = true;
+    void Promise.allSettled(frame.getAnimations().map(move => move.finished)).then(() => {
+      if (current) setSample(undefined);
+    });
+    return () => { current = false; };
+  }, [active, frame, setSample]);
+}
+
 export function useHeroTreatment(
   root: RefObject<HTMLElement>, active: boolean, audience: PublicAstridAudience, settings: Settings,
 ) {
   const engaged = useProductIntent(root, active && (settings.restore || settings.dim));
-  // Restore legibility on focus without interrupting playback or moving a
-  // pressed control. The original comparison restores even the example mix.
-  const product = engaged && settings.restore ? original : settings;
-  const setSample = useConversationWindow()?.setSample;
-  const { chat, output } = settings;
-  useLayoutEffect(() => {
-    if (!active || audience !== 'agent' || !setSample || (chat === 'Current' && output === 'Current')) return;
-    setSample({
-      ...(chat !== 'Current' && exchanges[chat]),
-      ...(output !== 'Current' && { result: <HeroOutput /> }),
-    });
-    return () => setSample(undefined);
-  }, [active, audience, chat, output, setSample]);
-
+  useHeroConversation(active, audience, settings);
   useLayoutEffect(() => {
     const page = root.current;
-    if (!page || !active) return;
-    const tags = [
-      'type-' + product.type.split(' ')[0],
-      'timeline-' + product.timeline,
-      !product.inspector && 'no-inspector',
-      product.chrome !== 100 && 'fade-chrome',
-      product.text !== 100 && 'fade-ink',
-      'messages-' + product.messages.split(' ')[0],
-      settings.chat !== 'Current' && 'brief',
-      'bubble-' + product.bubble,
-      'output-' + output,
-      'background-' + settings.background,
-      !settings.cards && 'no-cards',
-      !settings.lines && 'no-lines',
-      !settings.illustrations && 'no-art',
-      settings.descriptions === 'Hidden' && 'no-description',
-      settings.descriptions === 'On hover' && 'reveal',
-      settings.dim && engaged && 'dim',
-    ];
-    page.dataset.hx = tags.filter(Boolean).join(' ');
-    page.style.setProperty('--hx-ink', product.text + '%');
-    page.style.setProperty('--hx-chrome', product.chrome + '%');
+    if (!page) return;
+    const { tags, style } = appearance(settings, engaged);
+    page.dataset.hx = tags;
+    for (const [key, value] of Object.entries(style)) page.style.setProperty(key, value);
     return () => {
       delete page.dataset.hx;
-      page.style.removeProperty('--hx-ink');
-      page.style.removeProperty('--hx-chrome');
+      for (const key of Object.keys(style)) page.style.removeProperty(key);
     };
-  }, [root, active, product, settings, engaged, output]);
+  }, [root, settings, engaged]);
 }

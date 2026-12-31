@@ -213,8 +213,23 @@ export interface PanelRenderProps {
   /** Host-controlled extension settings surface, when supplied by the dock. */
   readonly settings?: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
   /** Host-owned full-screen mode, present only where the host offers one. Lay out from your
-   *  measured size, not from `active`; your DOM may move while mounted. */
-  readonly fullscreen?: { readonly active: boolean; readonly enter: () => void; readonly exit: () => void };
+   *  measured size, not from `active`; your DOM may move while mounted.
+   *
+   *  `enter()` is the ordinary full screen: a title bar, inside the editor. `enter({ bare: true })`
+   *  asks for a bare one instead: no title bar, covering the whole window including the editor's
+   *  own header and chat, and asking the browser for its native full screen so the browser's bars
+   *  go too. Call it straight from the click that asks for it, before any await, or the browser
+   *  refuses the native part (the window is still covered). `bare` says which of the two is up and
+   *  is true only while `active` is. `exit()` leaves the mode you are in: from bare it returns
+   *  to where bare was entered from (the sidebar or the ordinary full screen); the browser's own
+   *  way out (Escape, its control) does the same. */
+  readonly fullscreen?: {
+    readonly active: boolean;
+    /** Absent means false. */
+    readonly bare?: boolean;
+    readonly enter: (options?: { readonly bare?: boolean }) => void;
+    readonly exit: () => void;
+  };
   /** Stable for this contribution in this mounted host, distinct between hosts. */
   readonly instanceId: string;
   /** Hidden panels remain mounted; suspend observations while false. */

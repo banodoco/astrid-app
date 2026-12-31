@@ -6,6 +6,8 @@ import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/Vid
 export interface PanelFullscreenFrameProps {
   title: string;
   onExit: () => void;
+  /** No title bar, over the whole window: above the editor's header, chat and pane handles. */
+  bare?: boolean;
 }
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -22,12 +24,17 @@ function focusInitial(body: HTMLElement): boolean {
  * standalone hosts (not the Fullscreen API). The host moves the panel's DOM node into the ref'd
  * body. Shell-scoped panels leave chat reachable; standalone panels are modal. Whoever opened it
  * returns focus to its own button on exit.
+ *
+ * `bare` is the other mode: no title bar, fixed over the whole window whatever the host, so it is
+ * modal in the same way as the standalone one. The panel brings its own way out.
  */
 export const PanelFullscreenFrame = forwardRef<HTMLDivElement, PanelFullscreenFrameProps>(function PanelFullscreenFrame(
-  { title, onExit },
+  { title, onExit, bare = false },
   bodyRef,
 ) {
-  const shellRoot = useOptionalVideoEditorRuntime()?.shellRootRef?.current ?? null;
+  const hostShellRoot = useOptionalVideoEditorRuntime()?.shellRootRef?.current ?? null;
+  // Bare covers the window, so it behaves as the standalone frame does, wherever the host's shell is.
+  const shellRoot = bare ? null : hostShellRoot;
   const frameRef = useRef<HTMLDivElement | null>(null);
   const innerBodyRef = useRef<HTMLDivElement | null>(null);
   const onExitRef = useRef(onExit);
@@ -112,20 +119,23 @@ export const PanelFullscreenFrame = forwardRef<HTMLDivElement, PanelFullscreenFr
       aria-modal={shellRoot ? 'false' : 'true'}
       aria-label={title}
       data-panel-fullscreen-frame
+      data-panel-fullscreen-bare={bare ? '' : undefined}
       className={`${shellRoot ? 'absolute inset-y-0 left-0 right-3.5 z-50' : 'fixed inset-0 z-[100017]'} flex min-h-0 flex-col bg-background text-foreground`}
     >
-      <div data-panel-fullscreen-titlebar className="flex h-9 shrink-0 select-none items-center gap-2 border-b border-border bg-muted/40 px-3">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
-        <button
-          type="button"
-          aria-label="Back to sidebar"
-          title="Back to sidebar (Esc)"
-          onClick={onExit}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-sm opacity-70 hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Minimize2 className="h-4 w-4" />
-        </button>
-      </div>
+      {bare ? null : (
+        <div data-panel-fullscreen-titlebar className="flex h-9 shrink-0 select-none items-center gap-2 border-b border-border bg-muted/40 px-3">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
+          <button
+            type="button"
+            aria-label="Back to sidebar"
+            title="Back to sidebar (Esc)"
+            onClick={onExit}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-sm opacity-70 hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Minimize2 className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       <div ref={setBodyRef} data-panel-fullscreen-body className="relative flex min-h-0 flex-1 flex-col overflow-hidden" />
     </div>
   );

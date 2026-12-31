@@ -220,6 +220,21 @@ describe('createTimelineReader — clip summaries', () => {
     expect(clip3!.duration).toBeCloseTo(2, 2);
   });
 
+  it('reads a ref-only live scene as the same source identity as its inline form', async () => {
+    const source = { objectId: 'sha256:scene-source', revision: `sha256:${'c'.repeat(64)}` };
+    const config = makeBaseConfig();
+    const clip = { at: 2, track: 'V1', clipType: 'haus.astrid.liveScene', from: 55, to: 75, speed: 1 } as const;
+    config.clips = [
+      { id: 'ref', ...clip, app: { liveScene: { revision: source.revision, source, parameters: { fov: 49 } } } },
+      { id: 'inline', ...clip, app: { liveScene: { revision: source.revision, source, packageBody: '{}', html: '<html></html>' } } },
+    ];
+    const data = await buildTimelineData(config, emptyRegistry);
+    const [ref, inline] = createTimelineReader({ data }).snapshot().clips;
+
+    expect(ref.sourceRefs).toEqual([{ ...inline.sourceRefs![0], id: 'source.live-scene.sha256:scene-source.ref', clipId: 'ref' }]);
+    expect(ref.sourceRefs![0]).toMatchObject({ sourceObjectId: source.objectId, sourceRevision: source.revision, packageRevision: source.revision });
+  });
+
   it('exposes managed live-scene source identity and ordinary source timing', async () => {
     const source = {
       objectId: 'sha256:scene-source',

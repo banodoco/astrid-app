@@ -5637,6 +5637,53 @@ describe('compileTimelinePatch — extension-authored clip label and hold', () =
     expect(clip?.app).toEqual({ unrelated: { sentinel: 'keep' }, liveScene: { revision: 'sha256:abc' } });
   });
 
+  describe('live-scene representation', () => {
+    const digest = (char: string) => `sha256:${char.repeat(64)}`;
+    const update = (liveScene: unknown) => compileTimelinePatch(
+      makePatch({
+        operations: [
+          makeOp('clip.add', 'world-1', { track: 'V1', at: 2, clipType: 'haus.astrid.liveScene' }, 0),
+          makeOp('clip.update', 'world-1', { mode: 'merge', app: { liveScene } }, 1),
+        ],
+      }),
+      data,
+    );
+
+    it('accepts a ref-only scene with declared parameters and hashes without any authored bytes', () => {
+      const liveScene = {
+        revision: digest('a'),
+        source: { objectId: 'obj-package', revision: digest('a') },
+        parameters: { fov: 49 },
+        hashes: { entry: digest('b') },
+      };
+      const compiled = update(liveScene);
+      expect(compiled.valid).toBe(true);
+      expect(compiled.nextData!.config.clips.find((clip: { id: string }) => clip.id === 'world-1')?.app).toEqual({ liveScene });
+    });
+
+    it.each([
+      ['a reference without an object id', { source: { revision: digest('a') } }],
+      ['a reference with a non-digest revision', { source: { objectId: 'obj', revision: 'abc' } }],
+      ['hashes that are not digests', { source: { objectId: 'obj', revision: digest('a') }, hashes: { entry: 'abc' } }],
+      ['a scene whose revision disagrees with its reference', { revision: digest('b'), source: { objectId: 'obj', revision: digest('a') } }],
+      ['a reference that smuggles authored bytes past the clip cap', { source: { objectId: 'obj', revision: digest('a') }, parameters: { blob: 'x'.repeat(5000) } }],
+    ])('refuses %s', (_name, liveScene) => {
+      const compiled = update(liveScene);
+      expect(compiled.valid).toBe(false);
+      expect(compiled.diagnostics.some((diagnostic) => diagnostic.code === 'timeline-patch/live-scene-refused')).toBe(true);
+    });
+
+    it('keeps a legacy inline scene editable beyond the clip byte cap', () => {
+      const compiled = update({
+        revision: digest('a'),
+        source: { objectId: 'obj-package', revision: digest('a') },
+        packageBody: '{"manifest":{}}',
+        html: `<html>${'x'.repeat(50_000)}</html>`,
+      });
+      expect(compiled.valid).toBe(true);
+    });
+  });
+
   it('rejects clip.add when the target ID already exists', () => {
     const compiled = compileTimelinePatch(
       makePatch({ operations: [makeOp('clip.add', 'scene-phase-shot-1', { track: 'V1', at: 0, clipType: 'hold' })] }),

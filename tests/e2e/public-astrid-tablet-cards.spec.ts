@@ -2,6 +2,33 @@ import { expect, test } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' }, deviceScaleFactor: 1 });
 
+test('compact Split View shows the illustration inside every opened card', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1042 });
+  await page.goto('/home?experience=app');
+  const site = page.locator('.astrid-public-site');
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  await page.setViewportSize({ width: 590, height: 820 });
+  for (const audience of ['app', 'agent']) {
+    if (audience === 'agent') await site.getByRole('button', { name: 'Switch to Agent' }).tap();
+    const notes = site.locator(`.astrid-callouts[data-audience="${audience}"] article[data-compact]`);
+    await expect(notes).toHaveCount(3);
+    for (const note of await notes.all()) {
+      const toggle = note.getByRole('button', { name: /Details about/ });
+      await toggle.tap();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(note.locator('.astrid-callout-preview')).toBeInViewport({ ratio: .99 });
+      await expect(note.locator('.astrid-callout-link')).toBeVisible();
+      await toggle.tap();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    }
+  }
+  await page.setViewportSize({ width: 820, height: 1042 });
+  await expect(site.locator('.astrid-callouts article[data-compact]')).toHaveCount(0);
+  await expect(site.locator('.astrid-callouts article .astrid-callout-preview:visible')).toHaveCount(3);
+});
+
 test('tablet wires wind in before cards cross the editor and reconnect on the new side', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 820, height: 1042 });
@@ -78,13 +105,19 @@ test('tablet cards keep their illustrations, explanations and primary panels vis
     if (audience === 'agent') await toggle.getByRole('button', { name: 'Agent' }).tap();
     await expect(site.locator('.astrid-callouts')).toHaveAttribute('data-audience', audience);
     await expect(cards).toHaveCount(3);
-    // Include the smaller viewport left when Safari's controls are open.
+    // Include both Split View and the viewport left when Safari's controls are open.
     for (const [width, height] of [
-      [744, 1031], [768, 922], [768, 1024], [820, 1042], [820, 1078], [820, 1180], [834, 1194], [1024, 1366],
+      [744, 1031], [768, 780], [768, 922], [768, 1024], [820, 775], [820, 1042],
+      [820, 1078], [820, 1180], [834, 1194], [1024, 1366],
       [1024, 609], [1024, 768], [1133, 642], [1180, 690], [1180, 820], [1366, 1024],
     ]) {
       await page.setViewportSize({ width, height });
       if (audience === 'app') {
+        await expect.poll(() => site.evaluate(root => {
+          const player = root.querySelector('.astrid-player-surface')!.getBoundingClientRect();
+          const inspector = root.querySelector('.astrid-inspector-surface')!.getBoundingClientRect();
+          return player.width > 0 && player.right < inspector.left;
+        }), `Player and inspector sit side by side at ${width}×${height}`).toBe(true);
         const inspector = site.locator('.astrid-inspector-surface [data-clip-inspector-read-only]');
         await expect.poll(() => inspector.evaluate(el => {
           const viewport = el.parentElement!.getBoundingClientRect();

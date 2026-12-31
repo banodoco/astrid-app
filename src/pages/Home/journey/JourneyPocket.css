@@ -871,43 +871,12 @@
     }
   }
 }
-@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (600px <= height < 770px) {
-  /* Wrap the model note into the space beside the timeline note. */
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  /* The bottom note hangs below the editor. Reserve the same space on
+     both sides of the switch so the stage doesn't resize on a toggle. */
   .astrid-public-site[data-journey] .astrid-showcase {
-    padding-bottom: 42px;
+    padding-bottom: calc(var(--tablet-note-foot) + var(--tablet-note-edge));
   }
-  .astrid-callouts .astrid-callout[data-callout='models'] {
-    --astrid-callout-width: min(246px, 50% + 24px);
-    padding: 7px 10px;
-  }
-  .astrid-callouts .astrid-callout[data-callout='models'] h2 {
-    font-size: 13px;
-  }
-}
-@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-  /* Make room for the conversation and the four clickable tool logos
-     even when the editor has very little height to work with. */
-  [data-audience='agent'] .astrid-callouts .astrid-callout {
-    --astrid-callout-width: clamp(158px, 24vw, 184px);
-    --astrid-callout-overhang: max(
-      calc(50% - 50vw + 10px),
-      min(-28px, calc(22% - var(--astrid-callout-width) - 12px))
-    );
-  }
-  .astrid-callouts .astrid-callout[data-callout='tools'] {
-    top: 50%;
-    transform: translateY(-50%);
-  }
-}
-@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height < 750px) {
-  [data-audience='agent'] .astrid-callouts .astrid-callout {
-    padding: 8px 9px;
-  }
-  .astrid-callouts .astrid-callout[data-callout='tools'] .astrid-integration-logos {
-    margin-block: 4px;
-  }
-}
-@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @media (height > 565px) {
     .j-sheet .astrid-hero-subtitle { max-width: none; }
   }
@@ -972,9 +941,6 @@
     grid-template-rows: auto auto auto;
     padding-top: max(8px, var(--j-safe-top));
     min-height: 100dvh;
-  }
-  .astrid-public-site[data-journey] .astrid-showcase {
-    padding-bottom: 48px;
   }
   .astrid-hero-copy .astrid-hero-note {
     grid-area: note;
@@ -1103,14 +1069,9 @@
     .astrid-public-site[data-journey] .astrid-showcase {
       padding-block: 32px 76px;
     }
-    /* Give the inspector a full second row of tabs. Keep the 16:9
-       monitor level with it and the same clearance above the strip. */
     .astrid-public-site[data-journey] .astrid-editor-stage {
       width: min(100cqw, 120cqh);
       aspect-ratio: 6 / 5;
-    }
-    .astrid-public-site[data-audience='app'] .astrid-player-surface {
-      top: 11%;
     }
   }
   /* Divide the visible pane between the selected clip and two complete
@@ -1213,13 +1174,6 @@
       width: min(100cqw - 196px, 190cqh);
       height: 100cqh;
       aspect-ratio: auto;
-    }
-    .astrid-public-site[data-audience='app'] .astrid-player-surface {
-      height: 43.9%;
-      aspect-ratio: auto;
-    }
-    .astrid-public-site[data-audience='app'] .astrid-inspector-surface {
-      top: var(--j-inspector-top);
     }
     @container journey (height < 800px) {
       .astrid-public-site[data-audience='agent'] .astrid-chat-surface {

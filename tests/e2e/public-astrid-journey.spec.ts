@@ -76,7 +76,7 @@ for (const desktop of [true, false]) {
         }
       }
       const link = card.getByRole('link', { name: /, go to / });
-      await expect(link.locator('.astrid-callout-destination')).toHaveText('');
+      await expect(link.locator('svg, .astrid-callout-destination')).toHaveCount(0);
       await expect(link).toHaveAttribute('href', '#' + id);
       if (name === 'models') await link.press('Enter');
       else if (desktop) await link.click();
@@ -3750,6 +3750,9 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(launcher).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(state).toHaveAttribute('data-audience', 'agent');
+  // The launcher hands focus to the conversation on the next frame.
+  // Verify that handoff before moving focus to its minimize button.
+  await expect(page.locator('.astrid-scripted-conversation')).toBeFocused();
   const minimize = page.locator('.astrid-minimize');
   await minimize.focus();
   await expect(minimize).toBeFocused();
@@ -3758,7 +3761,7 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(page.locator('.j-unread')).toHaveCount(0);
 
   // A wide, short phone moves the timeline inward. Leave enough room for
-  // the launcher and aim at its outer edge before it becomes the reply.
+  // the launcher and aim at its lower-left rim before it becomes the reply.
   await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'none' });
   await page.setViewportSize({ width: 640, height: 360 });
   await expect(state).toHaveAttribute('data-audience', 'app');
@@ -3773,10 +3776,12 @@ test('the phone keeps the words, controls and keyboard focus together during a s
         const launcher = document.querySelector('[data-astrid-agent-launcher]')?.getBoundingClientRect();
         if (!curve || !matrix || !label || !launcher) return null;
         const tip = curve.getPointAtLength(curve.getTotalLength()).matrixTransform(matrix);
+        const inset = (1 - Math.SQRT1_2) / 2;
         return {
           separate: launcher.left - label.right >= 22,
           onEdge:
-            Math.abs(launcher.left - tip.x) < 1 && Math.abs(launcher.top + launcher.height / 2 - tip.y) < 1,
+            Math.abs(launcher.left + launcher.width * inset - tip.x) < 1 &&
+            Math.abs(launcher.bottom - launcher.height * inset - tip.y) < 1,
         };
       }),
     )

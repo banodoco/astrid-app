@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { STACKED_QUERY } from './publicAstridLayout';
 import { LIGHT_STUDY_LOGICAL_IDS } from './content/light-study-v1/logical-ids';
-import { ArrowDown } from 'lucide-react';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
 import { launcherOffset } from './journey/journeyLaunch';
@@ -118,6 +117,8 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
 ];
 
+// The phone launcher is a circle. Meet its rim halfway between left and bottom.
+const diagonalInset = (1 - Math.SQRT1_2) / 2;
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
@@ -165,19 +166,14 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     phoneTitle: 'Run models locally',
     side: 'right',
     phoneSide: 'right',
+    phoneAnchor: 0.5,
+    phoneAt: [diagonalInset, 1 - diagonalInset],
   },
 ];
 
 function ChapterLink({ chapter, title, sentence }: { chapter: Chapter; title: string; sentence?: string }) {
   const { active, goToChapter } = useJourney();
   const navigation = useInPageLink(active !== false && goToChapter ? (keyboard) => goToChapter(chapter, keyboard) : undefined);
-  const arrow = (
-    <span className="astrid-callout-destination" aria-hidden="true">
-      <ArrowDown size={sentence ? 15 : 17} />
-    </span>
-  );
-  // Keep the arrow with the last word even in the narrowest disclosure.
-  const split = sentence ? sentence.lastIndexOf(' ') + 1 : 0;
   const link = (
     <a
       className="astrid-callout-link"
@@ -185,11 +181,7 @@ function ChapterLink({ chapter, title, sentence }: { chapter: Chapter; title: st
       aria-label={`${sentence?.replace(/\.$/, '') ?? title}, go to ${chapters[chapter - 2].tag}`}
       {...navigation}
     >
-      {sentence ? (
-        <>{sentence.slice(0, split)}<span className="astrid-callout-tail">{sentence.slice(split)}{arrow}</span></>
-      ) : (
-        <><span>{title}</span>{arrow}</>
-      )}
+      {sentence ?? <span>{title}</span>}
     </a>
   );
   return sentence ? <p>{link}</p> : <h2>{link}</h2>;
@@ -293,8 +285,11 @@ function cardAnchor(card: DOMRect, side: CalloutSide, target: { x: number; y: nu
   const inset = 16;
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   switch (side) {
-    case 'left': return { x: card.left, y: fixedFraction === undefined ? clamp(target.y, card.top + inset, card.bottom - inset) : card.top + card.height * fixedFraction };
-    case 'right': return { x: card.right, y: clamp(target.y, card.top + inset, card.bottom - inset) };
+    case 'left':
+    case 'right': return {
+      x: side === 'left' ? card.left : card.right,
+      y: fixedFraction === undefined ? clamp(target.y, card.top + inset, card.bottom - inset) : card.top + card.height * fixedFraction,
+    };
     case 'top': return { x: fixedFraction === undefined ? clamp(target.x, card.left + inset, card.right - inset) : card.left + card.width * fixedFraction, y: card.top };
     case 'bottom': return { x: fixedFraction === undefined ? clamp(target.x, card.left + inset, card.right - inset) : card.left + card.width * fixedFraction, y: card.bottom };
   }
@@ -306,9 +301,17 @@ interface CurveControls { c1: Point; c2: Point }
 // Leave the editing card horizontally and arrive at the clip vertically.
 // On narrow layouts the clip can sit directly below the card. Give the
 // curve enough room to round the corner before turning back underneath it.
-function editingControls(start: Point, end: Point): CurveControls {
+function editingControls(start: Point, end: Point, tablet: boolean): CurveControls {
   const across = start.x - end.x;
   const drop = end.y - start.y;
+  // The tablet card sits beside the inspector. Turn down near the card
+  // so the cable crosses the ruler below the tabs, clear of their text.
+  if (tablet && across > 0) {
+    return {
+      c1: { x: start.x - Math.min(20, across / 3), y: start.y },
+      c2: { x: end.x, y: end.y - Math.min(12, drop / 2) },
+    };
+  }
   // When the pin falls under the card, swing clear of its lower-left
   // corner even with the description expanded.
   const underCard = Math.min(44, Math.max(0, -across));
@@ -321,6 +324,16 @@ function editingControls(start: Point, end: Point): CurveControls {
 }
 
 function connectorControls(start: Point, end: Point, side: CalloutSide, phone: boolean): CurveControls {
+  // The models note unfolds upwards. Keep its cable outside the button
+  // even when the middle of the note rises past the launcher's rim.
+  if (phone && side === 'right') {
+    const gap = Math.max(0, end.x - start.x);
+    const turn = Math.min(20, gap * .34);
+    return {
+      c1: { x: start.x + gap * .45, y: start.y },
+      c2: { x: end.x - turn, y: end.y + turn },
+    };
+  }
   // A phone's lower chip meets the reply on its left edge. Bend around
   // both the result and the send button as the chip opens and closes.
   if (phone && side === 'left') {
@@ -729,8 +742,10 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const end = destination?.end ?? (oldEnd ? { x: oldEnd.x + originX, y: oldEnd.y + originY } : null);
         if (!end) continue;
         const editing = !phone && callout.id === 'timeline';
-        const fraction = phone ? callout.phoneAnchor : editing ? 0.5 : undefined;
-        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side, point, fraction);
+        const fraction = phone ? callout.phoneAnchor : editing && !tablet ? 0.5 : undefined;
+        const anchor = (box: DOMRect, point: Point) => cardAnchor(
+          box, side, editing && tablet ? { x: point.x, y: point.y - 24 } : point, fraction,
+        );
         const start = anchor(cardBox, end);
         const sx = start.x - originX;
         const sy = start.y - originY;
@@ -859,7 +874,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // Keep a small shared normal offset in the resting shape. The animated
         // bend is layered on top of that same canonical curve so the connector
         // retains a little tension instead of becoming rigid at rest.
-        const canonicalControls = editing ? editingControls(curveStart, effectiveEnd) : ropeSlack(snakeBend(
+        const canonicalControls = editing ? editingControls(curveStart, effectiveEnd, tablet) : ropeSlack(snakeBend(
           connectorControls(curveStart, effectiveEnd, side, phone),
           curveStart,
           effectiveEnd,

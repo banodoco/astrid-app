@@ -20,12 +20,6 @@
 .astrid-public-site[data-journey] .astrid-callout-link {
   scroll-margin-block-start: 100svh;
 }
-.astrid-callout-destination {
-  display: flex;
-  align-items: center;
-  flex: none;
-  color: var(--jump-ink);
-}
 .astrid-callout-link:focus-visible {
   outline: 2px solid var(--jump-ink);
   outline-offset: -3px;
@@ -66,70 +60,94 @@
   background: #151929;
   pointer-events: none;
 }
+/* Tablet cards use the editor's actual room, including in Split View.
+   Illustration and caption are present by default on touch screens. */
 @media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-  .astrid-callout-preview { display: none; }
-  .astrid-callout .astrid-callout-link {
-    font-size: 13px;
+  .astrid-showcase {
+    --tablet-note-width: clamp(174px, 23vw, 192px);
+    --tablet-note-edge: 14px;
+    --tablet-note-foot: 40px;
+  }
+  .astrid-callouts {
+    container: hero-notes / size;
+    --tablet-overlap: 34px;
+  }
+  .astrid-callouts[data-audience="agent"] {
+    --tablet-overlap: 66px;
+  }
+  .astrid-callouts .astrid-callout {
+    --astrid-callout-width: var(--tablet-note-width);
+    --astrid-callout-overhang: max(50% - 50vw + var(--tablet-note-edge), var(--tablet-overlap) - var(--tablet-note-width));
+    padding: 6px 9px;
+  }
+  .astrid-callout .astrid-callout-preview {
+    height: clamp(32px, 8cqh, 54px);
+    margin-bottom: 4px;
+  }
+  .astrid-callout .astrid-callout-link { font-size: 13px; }
+  .astrid-callout .astrid-callout-content > p {
+    margin-top: 2px;
+    line-height: 1.25;
+    text-wrap: pretty;
   }
 
-  /* The portrait showcase reserves space for the cards above and below
-     the editor, with enough height for the larger previews. */
-  @container journey (orientation: portrait) and (height >= 820px) {
-    .astrid-callouts .astrid-callout[data-callout] {
-      padding: 9px 11px 10px;
-    }
-    .astrid-callout .astrid-callout-preview {
-      display: block;
-      height: clamp(40px, 5.5vw, 56px);
-    }
+  /* Two natural-height rows sit beside the upper panels. As the editor
+     gets shorter the gap closes first, then the second row can move down.
+     The animation temporarily pins each card to its measured coordinates. */
+  .astrid-callouts[data-audience="app"] {
+    display: grid;
+    grid-template-columns: 100%;
+    grid-template-rows: repeat(2, minmax(max-content, 23%));
+    row-gap: clamp(4px, 9% - 24px, 3%);
+    align-content: start;
+    justify-items: end;
+  }
+  .astrid-callouts[data-audience="app"] .astrid-callout:is([data-callout="effects"], [data-callout="timeline"]):not([data-layout-moving], [data-callout-ghost]) {
+    position: relative;
+    top: auto;
+    bottom: auto;
+    align-self: start;
+    &[data-callout="timeline"] { align-self: end; }
+  }
+  .astrid-callouts .astrid-callout[data-callout="models"] {
+    left: var(--astrid-track-midpoint, 15%);
+    bottom: calc(-1 * var(--tablet-note-foot));
+  }
+  .astrid-callouts .astrid-callout[data-callout="community"] { top: 0; }
+  .astrid-callouts .astrid-callout[data-callout="workflows"] { bottom: 0; }
+  .astrid-callouts .astrid-callout[data-callout="tools"] {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  @container hero-notes (height >= 450px) {
     .astrid-callout .astrid-callout-link { font-size: 14px; }
-    .astrid-callout .astrid-callout-content > p {
-      margin-top: 3px;
-      text-wrap: pretty;
-    }
-
-    /* Grow away from the inspector and timeline so that the connector
-       endpoints and the launcher remain visible. */
+    .astrid-callouts .astrid-callout[data-callout="community"] { top: 10%; }
+    .astrid-callouts .astrid-callout[data-callout="workflows"] { bottom: 10%; }
+  }
+  /* At the shortest editor heights, put the picture beside the title.
+     The caption still has the full row and the timeline stays clear. */
+  @container hero-notes (height < 440px) {
     .astrid-callouts[data-audience="app"] .astrid-callout {
-      --astrid-callout-width: clamp(190px, 26vw, 224px);
+      padding-block: clamp(3px, 4cqh - 9px, 6px);
     }
-    .astrid-callouts[data-audience="app"] .astrid-callout[data-callout="models"] {
-      top: calc(89.2% - 8px);
-      bottom: auto;
+    .astrid-callout-content[data-card-audience="app"] {
+      display: grid;
+      grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+      align-items: center;
+      gap: 2px 8px;
     }
-    .astrid-callouts .astrid-callout[data-callout="effects"] {
-      top: auto;
-      bottom: calc(100% - 100px);
+    .astrid-callout-content[data-card-audience="app"] .astrid-callout-preview {
+      height: 32px;
+      margin: 0;
+    }
+    .astrid-callout .astrid-callout-content[data-card-audience="app"] > p {
+      grid-column: 1 / -1;
+      margin: 0;
+      line-height: 1.18;
     }
   }
 }
 
-/* Anchor landscape cards to the editor even when Safari's controls shrink
-   the stage. The centered Agent window leaves a wider margin to overlap. */
-@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-  @container journey (orientation: landscape) and (width >= 900px) {
-    .astrid-callouts { --astrid-card-overlap: clamp(28px, 6% - 10px, 48px); }
-    .astrid-callouts[data-audience="agent"] { --astrid-card-overlap: clamp(60px, 10.5%, 88px); }
-    .astrid-public-site[data-journey] .astrid-callouts .astrid-callout[data-callout] {
-      --astrid-callout-width: 184px;
-      --astrid-callout-overhang: max(calc(50% - 50vw + 16px), var(--astrid-card-overlap) - var(--astrid-callout-width));
-      padding: 8px 10px;
-    }
-    .astrid-callouts .astrid-callout-preview {
-      display: block;
-      height: clamp(36px, 5.5cqh, 44px);
-      margin-bottom: 6px;
-    }
-    .astrid-callouts .astrid-callout:is([data-callout="effects"], [data-callout="community"]) {
-      top: 0;
-      bottom: auto;
-    }
-    .astrid-callouts .astrid-callout:is([data-callout="models"], [data-callout="workflows"]) {
-      top: auto;
-      bottom: 0;
-    }
-  }
-}
 
 /* On phones the explanation is the link. Keep the whole sentence
    tappable without adding a second button next to the disclosure. */
@@ -152,6 +170,9 @@
     height: clamp(32px, 5svh, 42px);
   }
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) .astrid-callout-preview { margin-top: 9px; }
+  .astrid-callout[data-callout="models"] .astrid-callout-preview {
+    height: clamp(34px, 10.5vw, 44px);
+  }
   .astrid-callout .astrid-integration-logos { pointer-events: auto; }
   .astrid-callout .astrid-callout-link {
     display: block;
@@ -159,13 +180,6 @@
     min-height: 44px;
     padding: 6px 10px 8px;
     touch-action: manipulation;
-  }
-  .astrid-callout-tail { white-space: nowrap; }
-  .astrid-callout .astrid-callout-destination {
-    display: inline-flex;
-    margin-left: .3em;
-    vertical-align: -.24em;
-    & svg { stroke-width: 2.3; }
   }
   .astrid-callout-link:active { color: var(--jump-ink); }
   .astrid-callout-outgoing .astrid-callout-toggle-icon { visibility: hidden; }
@@ -200,7 +214,8 @@
     line-height: 1.4;
   }
 }
-@media (width >= 1100px), (width <= 640px), (orientation: portrait), (any-pointer: coarse) {
+/* Keep the artwork styled at every screen size, including a narrow landscape window. */
+@media screen {
   .astrid-callout-preview:where(:not(.astrid-integration-logos)) img {
     height: 100%;
     width: 100%;
@@ -732,10 +747,6 @@
     }
   }
   .astrid-callout-link::after { transition: box-shadow 180ms ease; }
-  .astrid-callout-destination svg {
-    translate: 0 calc(2px * var(--inspect, 0));
-    transition: translate 220ms ease;
-  }
   .astrid-orbit-knot {
     transform-box: fill-box;
     transform-origin: center;

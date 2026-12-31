@@ -44,7 +44,7 @@ test('a second contact during a flick back to the hero keeps the next chapter li
   await landed(page, 'tour-start', '1');
 });
 
-test('the Open-source tools arrow survives a toolbar resize on a return visit', async ({
+test('the Open-source tools link survives a toolbar resize on a return visit', async ({
   page,
   browserName,
 }) => {
@@ -65,21 +65,19 @@ test('the Open-source tools arrow survives a toolbar resize on a return visit', 
   const card = site.locator('article[data-callout="tools"]');
   await card.locator('.astrid-callout-toggle').tap();
   await expect(card).toHaveAttribute('data-open', 'true');
-  const arrow = card.locator('.astrid-callout-destination');
-  // Measuring the icon directly avoids scrolling a child of the sticky
+  const link = card.locator('.astrid-callout-link');
+  // Measuring the link directly avoids scrolling a child of the sticky
   // editor into view, which would move the chapter behind it.
   await expect
     .poll(() =>
-      arrow.evaluate((el) => {
+      link.evaluate((el) => {
         const { x, y, width, height } = el.getBoundingClientRect();
         const hit = document.elementFromPoint(x + width / 2, y + height / 2);
-        // The small arrow and the sentence together form one full-size link.
-        const link = el.closest('a');
-        return height > 0 && !!link && link.getBoundingClientRect().height >= 44 && link.contains(hit);
+        return height >= 44 && el.contains(hit);
       }),
     )
     .toBe(true);
-  const box = (await arrow.boundingBox())!;
+  const box = (await link.boundingBox())!;
   const x = Math.round(box.x + box.width / 2);
   const y = Math.round(box.y + box.height / 2);
   const shorter = { width: 390, height: 716 };
@@ -89,7 +87,7 @@ test('the Open-source tools arrow survives a toolbar resize on a return visit', 
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await page.setViewportSize(shorter);
-    await expect.poll(async () => (await arrow.boundingBox())!.y).toBeLessThan(box.y - 44);
+    await expect.poll(async () => (await link.boundingBox())!.y).toBeLessThan(box.y - 44);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   } else {
     // WebKit exposes atomic taps only. Resize immediately after release.

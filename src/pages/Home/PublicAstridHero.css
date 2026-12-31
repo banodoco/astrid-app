@@ -143,13 +143,16 @@
         margin-top 320ms ease 45ms, opacity 240ms ease 130ms;
     }
   }
-  &:not(:hover,:focus-within) .astrid-callout-content > p {
-    grid-template-rows: 0fr;
-    margin-top: 0;
-    opacity: 0;
-    @media (prefers-reduced-motion: no-preference) {
-      transition-delay: 45ms, 45ms, 0s;
-      transition-duration: 265ms, 265ms, 130ms;
+  /* Touch users can go directly from the pictured example to its chapter. */
+  @media (hover: hover) and (pointer: fine) {
+    &:not(:hover,:focus-within) .astrid-callout-content > p {
+      grid-template-rows: 0fr;
+      margin-top: 0;
+      opacity: 0;
+      @media (prefers-reduced-motion: no-preference) {
+        transition-delay: 45ms, 45ms, 0s;
+        transition-duration: 265ms, 265ms, 130ms;
+      }
     }
   }
 }

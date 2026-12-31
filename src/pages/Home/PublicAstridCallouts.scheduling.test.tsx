@@ -856,7 +856,6 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
         expect(card.querySelector('.astrid-callout-heading a')).toBeNull();
         expect(link.parentElement?.tagName).toBe('P');
         expect(link.textContent).toBe(card.querySelector('p')?.textContent);
-        expect(link.querySelector('.astrid-callout-tail svg')).toBeInTheDocument();
         expect(link.closest('.astrid-callout-body')).toHaveAttribute('inert');
         fireEvent.click(toggle);
         expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -864,7 +863,7 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       }
       expect(link).toHaveAttribute('href', href);
       expect(link).toHaveAccessibleName(/, go to (Generate anywhere|Create together|Make it yours)$/);
-      expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
+      expect(link.querySelector('svg, .astrid-callout-destination')).toBeNull();
       expect(card.querySelectorAll('.astrid-callout-preview')).toHaveLength(1);
       if (card.dataset.callout === 'timeline') {
         expect(card.querySelector('h2')).toHaveTextContent('Agentic editing');

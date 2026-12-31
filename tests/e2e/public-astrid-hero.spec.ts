@@ -114,6 +114,50 @@ test('App cards connect to the Astrid launcher and the top of the second clip an
   await checkPins();
 });
 
+test('the phone models note centers below the timeline and stays plugged in while open', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const note = page.locator('article[data-callout="models"]');
+  const toggle = note.getByRole('button', { name: 'Details about Run models locally' });
+  for (const [width, height] of [[390, 844], [320, 568], [430, 932]]) {
+    await page.setViewportSize({ width, height });
+    const check = () => expect.poll(() => note.evaluate(el => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const card = el.getBoundingClientRect();
+      const frame = rect('.astrid-editor-stage');
+      const strip = rect('.astrid-timeline-surface');
+      const toggle = rect('article[data-callout="models"] button');
+      const icon = rect('[data-astrid-agent-launcher]');
+      const wire = document.querySelector<SVGPathElement>('path[data-callout="models"]')!;
+      const point = (at: number) => wire.getPointAtLength(at).matrixTransform(wire.getScreenCTM()!);
+      const start = point(0);
+      const end = point(wire.getTotalLength());
+      const dx = end.x - (icon.left + icon.width / 2);
+      const dy = end.y - (icon.top + icon.height / 2);
+      return {
+        compact: card.width <= 200 && card.right < icon.left,
+        centered: Math.abs(card.left + card.right - frame.left - frame.right) < 3 &&
+          Math.abs(toggle.top + toggle.bottom - strip.bottom - frame.bottom) < 4,
+        attached: Math.abs(start.x - card.right) < 1 && Math.abs(start.y - card.top - card.height / 2) < 1,
+        rim: dx < 0 && dy > 0 && Math.abs(dx + dy) < 1 && Math.abs(Math.hypot(dx, dy) - icon.width / 2) < 1,
+      };
+    }), { message: 'Phone card and connector at ' + width }).toEqual({
+      compact: true, centered: true, attached: true, rim: true,
+    });
+    await check();
+    await toggle.click();
+    await expect(note.locator('.astrid-render-scene')).toBeVisible();
+    await expect.poll(() => note.evaluate(el =>
+      el.querySelector('.astrid-render-scene')!.getBoundingClientRect().width /
+        el.querySelector('.astrid-callout-preview')!.getBoundingClientRect().width,
+    )).toBeGreaterThan(.88);
+    await check();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  }
+});
+
 test('the pinned wordmark leaves the sky clear while the headline passes', async ({ page }) => {
   await open(page);
   const home = page.locator('.j-home-link');

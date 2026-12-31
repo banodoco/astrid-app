@@ -1710,32 +1710,26 @@
   .astrid-public-site[data-audience="agent"] .astrid-chat-surface { top: 8%; width: 54%; height: 84%; }
   .astrid-public-site[data-audience="app"] { --astrid-centre-x: 2.8%; }
   .astrid-public-site[data-audience="agent"] { --astrid-centre-x: 2.9%; }
-  /* A touch denser so the whole exchange fits the smaller conversation card (tablet and phone). */
-  /* Keep editing above the timeline and the models card below it. */
-  .astrid-callout[data-callout="effects"] { top: 2%; }
-  .astrid-callout[data-callout="models"] {
-    left: var(--astrid-track-midpoint, calc(14% + 26px));
-    @media (width > 640px) {
-      /* Clear the 184px editing card, its 32px overhang and a 12px gap. */
-      max-width: calc(100% - var(--astrid-track-midpoint, calc(14% + 26px)) - 164px);
-    }
-    top: calc(89.2% - 15px);
-    bottom: auto;
-    --astrid-callout-width: min(242px, 45%);
-    padding: 8px 12px;
-  }
-  .astrid-callout[data-callout="timeline"] { bottom: 51%; }
-  .astrid-callout { --astrid-callout-width: 184px; --astrid-callout-overhang: -32px; padding: 10px 12px; }
   .astrid-callout p { font-size: 12px; }
 }
 
-/* Keep the inspector and its cable visible above the editing card on short tablets. */
-@media (641px <= width < 900px) and (height < 820px) {
-  .astrid-public-site[data-audience="app"] .astrid-inspector-surface {
-    top: min(100px, 17%);
-  }
-  .astrid-callouts[data-audience="app"] .astrid-callout:is([data-callout="timeline"], [data-callout="effects"]) {
-    --astrid-callout-overhang: max(calc(50% - 50vw + 16px), -100px);
+/* When the outside margin cannot fit the note column the inspector
+   moves in by the shortfall. Split that space between the left margin
+   and the monitor so the inspector keeps both rows of controls. */
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  .astrid-public-site[data-audience="app"][data-journey="1"] .astrid-editor-stage {
+    --note-inset: max(0px, 50% - 50vw + var(--tablet-note-width) + var(--tablet-note-edge));
+    .astrid-inspector-surface {
+      top: var(--j-inspector-top, 11%);
+      left: calc(64% - var(--note-inset));
+    }
+    .astrid-player-surface {
+      left: calc(4% - var(--note-inset) / 2);
+      width: calc(57.5% - var(--note-inset) / 2);
+      height: calc(49.9% - var(--j-inspector-top, 11%));
+      top: var(--j-inspector-top, 11%);
+      aspect-ratio: auto;
+    }
   }
 }
 
@@ -1822,8 +1816,6 @@
   }
   /* The conversation's type does not shrink with the stage, so it is drawn a little smaller here and
      the whole exchange stays in view. */
-}
-@media (min-width: 641px) and (max-width: 780px) and (min-height: 600px) {
 }
 /* On its side a tablet is short of height, not width: the headline takes one line and the two
    controls sit side by side, so the bar stays slim and the demo keeps the height. */
@@ -2091,15 +2083,17 @@
   .astrid-callout[data-callout="workflows"], [data-audience="agent"] .astrid-ghost-chip:nth-child(2) {
     --astrid-callout-width: calc(50% - 17px + min(8vw, 32px));
   }
-  .astrid-callout:is([data-callout="models"], [data-callout="tools"]) { bottom: var(--astrid-phone-gap); left: 12px; }
-  /* The launcher hangs over the right edge of the timeline by 16px.
-     Keep the full corner clear even on a wide, short phone. On narrow
-     phones give Tools enough room for four individually named links. */
-  .astrid-callout:is([data-callout="models"], [data-callout="tools"]), .astrid-ghost-chip:nth-child(3) {
-    --astrid-launcher-room: max(72px, 100% * var(--astrid-phone-inset-ratio) + 40px);
-    --astrid-callout-width: calc(100% - 24px - var(--astrid-launcher-room));
+  /* Center the closed note in the space below the timeline. Its preview
+     unfolds upward without moving the button or its loading placeholder. */
+  .astrid-callout[data-callout="models"], [data-audience="app"] .astrid-ghost-chip:nth-child(3) {
+    --astrid-callout-width: clamp(162px, 49vw, 198px);
+    left: calc((100% - var(--astrid-callout-width)) / 2);
+    bottom: calc((var(--astrid-phone-rail) - var(--astrid-phone-chip) - 2px) / 2);
   }
+  /* The Agent note needs more room for its four logos. */
   .astrid-callout[data-callout="tools"], [data-audience="agent"] .astrid-ghost-chip:nth-child(3) {
+    --astrid-launcher-room: max(72px, 100% * var(--astrid-phone-inset-ratio) + 40px);
+    bottom: var(--astrid-phone-gap);
     --astrid-tools-room: clamp(0px, 100% - 266px, var(--astrid-launcher-room));
     --astrid-callout-width: calc(100% - 24px - var(--astrid-tools-room));
     left: calc(12px + var(--astrid-tools-room) / 2);
@@ -2448,9 +2442,6 @@
   .astrid-callout-toggle { padding: 0 7px 0 9px; gap: 4px; }
   .astrid-callout-toggle-icon { flex-basis: 14px; width: 14px; }
   .astrid-brand { gap: 5px; }
-  .astrid-callout[data-callout="models"], [data-audience="app"] .astrid-ghost-chip:nth-child(3) {
-    --astrid-callout-width: calc(100% - 24px - 56px);
-  }
 }
 
 /* Agent pose of the inspector: a uniform scale and move of its App box, never a different layout box.
@@ -2532,7 +2523,7 @@
     top: var(--astrid-phone-gap);
   }
   .astrid-ghost-chip:nth-child(2) { left: auto; right: 12px; }
-  .astrid-ghost-chip:nth-child(3) { top: auto; bottom: var(--astrid-phone-gap); }
+  .astrid-ghost-chip:nth-child(3) { top: auto; }
   .astrid-ghost-chip::before, .astrid-ghost-chip::after, .astrid-ghost-editor i {
     content: "";
     background: var(--ghost-line);

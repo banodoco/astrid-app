@@ -533,3 +533,211 @@ describe('Runtime extension state conditional writes', () => {
     expect(records.get('ext.state.enablement')).toEqual(concurrent);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Runtime app-state byte budget
+//
+// RuntimeService.APP_STATE_MAX_BYTES (runtime_protocol/service.py) measures
+// canonical_json(content) in UTF-8 bytes and answers 422 above the limit, so an
+// unbounded append loop wedged on every later write. These tests reproduce the
+// stored payload measured live and prove no write can exceed the ceiling.
+// ---------------------------------------------------------------------------
+
+describe('Lifecycle event log stays inside the Runtime app-state budget', () => {
+  const APP_STATE_MAX_BYTES = 16_384;
+  /** Size of the stored payload on the live runtime when appends began looping. */
+  const INCIDENT_BYTES = 16_365;
+  const EVENTS_KEY = 'ext.state.events';
+
+  /** Exactly what the Runtime measures for a stored value, escaping included. */
+  const envelopeBytes = (value: string) => new TextEncoder().encode(JSON.stringify({ value })).length;
+
+  function seededEvents(count: number, messageChars: number): ExtensionLifecycleEvent[] {
+    return Array.from({ length: count }, (_, index) => ({
+      id: `evt-${index}`,
+      extensionId: 'test.extension',
+      kind: 'load' as const,
+      timestamp: `2026-06-20T12:${String(index % 60).padStart(2, '0')}:00.000Z`,
+      message: `${'z'.repeat(messageChars)} ${index}`,
+    }));
+  }
+
+  /** A stored event log whose `{ value }` envelope measures exactly `bytes`. */
+  function incidentLog(bytes: number = INCIDENT_BYTES): ExtensionLifecycleEvent[] {
+    const events = seededEvents(30, 400);
+    const newest = events[events.length - 1];
+    const pad = bytes - envelopeBytes(JSON.stringify(events));
+    expect(pad).toBeGreaterThan(0);
+    events[events.length - 1] = { ...newest, message: `${newest.message}${'a'.repeat(pad)}` };
+    expect(envelopeBytes(JSON.stringify(events))).toBe(bytes);
+    return events;
+  }
+
+  function seed(records: Map<string, AppStateRecord>, events: ExtensionLifecycleEvent[], version = 4): void {
+    records.set(EVENTS_KEY, { version, content: { value: JSON.stringify(events) } });
+  }
+
+  function readStored(records: Map<string, AppStateRecord>): ExtensionLifecycleEvent[] {
+    const content = records.get(EVENTS_KEY)?.content as { value: string } | undefined;
+    expect(typeof content?.value).toBe('string');
+    return JSON.parse(content!.value) as ExtensionLifecycleEvent[];
+  }
+
+  function expectNoOversizedWrite(api: RuntimeAppStateApi): void {
+    // Canonical JSON in UTF-8 is what RuntimeService measures before it answers 422.
+    const writes = vi.mocked(api.put).mock.calls
+      .map(call => new TextEncoder().encode(JSON.stringify(call[1])).length);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const bytes of writes) expect(bytes).toBeLessThanOrEqual(APP_STATE_MAX_BYTES);
+  }
+
+  it('bounds an append onto the 16,365-byte incident payload by evicting oldest first', async () => {
+    const { store, api, records } = runtimeFixture();
+    const existing = incidentLog();
+    seed(records, existing);
+
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await repo.appendLifecycleEvent({
+      id: 'evt-appended',
+      extensionId: 'test.extension',
+      kind: 'enable',
+      timestamp: '2026-06-20T13:00:00.000Z',
+      message: 'appended after the incident',
+    });
+
+    const calls = vi.mocked(api.put).mock.calls;
+    expect(calls).toHaveLength(1);
+    expectNoOversizedWrite(api);
+    // The conditional write still carries the read version and frozen authority.
+    expect(calls[0][0]).toBe(EVENTS_KEY);
+    expect(calls[0][2]).toBe(4);
+    expect(calls[0][3]).toEqual(VERIFIED_AUTHORITY);
+    expect(Object.isFrozen(calls[0][3])).toBe(true);
+
+    const stored = readStored(records);
+    const appended = [...existing.map(event => event.id), 'evt-appended'];
+    expect(stored[stored.length - 1].id).toBe('evt-appended');
+    expect(stored.length).toBeLessThan(appended.length);
+    // Eviction stopped the moment it fit: restoring the first evicted event
+    // would breach the ceiling again.
+    const evicted = existing[0];
+    expect(stored.map(event => event.id)).toEqual(appended.slice(appended.length - stored.length));
+    expect(envelopeBytes(JSON.stringify([evicted, ...stored]))).toBeGreaterThan(APP_STATE_MAX_BYTES);
+  });
+
+  it('counts UTF-8 bytes of multibyte text and escaped quotes, not characters', async () => {
+    const { store, api, records } = runtimeFixture();
+    const existing = incidentLog();
+    seed(records, existing);
+
+    const repo = createProviderBackedExtensionStateRepository(store);
+    const multibyte: ExtensionLifecycleEvent = {
+      id: 'evt-multibyte',
+      extensionId: 'test.extension',
+      kind: 'activation_failure',
+      timestamp: '2026-06-20T13:05:00.000Z',
+      message: '渲染失败：片段 “a\\b” 🎬🚀 '.repeat(60),
+      detail: { stack: '错误 "quoted" \\ escaped 🚀'.repeat(10) },
+    };
+    // Guard the branch under test: the new event fits on its own, so history is
+    // what has to give.
+    expect(envelopeBytes(JSON.stringify([multibyte]))).toBeLessThanOrEqual(APP_STATE_MAX_BYTES);
+
+    await repo.appendLifecycleEvent(multibyte);
+
+    expectNoOversizedWrite(api);
+    const stored = readStored(records);
+    expect(stored[stored.length - 1]).toEqual(multibyte);
+    const appended = [...existing.map(event => event.id), multibyte.id];
+    expect(stored.map(event => event.id)).toEqual(appended.slice(appended.length - stored.length));
+    // One more event than retained would overflow: eviction is minimal.
+    expect(envelopeBytes(JSON.stringify([existing[appended.length - stored.length - 1], ...stored])))
+      .toBeGreaterThan(APP_STATE_MAX_BYTES);
+  });
+
+  it('summarises a single event too large to store whole without discarding history', async () => {
+    const { store, api, records } = runtimeFixture();
+    const existing = seededEvents(3, 20);
+    seed(records, existing, 0);
+
+    const repo = createProviderBackedExtensionStateRepository(store);
+    const huge: ExtensionLifecycleEvent = {
+      id: 'evt-huge',
+      extensionId: 'test.extension',
+      kind: 'activation_failure',
+      timestamp: '2026-06-20T13:10:00.000Z',
+      message: 'E'.repeat(40_000),
+      detail: { stack: 'F'.repeat(40_000) },
+    };
+    // Guard the branch under test: this event cannot fit even alone.
+    expect(envelopeBytes(JSON.stringify([huge]))).toBeGreaterThan(APP_STATE_MAX_BYTES);
+
+    await repo.appendLifecycleEvent(huge);
+
+    expectNoOversizedWrite(api);
+    const stored = readStored(records);
+    expect(stored.map(event => event.id)).toEqual([...existing.map(event => event.id), 'evt-huge']);
+    const summary = stored[stored.length - 1];
+    expect(summary.kind).toBe('activation_failure');
+    expect(summary.extensionId).toBe('test.extension');
+    expect(summary.timestamp).toBe(huge.timestamp);
+    expect(summary.message.length).toBeLessThan(1_000);
+    expect(summary.message).toContain('truncated');
+    expect(summary.detail).toEqual({ truncated: true, originalBytes: envelopeBytes(JSON.stringify([huge])) });
+    expect(envelopeBytes(JSON.stringify(stored))).toBeLessThanOrEqual(APP_STATE_MAX_BYTES);
+  });
+
+  it('never writes an oversized payload across repeated appends after the incident', async () => {
+    const { store, api, records } = runtimeFixture();
+    seed(records, incidentLog());
+
+    const repo = createProviderBackedExtensionStateRepository(store);
+    for (let index = 0; index < 40; index += 1) {
+      await repo.appendLifecycleEvent({
+        id: `evt-loop-${index}`,
+        extensionId: 'test.extension',
+        kind: 'load',
+        timestamp: `2026-06-20T14:${String(index).padStart(2, '0')}:00.000Z`,
+        message: `append ${index} — 渲染 ${'🎬'.repeat(index % 7)} "${'x'.repeat(200)}"`,
+      });
+    }
+
+    const calls = vi.mocked(api.put).mock.calls;
+    expect(calls).toHaveLength(40);
+    expectNoOversizedWrite(api);
+    // Each append used the version it read, so no write rebased over another.
+    expect(calls.map(call => call[2])).toEqual(Array.from({ length: 40 }, (_, index) => 4 + index));
+    const stored = readStored(records);
+    expect(stored[stored.length - 1].id).toBe('evt-loop-39');
+    expect(envelopeBytes(JSON.stringify(stored))).toBeLessThanOrEqual(APP_STATE_MAX_BYTES);
+  });
+
+  it('leaves every other ext.* key and its conditional write untouched', async () => {
+    const { store, api, records } = runtimeFixture();
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await repo.putPackRecord(makePackRecord('ext.a'));
+    await repo.putEnablementState(makeEnablementState('ext.a', false));
+    await repo.putDevOverride(makeDevOverride('ext.a', true));
+    await repo.putSettingsSnapshot(makeSettingsSnapshot('ext.a', 7, { theme: 'dark', nested: { depth: 2 } }));
+    await repo.putLockEntry(makeLockEntry('ext.a'));
+    seed(records, incidentLog(), 3);
+
+    await repo.appendLifecycleEvent(makeLifecycleEvent('ext.a', 'install'));
+    await repo.appendLifecycleEvent(makeLifecycleEvent('ext.a', 'enable'));
+
+    expectNoOversizedWrite(api);
+    const eventCalls = vi.mocked(api.put).mock.calls.filter(call => call[0] === EVENTS_KEY);
+    expect(eventCalls.map(call => call[2])).toEqual([3, 4]);
+    for (const call of eventCalls) {
+      expect(Object.isFrozen(call[3])).toBe(true);
+      expect(call[3]).toEqual(VERIFIED_AUTHORITY);
+    }
+    expect(await repo.getAllPackRecords()).toHaveLength(1);
+    expect((await repo.getEnablementState('ext.a'))!.enabled).toBe(false);
+    expect((await repo.getDevOverride('ext.a'))!.preferLocalSource).toBe(true);
+    const snapshot = await repo.getSettingsSnapshot('ext.a');
+    expect(snapshot!.schemaVersion).toBe(7);
+    expect(snapshot!.values).toEqual({ theme: 'dark', nested: { depth: 2 } });
+    expect((await repo.getLock()).entries['ext.a'].version).toBe('1.2.3');
+  });
+});

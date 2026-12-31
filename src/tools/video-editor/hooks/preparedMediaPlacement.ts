@@ -250,6 +250,12 @@ export interface PlaceVerifiedMediaArgs {
   trackId: string | undefined;
   time: number;
   removeClipId: string | undefined;
+  /**
+   * The id the new clip is born with. Omitted, the next free `clip-N` of the timeline is used. The Agent
+   * never lets an identity it has seen born be born again, even after the clip was removed or its add undone,
+   * so a caller whose clip can be undone and added again names an id no earlier edit used.
+   */
+  clipId?: string;
   /** The clip's `app` sidecar, already checked as the caller's own plain JSON namespace. */
   app?: Readonly<Record<string, unknown>>;
   applyEdit: TimelineApplyEdit;
@@ -273,6 +279,7 @@ export function placeVerifiedMedia({
   trackId,
   time,
   removeClipId,
+  clipId,
   app,
   applyEdit,
   onPlaced,
@@ -394,7 +401,7 @@ export function placeVerifiedMedia({
     clipSpanSeconds = frames / fps;
   }
   const edit = buildAssetDropEdit({ current: target.preparedCurrent, assetKey: prepared.assetKey, assetEntry: playableEntry,
-    trackId: target.trackId, time: start, clipSpanSeconds });
+    trackId: target.trackId, time: start, clipSpanSeconds, ...(clipId !== undefined ? { clipId } : {}) });
   if (!edit) return decline('placement');
   // A rows edit materializes from the caller's ref, so a track this placement planned has to be
   // published there before the edit: the clip and its new track then land as one edit. The

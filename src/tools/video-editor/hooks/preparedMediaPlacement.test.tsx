@@ -330,6 +330,22 @@ describe('panel placeMedia — stored media onto the open timeline', () => {
     expect(clipsOf(editor.commit)).toEqual([]);
   });
 
+  it('gives the clip an id no earlier placement was born with, so adding the same media again after an Undo is not refused as a reused identity', async () => {
+    const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider);
+    mountPanelAdapter(editor.commit, { playhead: 1 });
+
+    const first = placedClip(await place(lastVideo(), { media: VIDEO, app: TAKE_APP }));
+    act(() => { editor.history.undo(); });
+    expect(clipsOf(editor.commit)).toEqual([]);
+
+    const second = placedClip(await place(lastVideo(), { media: VIDEO, app: TAKE_APP }));
+    // The Agent never lets an identity that was born once be born again, even when its add was undone.
+    expect(second.clipId).not.toBe(first.clipId);
+    // Never the next free `clip-N`, which is what the first placement of an emptied timeline would be given.
+    expect(second.clipId).not.toMatch(/^clip-\d+$/);
+    expect(clipsOf(editor.commit).map(clip => clip.id)).toEqual([second.clipId]);
+  });
+
   it('makes an audio track for a stored WAV, and one undo removes the clip and the track', async () => {
     const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider);
     const before = canonicalJsonStringify(editor.commit.dataRef.current!.config);

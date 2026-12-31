@@ -332,3 +332,95 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(fake.lookup).not.toHaveBeenCalled(); expect(fake.render).not.toHaveBeenCalled();
   });
 });
+
+// TH-4a: the element inventory exposes exactly four preview states. Each state
+// selects one owner for the clip and offers only that owner's controls; the
+// rendered owner admits the saved fields unchanged. Recovery then walks the same
+// saved clip through removal, restart, restoration and an interrupted update.
+describe('TH-4a element inventory states and recovery', () => {
+  const noProducer = (): AstridElementHost => ({ ...host(), descriptors: [] });
+
+  it.each([
+    ['supported', 'live-element', false],
+    ['rendered', 'rendered-clip', true],
+    ['blocked', 'generated-module-placeholder', false],
+    ['unknown', 'generated-module-placeholder', false],
+  ] as const)('selects one owner and its controls for the %s inventory state', async (preview, owner, admitsJob) => {
+    const fake = client();
+    render(tree(fake, config(), host(preview)));
+    expect(await screen.findByTestId(owner)).toBeInTheDocument();
+    for (const other of ['live-element', 'rendered-clip', 'generated-module-placeholder']) {
+      if (other !== owner) expect(screen.queryByTestId(other)).not.toBeInTheDocument();
+    }
+    // A current copy needs no action, and a state that never runs work offers none.
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    if (admitsJob) {
+      expect(fake.lookup.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip', quality: 'preview' });
+      expect(fake.render).not.toHaveBeenCalled();
+    } else {
+      expect(fake.lookup).not.toHaveBeenCalled();
+      expect(fake.render).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps the saved clip and rebinds its owner through removal, restart, edit and restore', async () => {
+    const fake = client();
+    let saved = config();
+    const view = render(tree(fake, saved));
+    expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(fake.lookup).toHaveBeenCalledTimes(1);
+
+    // Remove the pack: the producer leaves the inventory, the saved clip stays.
+    view.rerender(tree(fake, saved, noProducer()));
+    let placeholder = screen.getByTestId('generated-module-placeholder');
+    expect(placeholder).toHaveAttribute('data-placeholder-reason', 'element_source_missing');
+    expect(placeholder).toHaveAttribute('data-clip-id', 'clip');
+    expect(placeholder).toHaveAttribute('data-artifact-id', 'python-card');
+    expect(placeholder).toHaveTextContent('requires its exact admitted pack revision');
+    expect(fake.lookup).toHaveBeenCalledTimes(1);
+
+    // Restart with the pack still absent: the placeholder is the whole owner, and no job is admitted.
+    view.unmount();
+    const restarted = render(tree(fake, saved, noProducer()));
+    expect(screen.getByTestId('generated-module-placeholder')).toHaveAttribute('data-clip-id', 'clip');
+    expect(fake.lookup).toHaveBeenCalledTimes(1);
+
+    // An unrelated title edit moves the saved revision on while the pack is absent: still no job.
+    saved = config('revision-2');
+    restarted.rerender(tree(fake, saved, noProducer()));
+    placeholder = screen.getByTestId('generated-module-placeholder');
+    expect(placeholder).toHaveAttribute('data-clip-id', 'clip');
+    expect(fake.lookup).toHaveBeenCalledTimes(1);
+
+    // Restore the pack at the edited revision: the owner returns and re-verifies the saved fields.
+    restarted.rerender(tree(fake, saved));
+    expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(fake.lookup).toHaveBeenCalledTimes(2);
+    expect(fake.lookup.mock.calls[1][0]).toEqual({ project: 'project', revision: 'revision-2', clip: 'clip', quality: 'preview' });
+    expect(fake.render).not.toHaveBeenCalled();
+  });
+
+  it('re-verifies the restored revision after an interrupted update and ignores the late reply', async () => {
+    let finish!: (value: ClipCopyResult) => void;
+    const fake = client();
+    const view = render(tree(fake));
+    expect(await screen.findByTestId('clip-copy-video')).toBeInTheDocument();
+
+    // Upgrade: the saved revision moves on and its check never settles.
+    fake.lookup.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    view.rerender(tree(fake, config('revision-2')));
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'checking');
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+
+    // Roll back to the earlier revision while the newer reply is still outstanding.
+    view.rerender(tree(fake));
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current'));
+    expect(fake.lookup).toHaveBeenCalledTimes(3);
+
+    // The interrupted update lands late and must not replace the restored copy.
+    await act(async () => { finish(result({ revision: 'revision-2' })); });
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(fake.lookup.mock.calls[1][2].aborted).toBe(true);
+  });
+});

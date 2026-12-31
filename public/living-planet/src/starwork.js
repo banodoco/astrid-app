@@ -102,7 +102,7 @@ export function typePose(t,j){
  const offset=Math.abs(phase-idx)
  const near=step(.824,.026,offset)
  const idle=.5+.5*sin(7.93*t+j*1.57+.334*sin(t*1.8))
- const closeness=mix(mix(idle,near,working),.25,pause)
+ const closeness=mix(mix(idle,near,working),.25+.75*(j>0?studio.press:0),pause)
  const down=step(.798,.994,closeness)
  const gap=.0173*step(.823,.037,closeness)
  return {key:.003*(1-down),gap,down,working}
@@ -118,7 +118,7 @@ export function artistLook(head,t,phase){
  const lookX=mix(.58,.44,gs.reach)+.10*gs.whack-.07*gs.lift
  const lookZ=mix(-.06,-.08,gs.reach)+.05*gs.whack
  head.rotation.y=mix(baseY,lookY,gs.stare)+.108*studio.sway
- head.rotation.x=mix(baseX,lookX,gs.stare)-.16*studio.groove+.39*studio.pulse
+ head.rotation.x=mix(baseX,lookX,gs.stare)+studio.nod
  head.rotation.z=mix(baseZ,lookZ,gs.stare)-.12*studio.sway
 }
 

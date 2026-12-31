@@ -1,23 +1,11 @@
-import {T,G,TAU,sin,cos,step,tick} from './kit.js'
+import {T,G,TAU,sin,step,tick} from './kit.js'
+import {breakLength,listeningPose} from './listeningTime.js'
 
 // The screen runs first in the scene tick. Every joint, light and note reads
 // this same pose, including when a hidden tab or the host pauses the planet.
-export const studio={facing:true,open:0,groove:0,pulse:0,sway:0,beats:0}
-const lengths=[80,80,74],fps=8,change=.42
-const idle={open:0,groove:0,pulse:0,sway:0,beats:0}
-
-export function listeningPose(age,frames){
- const duration=frames/fps
- const play=age-change
- const open=step(0,change,age)*step(duration+change,duration,play)
- const groove=step(0,.66,play)*step(duration,duration-.65,play)
- // Alternate sharp downbeats with a slower, deeper lean on every fourth.
- const beats=2*play,phase=beats*TAU
- const accent=(.5+.5*cos(phase/4))**5
- const phrase=.86-.14*cos(phase/16)
- const pulse=groove*phrase*(.78+.38*accent)*(.86*cos(phase)+.14*cos(phase*2-.45))
- return {open,groove,pulse,beats,sway:groove*(.82*sin(phase/2-.6)+.36*sin(phase/8))}
-}
+const lengths=[80,80,74],fps=8
+const idle=listeningPose(0,0)
+export const studio={facing:true,...idle}
 
 // Keep the unmodified portrait frame in a watch channel. Draw the chrome
 // once, then replace only the player at the frame rate of the small reel.
@@ -81,7 +69,8 @@ function channel(){
  const wash=document.createElement('canvas')
  wash.width=6;wash.height=10
  const w=wash.getContext('2d',{willReadFrequently:true})
- return {texture,paint(image,index,count){
+ return {texture,paint(image,frame,count){
+  const index=Math.max(0,frame)
   const width=image.naturalWidth/10,height=image.naturalHeight/8
   const x=index%10*width,y=Math.floor(index/10)*height
   w.drawImage(image,x,y,width,height,0,0,6,10)
@@ -89,7 +78,12 @@ function channel(){
   c.globalAlpha=.38;c.drawImage(wash,165,34,315,290);c.globalAlpha=1
   c.drawImage(image,x,y,width,height,241,34,162,288)
   rect('#9699bb',174,316,295,3)
-  const played=295*(index+1)/count
+  if(frame<0){
+   dot('#121320ce',322,174,25)
+   c.fillStyle='#fff'
+   c.beginPath();c.moveTo(316,162);c.lineTo(334,174);c.lineTo(316,186);c.fill()
+  }
+  const played=295*(frame+1)/count
   rect(violet,174,316,played,3);dot('#eff0ff',174+played,317,3.8)
   texture.needsUpdate=true
  }}
@@ -100,7 +94,7 @@ function channel(){
 export function watchChannel(panel,display){
  const app=G(panel,0,0,.05)
  app.name='studio-watch-channel';app.userData.live=true;app.visible=false
- let player,image,ready=false,part=0,previous=-1,start=null,attempt=-1
+ let player,image,ready=false,part=0,previous=null,start=null,attempt=-1
  function load(cycle){
   image=new Image()
   image.decoding='async';image.fetchPriority='low'
@@ -109,9 +103,9 @@ export function watchChannel(panel,display){
   image.src='melih-'+part+'.webp'
  }
  return (t,{cycle,remaining,u},drawing)=>{
-  const frames=lengths[part]
+  const frames=lengths[part],duration=frames/fps
   if(start===null){
-   if(!studio.facing||t<.25||attempt===cycle||remaining<frames/fps+1.6)return
+   if(!studio.facing||t<.25||attempt===cycle||remaining<breakLength(duration)+.75)return
    if(!image)load(cycle)
    if(!ready||drawing<4.8||u<1.32)return
    if(!player){
@@ -122,15 +116,15 @@ export function watchChannel(panel,display){
    start=t;attempt=cycle
   }
   const age=t-start
-  if(age>=frames/fps+2*change){
+  if(age>=breakLength(duration)){
    Object.assign(studio,idle)
    app.visible=false;display.visible=true
    part=(part+1)%lengths.length
-   start=null;image=null;ready=false;previous=-1
+   start=null;image=null;ready=false;previous=null
    return
   }
-  Object.assign(studio,listeningPose(age,frames))
-  const frame=Math.min(frames-1,Math.floor(Math.max(0,age-change)*fps))
+  Object.assign(studio,listeningPose(age,duration))
+  const frame=studio.play<0?-1:Math.min(frames-1,Math.floor(studio.play*fps))
   if(frame!==previous){player.paint(image,frame,frames);previous=frame}
   // The new app springs out of the lower left of the *same* display.
   app.position.set(-.34*(1-studio.open),.006-.22*(1-studio.open),.051)
@@ -168,14 +162,14 @@ export function earcupNotes(seat){
  group.name='artist-notes';group.userData.live=true;group.visible=false
  // Let each note float free of the nodding head after it leaves a cup.
  tick.push(()=>{
-  group.visible=studio.groove>0
+  group.visible=studio.notes
   if(!group.visible)return
   if(!group.children.length){
    group.add(note('#ffda71',true),note('#89edff',false),note('#ffa6d8',false),note('#ffda71',true))
   }
   group.children.forEach((sprite,i)=>{
-   const age=((studio.beats+4-i)%4)/1.78
-   sprite.visible=age<1
+   const age=((studio.beats-i)%4)/1.78
+   sprite.visible=studio.beats>=4+i&&age<1
    if(!sprite.visible)return
    const side=i%2?-1:1
    sprite.position.set(side*(.29+.022*age),.74+.37*age,.028-.044*age+.024*sin(age*6+i))

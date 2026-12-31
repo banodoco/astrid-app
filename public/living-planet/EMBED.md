@@ -42,7 +42,7 @@ Local deviations from upstream, all under `?embed`:
   so the planet is never cropped at any zoom level. The post shader also
   fades alpha at the canvas edges (`edgeFade` in `src/renderer.js`, widening
   only beyond the fit range) as a safety net for landmark-focus shifts.
-  Bump the `?v=29` asset version when files in this copy change.
+  Bump the `?v=30` asset version when files in this copy change.
 - `src/main.js`: the `K` compare shortcut is ignored in embed mode (the
   concept-art `references/` are not shipped in the embed copy).
 - The host seeds the local hour, orientation and twilight bounds together.
@@ -69,7 +69,7 @@ Local deviations from upstream, all under `?embed`:
   `banodoco.mp4`. No part of the automatic scene depends on the close-up.
 - Not shipped: `work/`, `docs/`, `references/`, `server.mjs`, `package.json`.
 
-All embed assets carry a `?v=29` cache-bust (stylesheet, pre-bundled entry and
+All embed assets carry a `?v=30` cache-bust (stylesheet, pre-bundled entry and
 an import map pinning the vendored three modules): bump the version whenever
 files in this copy change, or long-lived host tabs keep running the old build.
 

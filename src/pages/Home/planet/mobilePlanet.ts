@@ -1,4 +1,5 @@
 import { skyState } from '../publicAstridSkyRender';
+import { breakLength, listeningPose } from '../../../../public/living-planet/src/listeningTime.js';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
 import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './planetTime';
 
@@ -7,7 +8,7 @@ import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './
 // baked by scripts/astrid-landing/bake-mobile-planet.mjs. One draw call, no
 // iframe, float render targets, import map or in-browser mesh processing.
 const meshUrl = new URL('./mobile-planet.bin', import.meta.url).href;
-const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp`;
+const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp?v=2`;
 const vertexShader = `#version 300 es
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 groupAndSky;
@@ -250,11 +251,10 @@ export function initMobilePlanet(
     const playing = animateStudio && studio && scene.screenReady && revealed;
     if (playing) studioTime += dt;
     const age = Math.max(0, studioTime - 3.6) % 31;
-    const cell = age < 10.84 ? Math.round(age * 63 / 10.84) : 0;
-    const beat = age - .42;
-    const groove = Math.max(0, Math.min(1, beat / .66, (10 - beat) / .65));
-    const nod = groove * (.39 * Math.cos(beat * 4 * Math.PI) - .16);
-    const showNotes = !!playing && groove > 0;
+    const duration = breakLength(10);
+    const cell = age < duration ? Math.round(age * 63 / duration) : 0;
+    const { nod, notes: inRhythm } = listeningPose(age, 10);
+    const showNotes = !!playing && inRhythm;
     if (notes.hidden === showNotes) notes.hidden = !showNotes;
     // Changing either canvas dimension clears its backing store. Wait for
     // the GPU fence and resize on the very draw that replaces those pixels.

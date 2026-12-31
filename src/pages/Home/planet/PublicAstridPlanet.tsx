@@ -300,7 +300,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         <VisionDialog className="astrid-studio" identity="studio" title="A break with Melih"
           eyebrow="banodoco · #showcase" onClose={() => setWatching(false)}>
           <video controls playsInline muted autoPlay={!reduced}
-            poster={studioAssets + 'studio.webp'} src={studioAssets + 'banodoco.mp4'}
+            poster={studioAssets + 'studio.webp'} src={studioAssets + 'banodoco.mp4?v=2'}
             aria-label="The artist takes a break from ComfyUI to watch Melih’s neon drawings in banodoco, nodding along in headphones." />
         </VisionDialog>
       )}

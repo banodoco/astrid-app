@@ -39,7 +39,7 @@ function frameSrc({ hours, times }: PlanetTime): string {
   const hour = wrapHours(hours);
   const params = new URLSearchParams({ angle: String(planetAngle(hour)), zoom: planetCamera.zoom.toFixed(2), hour: String(hour) });
   for (const [key, value] of Object.entries(planetSun(times))) params.set(key, String(value));
-  return `living-planet/index.html?embed&${params}&v=29`;
+  return `living-planet/index.html?embed&${params}&v=30`;
 }
 
 export function initPlanetEngine(

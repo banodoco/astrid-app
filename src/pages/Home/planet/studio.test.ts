@@ -2,13 +2,29 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Group } from 'three';
 import { contacts } from '../../../../public/living-planet/src/gestures.js';
 import { studio, watchChannel } from '../../../../public/living-planet/src/listening.js';
+import { breakLength, listeningPose } from '../../../../public/living-planet/src/listeningTime.js';
 import { studioOnPlanet } from './planetTime';
 
 describe('the artist’s listening break', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    Object.assign(studio, { facing: true, open: 0, groove: 0, pulse: 0, sway: 0, beats: 0 });
+    Object.assign(studio, { facing: true, ...listeningPose(0, 0) });
+  });
+
+  it('lets the artist watch for a moment before building up to a full nod', () => {
+    const pose = (seconds: number) => listeningPose(.42 + 1 + seconds, 10);
+    expect(pose(-.99)).toMatchObject({ open: 1, groove: 0, notes: false });
+    expect(pose(0).press).toBeCloseTo(1);
+    expect(pose(.5).groove).toBeLessThan(.05);
+    expect(pose(1.9).notes).toBe(false);
+    expect(pose(2.1).notes).toBe(true);
+    expect(pose(1).groove).toBeLessThan(pose(2).groove);
+    expect(pose(2).groove).toBeLessThan(pose(3).groove);
+    expect(pose(3).groove).toBeLessThan(pose(4).groove);
+    expect(pose(4).groove).toBe(1);
+    expect(pose(10)).toMatchObject({ groove: 0, notes: false });
+    expect(breakLength(10)).toBeCloseTo(11.84);
   });
 
   it('switches apps without input, starting at frame zero after a slow decode', () => {
@@ -41,17 +57,22 @@ describe('the artist’s listening break', () => {
     images[0].onload();
     tick(6);
     expect(drawImage.mock.calls[0].slice(0, 5)).toEqual([images[0], 0, 0, 36, 64]);
-    tick(8);
-    expect(studio.groove).toBe(1);
+    tick(7.41);
+    expect(drawImage).toHaveBeenCalledTimes(3);
     expect(display.visible).toBe(false);
+    expect(studio.groove).toBe(0);
+    tick(7.43);
+    expect(drawImage).toHaveBeenCalledTimes(6);
+    tick(11.42);
+    expect(studio.groove).toBeCloseTo(1);
     const pulse = studio.pulse;
-    tick(8.25);
+    tick(11.67);
     expect(studio.pulse * pulse).toBeLessThan(0);
-    tick(17);
+    tick(17.9);
     expect(studio.groove).toBe(0);
     expect(display.visible).toBe(true);
     tick(18);
-    tick(33, 1, 2);
+    tick(33, 1, 11.7);
     expect(images).toHaveLength(1);
     tick(45, 2);
     expect(images[1].src).toBe('melih-1.webp');

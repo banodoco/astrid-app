@@ -130,11 +130,13 @@
   --astrid-selection: #ed6b23;
   --astrid-selection-ink: #1d1914;
   --astrid-selection-radius: 999px;
+  --astrid-switch-pad: 3px;
   --astrid-option-ink: var(--astrid-ink);
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   min-width: 176px;
-  padding: 3px;
+  padding: var(--astrid-switch-pad);
   border: 1px solid #c9c1b5;
   border-radius: 999px;
   background: var(--astrid-panel);
@@ -149,6 +151,7 @@
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 .astrid-audience-switch button[aria-pressed="true"] {
   background: var(--astrid-selection);
@@ -169,12 +172,14 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   letter-spacing: inherit;
   transition: color 160ms ease-out;
 }
-.astrid-audience-phrase:hover {
-  color: #ed6b23;
+@media (hover: hover) {
+  .astrid-audience-phrase:hover { color: #ed6b23; }
 }
+.astrid-audience-phrase:active { color: #ed6b23; }
 .astrid-audience-phrase:focus-visible { outline: 2px solid #ed6b23; outline-offset: 3px; }
 
 .astrid-landing-grid {
@@ -1507,32 +1512,43 @@
 ::view-transition-new(root) { animation-duration: 720ms; animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  /* Each button paints the part of the selection that passes over it.
-     Moving the same rounded window across both labels keeps the ink
-     and the fill together even when someone reverses halfway. */
-  .astrid-audience-switch button[aria-pressed] {
-    position: relative;
-    background: transparent;
-    color: var(--astrid-option-ink);
-    transition: none;
-  }
-  .astrid-audience-switch button::after {
-    content: attr(aria-label);
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    pointer-events: none;
-    background: var(--astrid-selection);
-    color: var(--astrid-selection-ink);
-    clip-path: inset(0 round var(--astrid-selection-radius));
-    transition: clip-path 400ms cubic-bezier(.4, 0, .2, 1);
-  }
-  .astrid-audience-switch [data-audience="app"][aria-pressed="false"]::after {
-    clip-path: inset(0 -100% 0 100% round var(--astrid-selection-radius));
-  }
-  .astrid-audience-switch [data-audience="agent"][aria-pressed="false"]::after {
-    clip-path: inset(0 100% 0 -100% round var(--astrid-selection-radius));
+  @supports (background-clip: text) or (-webkit-background-clip: text) {
+    /* One pill beneath two stationary labels. Keep the slide and ink in
+       the same paint pass so neither runs ahead on a busy frame. */
+    .astrid-audience-switch {
+      --astrid-switch-slide: 400ms cubic-bezier(.4, 0, .2, 1);
+      contain: layout;
+    }
+    .astrid-audience-switch::before {
+      content: '';
+      position: absolute;
+      inset: var(--astrid-switch-pad) auto var(--astrid-switch-pad) var(--astrid-switch-pad);
+      width: calc(50% - var(--astrid-switch-pad));
+      pointer-events: none;
+      background: var(--astrid-selection);
+      border-radius: var(--astrid-selection-radius);
+      transition: left var(--astrid-switch-slide);
+    }
+    .astrid-public-site[data-audience="agent"] .astrid-audience-switch::before {
+      left: 50%;
+    }
+    /* Move the ink boundary exactly one button width along with the pill.
+       The two halves meet at the seam even during a quick reversal. */
+    .astrid-audience-switch button[aria-pressed] {
+      position: relative;
+      appearance: none;
+      color: transparent;
+      background: linear-gradient(90deg, var(--astrid-option-ink) 50%, var(--astrid-selection-ink) 50%) 100% 0 / 200% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      transition: background-position var(--astrid-switch-slide);
+    }
+    .astrid-audience-switch button[data-audience="agent"] {
+      background-image: linear-gradient(90deg, var(--astrid-selection-ink) 50%, var(--astrid-option-ink) 50%);
+    }
+    .astrid-public-site[data-audience="agent"] .astrid-audience-switch button {
+      background-position: 0 0;
+    }
   }
 }
 .astrid-audience-switch button:focus-visible {

@@ -10,8 +10,10 @@ import {
   advanceTimelineDraftBaseAfterHeadAcknowledgement,
   clearTimelineDraft,
   clearTimelineDraftIfMatches,
+  createTimelineDraftRecord,
   loadTimelineDraft,
   reconcileTimelineDraftHeadMarker,
+  replaceTimelineDraftIfUnchanged,
   saveTimelineDraft,
   saveTimelineDraftIfOwner,
 } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
@@ -277,5 +279,31 @@ describe('timelineDraftIndexedDb — one-slot recovery draft (plan-v5 B9)', () =
 
     expect((await loadTimelineDraft('tl-a'))?.draft).toEqual({ config: { name: 'a' } });
     expect((await loadTimelineDraft('tl-b'))?.draft).toEqual({ config: { name: 'b' } });
+  });
+});
+
+describe('replaceTimelineDraftIfUnchanged', () => {
+  const pinned = { recoveryKey: 'replace', outboxOwnerId: 'outbox' };
+  const successor = createTimelineDraftRecord('replace', { config: 'retry' }, 1, { ...pinned, ownerId: 'retry' });
+
+  it('replaces exactly the expected record', async () => {
+    await saveTimelineDraft('replace', { config: 'offered' }, 1, { ...pinned, ownerId: 'offered' });
+    const offered = (await loadTimelineDraft('replace'))!;
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor)).toBe(true);
+    expect(await loadTimelineDraft('replace')).toEqual(successor);
+  });
+
+  it('leaves the slot alone when it holds another record of the same owners, is empty, or the caller is superseded', async () => {
+    await saveTimelineDraft('replace', { config: 'offered' }, 1, { ...pinned, ownerId: 'offered' });
+    const offered = (await loadTimelineDraft('replace'))!;
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor, () => false)).toBe(false);
+    expect(await loadTimelineDraft('replace')).toEqual(offered);
+    await saveTimelineDraft('replace', { config: 'newer' }, 1, { ...pinned, ownerId: 'offered' });
+    const newer = await loadTimelineDraft('replace');
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor)).toBe(false);
+    expect(await loadTimelineDraft('replace')).toEqual(newer);
+    await clearTimelineDraft('replace');
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor)).toBe(false);
+    expect(await loadTimelineDraft('replace')).toBeNull();
   });
 });

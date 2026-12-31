@@ -909,12 +909,12 @@ export function useTimelineSave(
       // The slot is shared and this read is not the read that produced the offer:
       // another tab (or a reload) can have replaced it in between, and that
       // replacement is somebody else's unsaved work. Only the draft this view
-      // offered — or a successor its own retry wrote under this session's owner —
-      // may be sent; anything else is refused with both drafts left untouched.
+      // offered — or the one this view itself wrote last — may be
+      // sent; anything else is refused with both drafts left untouched. Sharing
+      // this session's outbox owner is not proof: a later claim can record it too.
       const offered = offeredRecoverySnapshotRef.current;
       if (offered && !sameDraftRecord(record, offered)) {
-        const owner = localOwner.session?.getState().ownerId;
-        if (!owner || record.outboxOwnerId !== owner) {
+        if (!persistence.wroteRecoveryDraft(record)) {
           setRecoveryActionRefused(true);
           return;
         }
@@ -964,44 +964,30 @@ export function useTimelineSave(
         setRecoveryActionRefused(true);
         throw error;
       }
-      // Reload/Discard can finish while this async recovery build is running.
-      // Never let that stale candidate reach commitData afterward.
-      if (!isCurrentAction() || commit.editSeqRef.current !== editSeqAtStart) return;
-      if (canonicalReloadInProgressRef.current || persistence.isConflictExhaustedRef?.current) {
-        setRecoveryActionRefused(true);
-        return;
-      }
-      // Recovery Retry is a user-triggered whole-timeline replacement; recheck
-      // after the async build so a canonical-head transition cannot publish H0.
-      if (timelineEditability?.checkTimeline && !timelineEditability.checkTimeline().allowed) {
-        setRecoveryActionRefused(true);
-        return;
-      }
-      // The build awaited above: the slot can have been replaced meanwhile. Publish
-      // only the record this candidate was built from, and leave a replacement for
-      // the tab that owns it.
-      if (!sameDraftRecord(await loadTimelineDraft(recoveryKey).catch(() => undefined), record)) {
-        setRecoveryActionRefused(true);
-        return;
-      }
-      // That read awaited too, and it is the last step before this operation
-      // publishes: a Discard, a reload or a new edit during it supersedes the
-      // candidate as surely as one during the build.
-      if (!isCurrentAction() || commit.editSeqRef.current !== editSeqAtStart) return;
-      if (canonicalReloadInProgressRef.current || persistence.isConflictExhaustedRef?.current) {
-        setRecoveryActionRefused(true);
-        return;
-      }
-      if (timelineEditability?.checkTimeline && !timelineEditability.checkTimeline().allowed) {
-        setRecoveryActionRefused(true);
-        return;
-      }
+      // A Discard, a reload or a new edit during the build above or the write
+      // below supersedes this candidate, and it must never reach commitData.
+      // Retry is a whole-timeline replacement, so permission is asked again too:
+      // a canonical-head transition must not publish the old head's draft.
+      const isPublishable = () => isCurrentAction() && commit.editSeqRef.current === editSeqAtStart
+        && !canonicalReloadInProgressRef.current && !persistence.isConflictExhaustedRef?.current
+        && timelineEditability?.checkTimeline?.().allowed !== false;
       // Retry against the version captured with the draft. Using a newer
       // polled version here would turn a stale recovery into an unconditional
       // overwrite instead of an honest CAS conflict.
-      configVersionRef.current = record.baseVersion;
-      headRevisionRef.current = recoveredHead;
-      if (draft.bundle !== undefined) persistence.loadedBundleRef.current = draft.bundle;
+      const base = { version: record.baseVersion, head: recoveredHead,
+        bundle: draft.bundle === undefined ? persistence.loadedBundleRef.current : draft.bundle };
+      // The slot can have been replaced since it was read. One transaction checks that it still holds the record this
+      // candidate was built from and makes this view its owner; a replacement stays with the tab that wrote it, unsent.
+      const published = isPublishable()
+        ? await persistence.publishRecoveredDraft(record, recovered, base, isPublishable).catch(() => null) : null;
+      if (published) offeredRecoverySnapshotRef.current = published.record;
+      if (!published || !isPublishable()) {
+        if (isCurrentAction() && commit.editSeqRef.current === editSeqAtStart) setRecoveryActionRefused(true);
+        return;
+      }
+      configVersionRef.current = base.version;
+      headRevisionRef.current = base.head;
+      persistence.loadedBundleRef.current = base.bundle;
       // The recovered record is the previous session's payload. A new-session
       // edit made while recovery was pending is held separately by persistence
       // and will resume after this recovery save is acknowledged.
@@ -1010,11 +996,8 @@ export function useTimelineSave(
       // Keep the slot and visible recovery controls until a durable ACK. A 409
       // or transport failure must leave the recovered work retryable.
       setRecoveredAsDirty(true);
-      persistence.keepRefusedEditRef.current = true;
-      try {
-        commit.commitData(recovered, { save: true });
-        recoveryRetrySeqRef.current = commit.editSeqRef.current;
-      } finally { persistence.keepRefusedEditRef.current = false; }
+      persistence.commitRecoveredDraft(published, () => commit.commitData(recovered, { save: true }));
+      recoveryRetrySeqRef.current = commit.editSeqRef.current;
     } finally {
       recoveryRestoreInFlightRef.current = false;
     }

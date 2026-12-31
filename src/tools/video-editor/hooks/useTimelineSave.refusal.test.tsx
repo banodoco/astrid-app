@@ -29,22 +29,22 @@ vi.mock('@/shared/lib/media/videoMetadata.ts', () => ({
 }));
 
 const persistenceOverride = vi.hoisted(() => ({ status: null as null | 'retrying' }));
-// The last read a recovery retry makes is asynchronous; a test can hold it open and
-// act in the window it leaves, which is exactly where a Discard or an edit can land.
-const draftReads = vi.hoisted(() => ({ count: 0, gateAt: 0, gate: null as Promise<void> | null, gated: 0 }));
+// The write that publishes a recovery retry is asynchronous; a test can act just before it reaches storage or just
+// after it committed, which is exactly where another tab, a Discard or an edit can land.
+const draftWrites = vi.hoisted(() => ({ before: null as null | (() => Promise<void>), after: null as null | (() => Promise<void>) }));
 vi.mock('../data/timelineDraftIndexedDb', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../data/timelineDraftIndexedDb')>();
-  return { ...actual, loadTimelineDraft: async (...args: Parameters<typeof actual.loadTimelineDraft>) => {
-    const record = await actual.loadTimelineDraft(...args);
-    draftReads.count += 1;
-    // Held open after it read, so the caller's window between that read and the
-    // publish it guards is the window the test acts in.
-    if (draftReads.gateAt === draftReads.count && draftReads.gate) {
-      draftReads.gated += 1;
-      await draftReads.gate;
-    }
-    return record;
-  } };
+  const around = <Args extends unknown[], Result>(write: (...args: Args) => Promise<Result>) => async (...args: Args) => {
+    const { before, after } = draftWrites;
+    draftWrites.before = null;
+    draftWrites.after = null;
+    await before?.();
+    const result = await write(...args);
+    await after?.();
+    return result;
+  };
+  return { ...actual, saveTimelineDraft: around(actual.saveTimelineDraft),
+    replaceTimelineDraftIfUnchanged: around(actual.replaceTimelineDraftIfUnchanged) };
 });
 vi.mock('./useTimelinePersistence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useTimelinePersistence')>();
@@ -187,16 +187,14 @@ async function mountOfferedDraft(options: Parameters<typeof mount>[0] = {}) {
   return harness;
 }
 
-/** Hold the retry's last IndexedDB read open, so the test can act in the window it leaves. */
-function holdNextRecoveryRead() {
-  // The retry's own entry read is the next one; the read after it is the last one before it publishes.
-  draftReads.gateAt = draftReads.count + 2;
+/** Hold the retry's publishing write open just before it reaches storage, or just after it committed. */
+function holdRecoveryWrite(when: 'before' | 'after') {
   let release!: () => void;
-  draftReads.gate = new Promise<void>((resolve) => { release = resolve; });
-  return async () => {
-    await vi.waitFor(() => expect(draftReads.gated).toBe(1));
-    return release;
-  };
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const reached = new Promise<void>((resolve) => {
+    draftWrites[when] = () => { resolve(); return gate; };
+  });
+  return { reached, release };
 }
 
 async function author(harness: Harness, edit: (config: TimelineConfig) => TimelineConfig, gestureBasis?: NonNullable<Parameters<Harness['hook']['result']['current']['commitData']>[1]>['gestureBasis']) {
@@ -211,10 +209,8 @@ describe('useTimelineSave refused authoring edits', () => {
   beforeEach(() => {
     resetFakeIndexedDB();
     vi.stubGlobal('indexedDB', createFakeIndexedDB());
-    draftReads.count = 0;
-    draftReads.gateAt = 0;
-    draftReads.gate = null;
-    draftReads.gated = 0;
+    draftWrites.before = null;
+    draftWrites.after = null;
     descriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
     Object.defineProperty(navigator, 'locks', { configurable: true, value: {
       request: async (name: string, _options: unknown, work: (lock: object | null) => Promise<unknown>) => {
@@ -676,12 +672,12 @@ describe('useTimelineSave refused authoring edits', () => {
     } finally { harness.hook.unmount(); }
   });
 
-  it('starts no recovery after an edit that lands while the last recovery read is in flight', async () => {
+  it.each(['before', 'after'] as const)('starts no recovery after an edit that lands %s the write that publishes it', async (when) => {
     const harness = await mountOfferedDraft();
     try {
-      const waitForGate = holdNextRecoveryRead();
+      const { reached, release } = holdRecoveryWrite(when);
       const retry = harness.hook.result.current.retryRecoveredDraft();
-      const release = await waitForGate();
+      await reached;
       // A newer edit, made after the retry read its draft: it must not be overtaken.
       await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'edited.mp4', fps: 24 } }));
       release();
@@ -695,12 +691,12 @@ describe('useTimelineSave refused authoring edits', () => {
     } finally { harness.hook.unmount(); }
   });
 
-  it('starts no recovery after a Discard that lands while the last recovery read is in flight', async () => {
+  it.each(['before', 'after'] as const)('starts no recovery after a Discard that lands %s the write that publishes it', async (when) => {
     const harness = await mountOfferedDraft({ canonicalReload: true });
     try {
-      const waitForGate = holdNextRecoveryRead();
+      const { reached, release } = holdRecoveryWrite(when);
       const retry = harness.hook.result.current.retryRecoveredDraft();
-      const release = await waitForGate();
+      await reached;
       const discarding = harness.hook.result.current.discardRecoveredDraft();
       release();
       await act(async () => { await Promise.all([retry, discarding.catch(() => {})]); });
@@ -709,6 +705,32 @@ describe('useTimelineSave refused authoring edits', () => {
       // The discarded payload is not adopted back over the reloaded timeline.
       expect(harness.hook.result.current.dataRef.current?.config.output.file).not.toBe('recovered.mp4');
       await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+    } finally { harness.hook.unmount(); }
+  });
+
+  it.each([
+    ['another tab', () => ({ ownerId: 'other-tab', draftIdentity: 'other-identity', outboxOwnerId: 'other-outbox' })],
+    ['a newer claim of the same outbox', (outboxOwnerId: string) => ({ ownerId: 'newer-claim', draftIdentity: 'newer-identity', outboxOwnerId })],
+  ])('neither overwrites nor sends anything when %s replaces the slot after the retry last read it', async (_name, writer) => {
+    const harness = await mountOfferedDraft();
+    try {
+      const offered = (await loadTimelineDraft(TIMELINE))!;
+      const theirs = { ...writer(harness.hook.result.current.localSaveState!.ownerId!),
+        baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE, baseHeadPublicationId: 'p0' };
+      const config = { ...offered.draft.config as TimelineConfig, output: { ...(offered.draft.config as TimelineConfig).output, file: 'theirs.mp4' } };
+      // The retry has read, built and checked everything; only its own write is left.
+      draftWrites.before = () => saveTimelineDraft(TIMELINE, { ...offered.draft, config }, 1, theirs);
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      const kept = await loadTimelineDraft(TIMELINE);
+      expect(kept).toMatchObject({ ...theirs, draft: { config: { output: { file: 'theirs.mp4' } } } });
+      // Asking again does not adopt it either: sharing the outbox does not make it this view's draft.
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toEqual(kept);
+      expect(harness.hook.result.current.dataRef.current?.config.output.file).toBe(harness.data.config.output.file);
+      expect(harness.hook.result.current.recoveryDraft).not.toBeNull();
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
     } finally { harness.hook.unmount(); }
   });
 

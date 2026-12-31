@@ -1142,11 +1142,14 @@ const DEATH_BUDGET_MS = 10_000;
  * disk, SIGKILL the whole browser while it records, start a browser on the same
  * profile, and read what the engine recovered.
  */
-async function crashOnce(capture, device, read, report) {
+async function crashOnce(capture, killAtS, device, read, report) {
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), `capture-proof-crash-${capture}-`));
-  const name = `crash-${capture}`;
-  const result = { capture, profileDir };
-  report[capture] = result;
+  // Where in the take the browser is killed decides where the saved bytes are cut.
+  const tag = `${capture} killed at ${killAtS}s`;
+  const key = `${capture}-${killAtS}`;
+  const name = `crash-${key}`;
+  const result = { capture, killAtS, profileDir };
+  report[key] = result;
   const sessions = [];
   try {
     // ---- the first browser: a take in progress
@@ -1154,7 +1157,7 @@ async function crashOnce(capture, device, read, report) {
     sessions.push(first);
     result.version = first.version;
     const attached = await call(first.page, 'engine.attach');
-    check(`the pack commit under test has the engine (${capture} crash)`, attached.present === true, JSON.stringify(attached.at));
+    check(`the pack commit under test has the engine (${tag})`, attached.present === true, JSON.stringify(attached.at));
     if (attached.present !== true) return;
     await call(first.page, 'engine.scope', ENGINE_SCOPE);
 
@@ -1163,12 +1166,12 @@ async function crashOnce(capture, device, read, report) {
     const startedAt = Date.now();
     const recording = await call(first.page, 'engine.snapshot');
     const id = recording?.take?.id ?? null;
-    check(`the engine is recording a ${capture} take (${capture} crash)`, id !== null && recording.phase === 'recording', JSON.stringify({ phase: recording?.phase, take: id, problem: recording?.problem }));
+    check(`the engine is recording a ${capture} take (${tag})`, id !== null && recording.phase === 'recording', JSON.stringify({ phase: recording?.phase, take: id, problem: recording?.problem }));
     if (id === null) return;
     result.takeId = id;
 
     // Poll the page near the end, as a second opinion on what had been saved.
-    await wait(Math.max(0, startedAt + 14_000 - Date.now()));
+    await wait(Math.max(0, startedAt + (killAtS - 1) * 1000 - Date.now()));
     const polled = await call(first.page, 'engine.snapshot');
     const polledAtS = (Date.now() - startedAt) / 1000;
     result.polledBeforeKill = {
@@ -1177,7 +1180,7 @@ async function crashOnce(capture, device, read, report) {
       piecesSaved: polled?.take?.piecesSaved ?? null,
       bytesSaved: polled?.take?.bytesSaved ?? null,
     };
-    await wait(Math.max(0, startedAt + 15_000 - Date.now()));
+    await wait(Math.max(0, startedAt + killAtS * 1000 - Date.now()));
 
     // ---- the kill: every process of the browser, at once, nothing flushed
     const killed = killBrowser(profileDir);
@@ -1199,7 +1202,7 @@ async function crashOnce(capture, device, read, report) {
     } while (Date.now() < deadline);
     result.alive = left;
     check(
-      `the browser really died: no process of it is left (${capture} crash)`,
+      `the browser really died: no process of it is left (${tag})`,
       killed.signalled.some((one) => one.status === 0) && left.length === 0,
       // A child that went with its parent before its own signal arrived answers `kill` with 1: it is gone, which is the point.
       `${killed.pids.length} processes found, ${killed.signalled.filter((one) => one.status === 0).length} signalled, still alive: ${JSON.stringify(left)}`,
@@ -1212,7 +1215,7 @@ async function crashOnce(capture, device, read, report) {
     const second = await openProfile(profileDir, device, `${capture} 2`);
     sessions.push(second);
     const reattached = await call(second.page, 'engine.attach');
-    check(`the pack commit under test has the engine after the restart (${capture} crash)`, reattached.present === true, JSON.stringify(reattached.at));
+    check(`the pack commit under test has the engine after the restart (${tag})`, reattached.present === true, JSON.stringify(reattached.at));
     await call(second.page, 'engine.scope', ENGINE_SCOPE);
     const snapshot = await call(second.page, 'engine.snapshot');
     const entry = (snapshot?.recovered ?? []).find((one) => one.id === id) ?? null;
@@ -1232,20 +1235,20 @@ async function crashOnce(capture, device, read, report) {
         `${JSON.stringify(kept?.pieces)} pieces, duration ${durationS}s, recorded ${result.recordedBeforeKillS}s, measured loss ${result.lossS}s ` +
         `(${result.lossFromStartCallS}s counting from the start call)\n`,
     );
-    check(`the interrupted ${capture} take is kept, not thrown away (${capture} crash)`, kept !== null && entry !== null && entry.take !== null, JSON.stringify({ kept: kept?.id ?? null, engineSaid: entry }));
+    check(`the interrupted ${capture} take is kept, not thrown away (${tag})`, kept !== null && entry !== null && entry.take !== null, JSON.stringify({ kept: kept?.id ?? null, engineSaid: entry }));
     check(
-      `the interrupted ${capture} take is recovered as partial with the pack's reason (${capture} crash)`,
+      `the interrupted ${capture} take is recovered as partial with the pack's reason (${tag})`,
       kept?.state === 'partial' && kept?.partial_reason === INTERRUPTED_REASON,
       JSON.stringify({ state: kept?.state, reason: kept?.partial_reason }),
     );
     check(
-      `the recovered ${capture} take is at most ${LIMITS.crashLossS} seconds shorter than what was recorded (${capture} crash)`,
+      `the recovered ${capture} take is at most ${LIMITS.crashLossS} seconds shorter than what was recorded (${tag})`,
       durationS !== null && result.lossS <= LIMITS.crashLossS,
       `recorded ${result.recordedBeforeKillS}s before the kill, recovered ${durationS}s: lost ${result.lossS}s`,
       `≤ ${LIMITS.crashLossS} s`,
     );
     check(
-      `the recovered ${capture} duration is no longer than the time that was recorded (${capture} crash)`,
+      `the recovered ${capture} duration is no longer than the time that was recorded (${tag})`,
       durationS !== null && result.lossS >= -1,
       `recorded ${result.recordedBeforeKillS}s, recovered ${durationS}s (a measurement that disagrees with itself is not a proof)`,
       '≥ −1 s',
@@ -1289,31 +1292,31 @@ async function crashOnce(capture, device, read, report) {
         `${capture === 'camera' ? `, last picture at ${result.file.lastFrameAtS}s, frame ${result.file.picture.first}..${result.file.picture.last}, ${result.file.picture.dropped} dropped` : ''}\n`,
     );
     check(
-      `the recovered ${capture} file decodes from start to end with no error (${capture} crash)`,
+      `the recovered ${capture} file decodes from start to end with no error (${tag})`,
       decoded.exitCode === 0 && decoded.errors === '' && decoded.ended && decoded.seconds !== null,
       `ffmpeg exit ${decoded.exitCode}, ${JSON.stringify(decoded.errors.slice(0, 300))}, decoded ${decoded.seconds}s`,
     );
     check(
-      `the full decode ends where the file says it ends (${capture} crash)`,
+      `the full decode ends where the file says it ends (${tag})`,
       decoded.seconds !== null && fileSeconds !== null && Math.abs(decoded.seconds - fileSeconds) <= LIMITS.decodeEndS,
       `decoded ${decoded.seconds}s, ffprobe reads ${fileSeconds}s`,
       `${LIMITS.decodeEndS} s`,
     );
     check(
-      `the file's length is the length the take states (${capture} crash)`,
+      `the file's length is the length the take states (${tag})`,
       fileSeconds !== null && Math.abs(fileSeconds - durationS) <= LIMITS.lengthFrames * FRAME_S,
       `take says ${durationS}s, ffprobe reads ${fileSeconds}s`,
       `${LIMITS.lengthFrames} frame`,
     );
     if (capture === 'camera') {
       check(
-        'the recovered camera file has picture and sound to its last second (camera crash)',
+        `the recovered camera file has picture and sound to its last second (${tag})`,
         analysis.video.count > 0 && result.file.lastFrameAtS >= durationS - LIMITS.decodeEndS && analysis.audio.count > 0,
         `${analysis.video.count} frames, the last at ${result.file.lastFrameAtS}s of ${durationS}s, ${analysis.audio.count} clicks heard`,
       );
     } else {
       check(
-        'the recovered voice file is a WAV that carries the clicking sound (voice crash)',
+        `the recovered voice file is a WAV that carries the clicking sound (${tag})`,
         String(analysis.probe.format.name).includes('wav') && analysis.probe.audio !== null && analysis.audio.count > 0,
         `${analysis.probe.format.name}, ${analysis.audio.count} clicks heard`,
       );
@@ -1321,7 +1324,7 @@ async function crashOnce(capture, device, read, report) {
     const transactions = await transactionsSeen(second.page);
     result.transactionsAfterRestart = transactions;
     check(
-      `every read-write transaction of the recovery was strict (${capture} crash)`,
+      `every read-write transaction of the recovery was strict (${tag})`,
       transactions !== null && transactions.readwrite > 0 && transactions.strict === transactions.readwrite,
       JSON.stringify(transactions),
     );
@@ -1336,21 +1339,30 @@ async function crashOnce(capture, device, read, report) {
   }
 }
 
-/** A camera take and a voice take, each crashed for real and recovered on a new browser. */
+/**
+ * Where the browser is killed, in seconds into the take. None is a whole second,
+ * so the cut falls at different places inside a piece, and inside the file's
+ * clusters and blocks.
+ */
+const KILLS = { camera: [15.0, 11.4, 18.7], voice: [15.0, 12.6] };
+
+/** Camera takes and voice takes, each crashed for real and recovered on a new browser. */
 async function jobCrash(report, manifest) {
   report.crash = {};
   let version = null;
-  for (const capture of ['camera', 'voice']) {
-    await crashOnce(capture, manifest.long, manifest.long.read, report.crash);
-    version = report.crash[capture]?.version ?? version;
+  for (const [capture, moments] of Object.entries(KILLS)) {
+    for (const killAtS of moments) {
+      await crashOnce(capture, killAtS, manifest.long, manifest.long.read, report.crash);
+      version = report.crash[`${capture}-${killAtS}`]?.version ?? version;
+    }
   }
-  const rows = ['camera', 'voice'].map((capture) => report.crash[capture]);
+  const rows = Object.values(report.crash);
   process.stdout.write(
     '\n  crash numbers:\n' +
       rows
         .map(
           (row) =>
-            `    ${row?.capture}: recorded ${row?.recordedBeforeKillS}s before the kill, recovered ${JSON.stringify(row?.recovered?.state)} ` +
+            `    ${row?.capture} killed at ${row?.killAtS}s: recorded ${row?.recordedBeforeKillS}s before the kill, recovered ${JSON.stringify(row?.recovered?.state)} ` +
             `${row?.recovered?.durationS}s, loss ${row?.lossS}s, decode ${row?.file?.decode?.exitCode === 0 && row?.file?.decode?.errors === '' ? `clean to ${row.file.decode.seconds}s` : 'FAILED'}\n`,
         )
         .join(''),

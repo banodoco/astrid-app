@@ -23,8 +23,8 @@ export const TH5_CANDIDATE = {
   repository: 'banodoco/astrid-app',
   branch: 'release/19/plan-145',
   installedBuild: {
-    astridCommit: '76983373b326ffb92d68819064c598b7dd8dd5fc',
-    astridTree: 'afa5b96627a929bb59820e7960fe6c6913ed0159',
+    astridCommit: '4a98b758c52f51c25f8844791f549d79027ad59c',
+    astridTree: '64c5426647f18023407b00cc32eb697987f4f670',
     packId: 'threejs_worlds',
     packRoot: 'astrid/packs/threejs_worlds/ui',
     editorExtensionId: 'haus.astrid.threejs-live-editor',

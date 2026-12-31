@@ -409,8 +409,8 @@ describe('V009 public host behavior qualification', () => {
     );
 
     expect(installedRenderingTextCard).toBeDefined();
-    expect(installedLocalTextCard).toBeDefined();
-    expect(installedLocalTextCard).not.toBe(installedRenderingTextCard);
+    // The Agent retired the local-pack text-card; the rendering owner is the only one.
+    expect(installedLocalTextCard).toBeUndefined();
     expect(INSTALLED_ASTRID_ELEMENT_HOST.resolveComponent('text-card', 'effect'))
       .toBe(installedRenderingTextCard);
 

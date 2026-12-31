@@ -1322,50 +1322,55 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   }, [pixelsPerSecond, startLeft]);
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
-    if (retimeOffer) setRetimeOffer(undefined);
-    setHoveredShotGroupKey(null);
     const nextMetrics = {
       scrollLeft: event.currentTarget.scrollLeft,
       scrollTop: event.currentTarget.scrollTop,
     };
     const viewportWidth = event.currentTarget.clientWidth;
+    const viewportHeight = event.currentTarget.clientHeight;
     const previousScrollLeft = latestScrollMetricsRef.current.scrollLeft;
     latestScrollMetricsRef.current = { ...nextMetrics, viewportWidth };
     // Scroll is a continuous browser event, but the native scroll position can
     // paint before a concurrent React update. Commit the virtual-window
     // coordinates synchronously so a stale window cannot produce a blank
     // frame. The lane itself retains directional runway for the next frame.
+    // Everything this one event feeds — the virtual window, the overlay
+    // viewport and this surface's own view — is published inside that same
+    // flush, so a scroll is one React commit instead of one for the window and
+    // another for the stores that read it.
     flushSync(() => {
+      if (retimeOffer) setRetimeOffer(undefined);
+      setHoveredShotGroupKey(null);
       setScrollLeft(nextMetrics.scrollLeft);
       setScrollTop(nextMetrics.scrollTop);
       setViewportWidth(viewportWidth);
       if (nextMetrics.scrollLeft !== previousScrollLeft) {
         setScrollDirection(nextMetrics.scrollLeft < previousScrollLeft ? 'backward' : 'forward');
       }
-    });
-    overlayStores.viewport.update({
-      ...nextMetrics,
-      viewportWidth: event.currentTarget.clientWidth,
-      viewportHeight: event.currentTarget.clientHeight,
-      totalWidth,
-      totalHeight: scrollContentHeight,
-    });
-    overlayStores.frameTime.publish({
-      timestamp: typeof performance === 'undefined' ? Date.now() : performance.now(),
-      ...nextMetrics,
-    });
-    // Keep this surface's own viewport entry live on scroll (the layout effect
-    // only publishes initial/zoom layout).
-    runtime?.timelineViewStore?.publishSurface(panelId, {
-      viewport: {
+      overlayStores.viewport.update({
         ...nextMetrics,
-        viewportWidth: event.currentTarget.clientWidth,
-        viewportHeight: event.currentTarget.clientHeight,
+        viewportWidth,
+        viewportHeight,
         totalWidth,
         totalHeight: scrollContentHeight,
-      },
+      });
+      overlayStores.frameTime.publish({
+        timestamp: typeof performance === 'undefined' ? Date.now() : performance.now(),
+        ...nextMetrics,
+      });
+      // Keep this surface's own viewport entry live on scroll (the layout effect
+      // only publishes initial/zoom layout).
+      runtime?.timelineViewStore?.publishSurface(panelId, {
+        viewport: {
+          ...nextMetrics,
+          viewportWidth,
+          viewportHeight,
+          totalWidth,
+          totalHeight: scrollContentHeight,
+        },
+      });
+      syncCursor();
     });
-    syncCursor();
   };
 
   return (

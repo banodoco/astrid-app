@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { FC } from 'react';
 import {
   collectBuiltInKnownIds,
@@ -36,6 +38,14 @@ import {
   TH1_FRAME_TIMES,
   TH1_PYTHON_OVERLAY_INPUTS,
 } from '@/tools/video-editor/compositions/fixtures/deliveryReference.ts';
+import {
+  TH5_CANDIDATE,
+  TH5_EXPORT,
+  TH5_GUIDE,
+  TH5_MANUAL_PREVIEW,
+  TH5_PACK_ONLY_ADDITION,
+  TH5_RECEIPT,
+} from '@/tools/video-editor/runtime/installedDemoRecord.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2968,6 +2978,106 @@ describe('scanExportConfig — delivery export without a preview', () => {
     expect(result.blockers).toEqual([]);
     expect(result.unknownClipTypes).toEqual([]);
     // The planner agrees: both delivery routes are open, so export never rides the preview.
+    const planned = planRender({ diagnostics: [...result.findings, ...result.blockers] });
+    expect(planned.canBrowserExport).toBe(true);
+    expect(planned.canWorkerExport).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Installed demo record (TH-5)
+// ---------------------------------------------------------------------------
+
+describe('TH-5 installed demo record — pack-only addition and delivery export', () => {
+  const repoRoot = resolve(import.meta.dirname, '..', '..', '..', '..');
+  const readRepoJson = (relative: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(resolve(repoRoot, relative), 'utf8')) as Record<string, unknown>;
+
+  // The pinned candidate's film: the saved world on its own track, the title, and the Python overlay
+  // at TH-1's placement and colour. The world is admitted by its published pack ref, so the pack-only
+  // addition is the whole of what the export needs; the preview copy is derived output and is absent.
+  const deliveryConfig = (): ResolvedTimelineConfig => ({
+    output: { resolution: TH5_EXPORT.resolution, fps: TH5_MANUAL_PREVIEW.delivery.fps, file: 'film.mp4' },
+    tracks: [
+      { id: 'worlds', kind: 'visual', label: 'Worlds' },
+      { id: 'titles', kind: 'visual', label: 'Titles' },
+      { id: TH1_PYTHON_OVERLAY_INPUTS.track, kind: 'visual', label: 'Overlay' },
+    ],
+    clips: [
+      makeClip('world', {
+        track: 'worlds', clipType: 'haus.astrid.liveScene', at: 0,
+        elementRef: {
+          id: 'world', kind: 'effect',
+          packId: TH5_CANDIDATE.installedBuild.packId, revision: 'v1',
+        },
+      }),
+      makeClip('title', {
+        track: 'titles', clipType: 'text', at: 0, hold: TH1_CAMERA.end_frame - TH1_CAMERA.start_frame,
+      }),
+      makeClip(TH1_PYTHON_OVERLAY_INPUTS.id, {
+        track: TH1_PYTHON_OVERLAY_INPUTS.track, clipType: 'am-callout',
+        at: TH1_PYTHON_OVERLAY_INPUTS.at, hold: TH1_PYTHON_OVERLAY_INPUTS.hold,
+        params: { ...TH1_PYTHON_OVERLAY_INPUTS.params },
+      }),
+    ],
+    registry: {},
+    app: { canonicalComposition: { projectId: 'project', headRevisionId: 'revision-1' } },
+  });
+
+  it('pins one candidate whose installed build identity is the vendored pack', () => {
+    const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance);
+    expect(TH5_CANDIDATE.repository).toBe('banodoco/astrid-app');
+    expect(TH5_CANDIDATE.branch).toBe('release/19/plan-145');
+    expect(TH5_CANDIDATE.installedBuild.astridCommit).toBe(provenance.astrid_commit);
+    expect(TH5_CANDIDATE.installedBuild.astridTree).toBe(provenance.astrid_tree);
+    expect(TH5_RECEIPT.provenance).toBe(TH5_PACK_ONLY_ADDITION.provenance);
+    // The receipt names the focused proof, and each selector is a file this repo holds.
+    expect(TH5_RECEIPT.proof).toEqual([
+      'src/tools/video-editor/runtime/exportGuard.test.ts',
+      'src/tools/video-editor/components/PreviewPanel/previewRevision.test.ts',
+    ]);
+    expect(TH5_RECEIPT.proof.every(file => existsSync(resolve(repoRoot, file)))).toBe(true);
+    expect(TH5_GUIDE).toBe('astrid/packs/rendering/docs/references/worlds-authoring.md');
+  });
+
+  it('records the pack-only addition: declared vendor files, generated catalog, no handwritten host edit', () => {
+    const declared = readRepoJson(TH5_PACK_ONLY_ADDITION.declaredFiles) as {
+      directories: { path: string }[];
+    };
+    expect(declared.directories.map(entry => entry.path)).toContain(TH5_CANDIDATE.installedBuild.packRoot);
+
+    // Every vendored pack file sits under the declared pack root, so the addition is the pack alone.
+    const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance) as { files: Record<string, string> };
+    const packFiles = Object.keys(provenance.files).filter(file => file.startsWith('astrid/packs/threejs_worlds/'));
+    expect(packFiles.length).toBeGreaterThan(0);
+    expect(packFiles.every(file => file.startsWith(`${TH5_CANDIDATE.installedBuild.packRoot}/`))).toBe(true);
+
+    // The host reads the pack through the generated catalog entry, never through a handwritten edit.
+    const catalog = readFileSync(resolve(repoRoot, TH5_PACK_ONLY_ADDITION.catalog), 'utf8');
+    expect(catalog).toContain('DO NOT EDIT — generated');
+    expect(catalog).toContain(`packId: '${TH5_CANDIDATE.installedBuild.packId}'`);
+    expect(catalog).toContain(`entryPath: '${TH5_CANDIDATE.installedBuild.catalogEntryPath}'`);
+    expect(TH5_PACK_ONLY_ADDITION.handwrittenHostEdits).toEqual([]);
+  });
+
+  it('admits the pinned candidate\'s delivery export with no preview copy', () => {
+    const result = scanExportConfig(
+      deliveryConfig(),
+      collectBuiltInKnownIds(),
+      collectExtensionDeclaredIds([]),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { managedRuntimeAdmission: { projectId: 'project', timelineId: 'timeline' } },
+    );
+
+    // The published pack ref is admitted and no preview copy exists anywhere in the resolved config.
+    expect(result.hasBlockingErrors).toBe(false);
+    expect(result.blockers).toEqual([]);
+    expect(result.unknownClipTypes).toEqual([]);
+    expect(TH5_EXPORT.ridesPreview).toBe(false);
     const planned = planRender({ diagnostics: [...result.findings, ...result.blockers] });
     expect(planned.canBrowserExport).toBe(true);
     expect(planned.canWorkerExport).toBe(true);

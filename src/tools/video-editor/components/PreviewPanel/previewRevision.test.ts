@@ -11,6 +11,14 @@ import type { ClipTypeRegistryRecord } from '../../clip-types/ClipTypeRegistry.t
 import type { ClipCopyClient, ClipCopyResult } from '../../lib/clipCopyClient.ts';
 import type { ResolvedTimelineConfig } from '../../types/index.ts';
 import { clipCopyFixtureResult as result } from '../../compositions/fixtures/clipCopy.ts';
+import {
+  TH5_AUTO,
+  TH5_CANDIDATE,
+  TH5_DEMO,
+  TH5_EXPORT,
+  TH5_INVENTORY_STATES,
+  TH5_MANUAL_PREVIEW,
+} from '../../runtime/installedDemoRecord.ts';
 
 const state = vi.hoisted(() => ({ records: [] as ClipTypeRegistryRecord[] }));
 vi.mock('remotion', async importOriginal => ({
@@ -99,5 +107,80 @@ describe('in-flight removal of a preview producer on one unchanged revision', ()
     expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy.webm');
     expect(fake.lookup).toHaveBeenCalledTimes(2);
     expect(fake.render).not.toHaveBeenCalled();
+  });
+});
+
+// TH-5: the installed demo record pins one candidate and repeats the manual preview and the four
+// inventory states on it. The record is the single copy both focused proof files read.
+describe('TH-5 installed demo record — manual preview and inventory states', () => {
+  const ref = {
+    id: 'python-card', kind: 'effect' as const,
+    packId: TH5_CANDIDATE.installedBuild.packId, revision: 'v1',
+  };
+  const host = (preview: (typeof TH5_INVENTORY_STATES)[number]['preview']): AstridElementHost => ({
+    descriptors: [{ ...ref, componentPath: 'component.py', renderability: { preview } }],
+    sequenceRegistry: {}, describeClipCapability: () => undefined, resolveSequenceClipEntry: () => undefined,
+    resolveComponent: () => preview === 'supported'
+      ? () => createElement('div', { 'data-testid': 'live-element' }, 'Live world') : undefined,
+  });
+  const timeline: ResolvedTimelineConfig = {
+    output: { resolution: TH5_EXPORT.resolution, fps: TH5_MANUAL_PREVIEW.delivery.fps, file: 'film.mp4' },
+    registry: {}, tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }],
+    clips: [{ id: 'clip', track: 'V1', clipType: 'python-card', at: 0, hold: 5, from: 3, speed: 2, elementRef: ref, params: {} }],
+    app: { canonicalComposition: { projectId: 'project', parentDocumentId: 'timeline', headRevisionId: 'revision-1' } },
+  };
+  const tree = (fake: ClipCopyClient, elementHost: AstridElementHost) => {
+    const runtime = { project: { projectId: 'project' }, shots: {}, provider: { persistenceEnabled: true }, timelineId: 'timeline',
+      astridElementHost: elementHost } as VideoEditorRuntimeContextValue;
+    return createElement(VideoEditorRuntimeContext.Provider, { value: runtime },
+      createElement(ClipCopyClientContext.Provider, { value: fake },
+        createElement(TimelineRenderer, { config: timeline, astridElementHost: elementHost })));
+  };
+  const client = () => ({
+    lookup: vi.fn<ClipCopyClient['lookup']>().mockResolvedValue(result()),
+    render: vi.fn<ClipCopyClient['render']>().mockResolvedValue(result()),
+    objectUrl: (id: string) => `/objects/${id}`,
+  });
+
+  it('pins one candidate and one preview quality over the delivery canvas', () => {
+    expect(TH5_CANDIDATE.branch).toBe('release/19/plan-145');
+    expect(TH5_MANUAL_PREVIEW.quality).toBe('preview');
+    expect(TH5_MANUAL_PREVIEW.canvas.width * 2).toBe(TH5_MANUAL_PREVIEW.delivery.width);
+    expect(TH5_MANUAL_PREVIEW.canvas.height * 2).toBe(TH5_MANUAL_PREVIEW.delivery.height);
+    // The demo's manual-preview step is the one this file exercises, and the automatic path is
+    // recorded as unverified rather than claimed.
+    expect(TH5_DEMO.steps).toContain('render the Python overlay clip as a manual preview');
+    expect(TH5_AUTO.status).toBe('unverified');
+  });
+
+  it.each(TH5_INVENTORY_STATES.map(state => [state.preview, state.owner, state.admitsJob] as const))(
+    'selects one owner and its controls for the %s inventory state',
+    async (preview, owner, admitsJob) => {
+      const fake = client();
+      render(tree(fake, host(preview)));
+      expect(await screen.findByTestId(owner)).toBeInTheDocument();
+      for (const other of ['live-element', 'rendered-clip', 'generated-module-placeholder']) {
+        if (other !== owner) expect(screen.queryByTestId(other)).not.toBeInTheDocument();
+      }
+      if (admitsJob) {
+        expect(fake.lookup).toHaveBeenCalledTimes(TH5_MANUAL_PREVIEW.copyJobs);
+        expect(fake.lookup.mock.calls[0][0]).toEqual({
+          project: 'project', revision: 'revision-1', clip: 'clip', quality: TH5_MANUAL_PREVIEW.quality,
+        });
+        expect(fake.render).toHaveBeenCalledTimes(TH5_MANUAL_PREVIEW.filmJobs);
+      } else {
+        expect(fake.lookup).not.toHaveBeenCalled();
+        expect(fake.render).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('opens one lower-resolution copy job for the manual preview and never a film job', async () => {
+    const fake = client();
+    render(tree(fake, host('rendered')));
+    expect(await screen.findByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy.webm');
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(fake.lookup).toHaveBeenCalledTimes(TH5_MANUAL_PREVIEW.copyJobs);
+    expect(fake.render).toHaveBeenCalledTimes(TH5_MANUAL_PREVIEW.filmJobs);
   });
 });

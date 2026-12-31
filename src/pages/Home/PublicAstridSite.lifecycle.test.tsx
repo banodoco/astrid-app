@@ -113,8 +113,8 @@ async function mountedHome() {
     await act(async () => { await Promise.resolve(); });
     expect(screen.getByTestId('editor')).toBeInTheDocument();
   });
-  // The bounded third-party readiness fallback is deliberately preserved.
-  await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
+  // Reach both the editor readiness fallback and the end of the opening sky lift.
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_700); });
   await paint();
   await paint();
   return view;

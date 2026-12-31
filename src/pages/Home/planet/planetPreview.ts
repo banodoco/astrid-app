@@ -99,7 +99,7 @@ export const previewSteps = 18;
 // The wait has no deadline. Once a sharp frame is available, both the
 // spatial refinement and the blend advance on one visible, bounded clock.
 export function previewProgress(progress: number, elapsed: number) {
-  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / 600);
+  return Math.min(1, progress + Math.max(0, Math.min(40, elapsed)) / 900);
 }
 
 function ease(t: number) {

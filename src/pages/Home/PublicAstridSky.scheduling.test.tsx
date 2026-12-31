@@ -66,6 +66,49 @@ afterEach(() => {
 });
 
 describe('active sky scheduling', () => {
+  it.each([1, 12])('paints the whole sky before any frame or worker reply at hour %i', hour => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    const post = vi.fn();
+    vi.stubGlobal('Worker', class {
+      postMessage = post;
+      terminate = vi.fn();
+    });
+    const owner = createPublicAstridSkySession({
+      environment: { visible: true, reducedMotion: false, phone: true },
+      now: () => Date.UTC(2026, 9, 6, 12),
+    });
+    owner.setManualHours(hour);
+    const page = (name: 'home' | 'vision') =>
+      <PublicAstridSky key={name} session={owner} geometryOwner={name} offloadRaster={name === 'home'} />;
+    const view = render(page('home'));
+    const expectSky = () => {
+      const canvases = [...view.container.querySelectorAll('canvas')];
+      expect(canvases).toHaveLength(4);
+      const visible = canvases.map(canvas => {
+        const upload = contexts.get(canvas)?.putImageData.mock.lastCall;
+        expect(upload, canvas.dataset.layer).toBeDefined();
+        return (upload![0].data as Uint8ClampedArray).some((value, i) => i % 4 === 3 && value > 0);
+      });
+      expect(visible[0]).toBe(true);
+      expect(visible.slice(1)).toContain(true);
+    };
+    expect(owner.getSnapshot().reveal).toBe(0);
+    expectSky();
+    owner.mount();
+    paint();
+    expect(post).toHaveBeenCalled();
+    for (const name of ['vision', 'home', 'vision', 'home'] as const) {
+      view.rerender(page(name));
+      expectSky();
+    }
+    contexts.forEach(context => context.putImageData.mockClear());
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expectSky();
+    view.unmount();
+    owner.destroy();
+  });
+
   it('only registers resting text after scrolling stops and cancels pending work on departure', () => {
     const owner = session();
     const geometry = root();

@@ -374,7 +374,7 @@
 /* The header rises in; the hero copy never animates. A delayed reveal would make
    the manifesto's first line wait on a delay, and this page paints its headline
    on the first frame. */
-.astrid-vision-bar > * { animation: astrid-vision-rise 560ms cubic-bezier(.22, .61, .36, 1) backwards; }
+.astrid-vision-bar > * { animation: astrid-vision-rise 840ms cubic-bezier(.22, .61, .36, 1) backwards; }
 /* Touch scrolling can advance while WebKit is still preparing the globe.
    Keep every chapter readable without waiting for an observer callback. */
 @media (min-width: 961px) and (pointer: fine) and (prefers-reduced-motion: no-preference) {

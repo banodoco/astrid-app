@@ -45,10 +45,17 @@ describe('Vision loading surface', () => {
     expect(widths[previewSteps]).toBe(handoffCols);
   });
 
+  it('takes 900 ms of visible motion from the first prepared frame to full detail', () => {
+    let progress = 0;
+    for (let frame = 0; frame < 44; frame++) progress = previewProgress(progress, 20);
+    expect(progress).toBeCloseTo(880 / 900);
+    expect(previewProgress(progress, 20)).toBeCloseTo(1);
+  });
+
   it.each([16, 33, 100])('resolves once at %i ms per frame, even after a blocked frame', delta => {
     let progress = 0;
     const steps = new Set<number>();
-    for (let frame = 0; frame < 45 && progress < 1; frame++) {
+    for (let frame = 0; frame < 60 && progress < 1; frame++) {
       const previous = previewFrame(progress);
       progress = previewProgress(progress, frame === 3 ? 400 : delta);
       const next = previewFrame(progress);

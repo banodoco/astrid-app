@@ -29,9 +29,15 @@ describe('public Astrid sky session', () => {
       session.setManualHours(1);
       const start = session.getSnapshot();
       const raster = vi.fn();
+      const move = vi.fn();
       session.subscribeRaster(raster);
+      session.subscribeParallax(move);
       vi.advanceTimersByTime(2000);
-      expect(raster).toHaveBeenCalled();
+      expect(move).toHaveBeenCalled();
+      expect(session.getSnapshot().reveal).toBeCloseTo(1 - (1 - 2000 / 2700) ** 3);
+      expect(session.getSnapshot().reveal).toBeLessThan(1);
+      vi.advanceTimersByTime(720);
+      expect(raster).not.toHaveBeenCalled();
       expect(session.getSnapshot().reveal).toBe(1);
       expect(session.getSnapshot().tick).toBe(0);
       expect(session.getSnapshot().times).toBe(start.times);

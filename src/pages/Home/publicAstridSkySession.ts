@@ -27,7 +27,7 @@ import { finishPublicTransition, needsLiveControls } from './publicAstridTransit
 const DAY_MS = 864e5;
 const CLOCK_TICK_MS = 60_000;
 const AMBIENT_TICK_MS = 450;
-const REVEAL_MS = 1800;
+const REVEAL_MS = 2700;
 const REPLAY_DAY_MS = 9000;
 const PARALLAX_MARGIN = 24;
 const PARALLAX_DEPTH = { sky: 3, stars: 3, far: 6, near: 12 } as const;
@@ -405,7 +405,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     controlListeners.forEach((listener) => listener());
   }
 
-  // Reveal, twinkle and scroll only animate the current scene. Keep the
+  // Twinkle and scroll only animate the current scene. Keep the
   // latest clock (including any replay), sun times and reading palette.
   const publishRaster = (journeyFocus = snapshot.journeyFocus) => {
     snapshot = { ...snapshot, reveal, tick, journeyFocus };
@@ -435,7 +435,10 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       if (!mounted || id !== revealOperation || !environment.visible) return;
       const progress = Math.max(0, Math.min(1, (time - startedAt) / REVEAL_MS));
       reveal = 1 - (1 - progress) ** 3;
-      publishRaster();
+      // The opening lift moves an already painted disc. Keep it off the
+      // worker queue, especially while the editor and planet are booting.
+      snapshot = { ...snapshot, reveal };
+      parallaxListeners.forEach(listener => listener());
       if (progress < 1) revealFrame = window.requestAnimationFrame(step);
       else revealFrame = 0;
     };

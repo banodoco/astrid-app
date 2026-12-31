@@ -581,21 +581,21 @@ describe('bounded stage passes', () => {
     const cards = [...view.container.querySelectorAll<HTMLElement>('article.astrid-callout')];
     if (phone) cards.sort((a, b) => milliseconds(a, 'callout-start') - milliseconds(b, 'callout-start'));
     expect(cards.map(card => card.dataset.callout)).toEqual(order);
-    expect(milliseconds(cards[0], 'callout-start')).toBeLessThan(250);
-    expect(milliseconds(cards[2], 'endpoint-start')).toBeLessThan(2250);
+    expect(milliseconds(cards[0], 'callout-start')).toBe(270);
+    expect(milliseconds(cards[2], 'endpoint-start')).toBe(3202.5);
     for (const [index, card] of cards.entries()) {
       const group = view.container.querySelector<SVGElement>(`g:has(path[data-callout="${card.dataset.callout}"])`)!;
       expect(group.getAttribute('style')).toBe(card.getAttribute('style'));
       const start = milliseconds(card, 'callout-start');
       const lineStart = milliseconds(card, 'connector-start');
       const endStart = milliseconds(card, 'endpoint-start');
-      expect(milliseconds(card, 'card-duration')).toBeGreaterThanOrEqual(350);
-      expect(milliseconds(card, 'connector-duration')).toBeGreaterThanOrEqual(200);
-      expect(lineStart).toBeGreaterThanOrEqual(start + 250);
+      expect(milliseconds(card, 'card-duration')).toBe(isPhone ? 540 : 810);
+      expect(milliseconds(card, 'connector-duration')).toBe(450);
+      expect(lineStart - start).toBe(442.5);
       expect(endStart).toBe(lineStart + milliseconds(card, 'connector-duration'));
       if (cards[index + 1]) {
         const next = milliseconds(cards[index + 1], 'callout-start');
-        expect(next - start).toBe(680);
+        expect(next - start).toBe(1020);
         expect(next - endStart).toBeGreaterThanOrEqual(80);
       }
     }

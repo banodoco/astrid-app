@@ -2365,10 +2365,10 @@
     animation: astrid-connector-draw var(--astrid-connector-duration) ease-in-out var(--astrid-connector-start) backwards;
   }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout-connectors .astrid-callout-dot-start {
-    animation: astrid-dot-in 120ms ease-out var(--astrid-connector-start) backwards;
+    animation: astrid-dot-in 180ms ease-out var(--astrid-connector-start) backwards;
   }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout-connectors .astrid-callout-ping {
-    animation: astrid-dot-ping 540ms cubic-bezier(.2, .7, .3, 1) var(--astrid-endpoint-start);
+    animation: astrid-dot-ping 810ms cubic-bezier(.2, .7, .3, 1) var(--astrid-endpoint-start);
   }
 }
 

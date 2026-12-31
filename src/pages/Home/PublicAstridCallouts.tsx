@@ -260,10 +260,11 @@ function calloutSequenceIndex(audience: PublicAstridAudience, id: string, phone:
 // before the next note. Keep the card, preview and SVG on the same beat.
 function calloutTiming(index: number, audience: PublicAstridAudience, id: string, phone: boolean): CSSProperties {
   const mobileIndex = calloutSequenceIndex(audience, id, true);
-  const start = 180 + (phone ? mobileIndex : index) * 680;
-  const card = phone ? 360 : 540;
-  const connector = 300;
-  const drawAt = start + 295;
+  const pace = 1.5;
+  const start = (180 + (phone ? mobileIndex : index) * 680) * pace;
+  const card = (phone ? 360 : 540) * pace;
+  const connector = 300 * pace;
+  const drawAt = start + 295 * pace;
   return {
     '--astrid-callout-index': index,
     '--astrid-mobile-callout-index': mobileIndex,

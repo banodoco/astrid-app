@@ -126,10 +126,10 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       // still be finishing a scroll or replay when navigation starts.
       const disc = discRef.current;
       if (disc && input.centre && input.size) {
-        const { columns, rows, centre, reveal = 1 } = input;
+        const { columns, rows, centre } = input;
         const radius = Math.ceil(input.size * rows);
         const x = Math.round(centre.x * columns) - radius;
-        const y = Math.round((centre.y + (1 - reveal) * 0.22) * rows) - radius;
+        const y = Math.round(centre.y * rows) - radius;
         const pixel = PUBLIC_ASTRID_SKY_PIXEL;
         disc.style.setProperty('--disc-x', x * pixel - PARALLAX_MARGIN + 'px');
         disc.style.setProperty('--disc-y', y * pixel - PARALLAX_MARGIN + 'px');
@@ -150,12 +150,6 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     let moonKey = '';
     const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 400));
     const cancelIdle = window.cancelIdleCallback ?? window.clearTimeout;
-    session.renderer.invalidate();
-    // The scene geometry is known synchronously, so the layer canvases are sized in the
-    // mount commit instead of waiting for a frame. Vision mounts the Living Planet in a
-    // same-process iframe whose startup runs multi-second long tasks on this page's main
-    // thread; that starved the first `paint()`, leaving `.astrid-sky canvas` without a
-    // width. Only the raster stays on the frame loop.
     const coarse = window.matchMedia?.('(pointer: coarse)');
     const measureScene = () => {
       const bleed = coarse?.matches ? TOUCH_SKY_BLEED : 0;
@@ -198,14 +192,18 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     // Recheck it on first paint after mount, then keep animation off layout.
     let viewport: SkySceneGeometry | undefined;
     const resize = () => { viewport = undefined; invalidate(); };
-    function paint(now: number, returning = false) {
+    function paint(now: number, initial = false) {
       if (!alive) return;
       frame = 0;
       // Read: no DOM writes until all scene, viewport and geometry inputs have been captured.
       const snapshot = session.getSnapshot();
-      if (!snapshot.visible || !snapshot.settings.enabled) return;
+      if ((!initial && !snapshot.visible) || !snapshot.settings.enabled) return;
       const settings = snapshot.settings;
-      const next = glide.sample(returning ? 1 : snapshot.journeyFocus, now, geometryOwner !== 'home' || snapshot.reducedMotion);
+      // The parent restores the saved chapter or resets Vision's focus
+      // after this child's layout effect. Use the incoming page immediately.
+      const closing = initial && discRef.current && skyRef.current?.parentElement?.dataset.journey === '5';
+      const target = geometryOwner === 'vision' ? 0 : closing ? 1 : snapshot.journeyFocus;
+      const next = glide.sample(target, now, geometryOwner !== 'home' || snapshot.reducedMotion);
       if (glide.moving) schedule();
       if (next !== focus) {
         focus = next;
@@ -231,13 +229,11 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
           phase: snapshot.phase,
           // Strength is set for day and night; through twilight it moves between the two.
           intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
-          // The planet may delay the first paint. Start Vision with the disc in place.
-          reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
           tick: snapshot.tick,
           quiet: quiet ?? undefined,
           preserveMoonDetail: focus > 0,
         };
-        if (background && !returning) background.paint(input);
+        if (background && !initial) background.paint(input);
         else {
           session.renderer.paint(input, canvasRefs.current);
           publishFrame(input);
@@ -263,7 +259,10 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
         // The disc and its capture box ride the same parallax. Keep the
         // transform available for the live transition on touch devices.
         if (layer === 'sky' && discRef.current) {
-          const translation = `${x}px ${y}px`;
+          // Start with the complete disc. A small lift on the compositor
+          // continues independently of worker startup and survives a reversal.
+          const lift = (1 - snapshot.reveal) * (1 - focus) * 2 * PUBLIC_ASTRID_SKY_PIXEL;
+          const translation = `${x}px ${y + lift}px`;
           if (discRef.current.style.translate !== translation) discRef.current.style.translate = translation;
         } else {
           const transform = `translate3d(${x}px, ${y}px, 0)`;
@@ -274,14 +273,20 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     const cleanups = [session.subscribeRaster(invalidate), session.subscribeGeometry(invalidate), session.subscribeParallax(schedule)];
     window.addEventListener('resize', resize);
     coarse?.addEventListener?.('change', resize);
-    // Size the layers now: the geometry is already known, and a starved first frame
-    // must not leave the sky undimensioned.
-    applyLayerSize(measureScene());
-    // Home remounts this sky on return. Supply the closing disc before
-    // the browser takes its snapshot, ahead of the first worker reply.
-    if (discRef.current && skyRef.current?.parentElement?.dataset.journey === '5') {
+    // Both pages remount their canvases. The browser can capture the new
+    // page before the first animation frame or worker response. Upload the
+    // four layers in the layout commit, then recheck the settled viewport.
+    const prime = () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      viewport = undefined;
+      rasterDirty = true;
+      session.renderer.invalidate();
       paint(performance.now(), true);
-    } else schedule();
+      resize();
+    };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) prime(); };
+    window.addEventListener('pageshow', restore);
+    prime();
     return () => {
       alive = false;
       background?.dispose();
@@ -289,6 +294,7 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       if (idleHandle !== null) cancelIdle(idleHandle);
       cleanups.forEach((cleanup) => cleanup());
       window.removeEventListener('resize', resize);
+      window.removeEventListener('pageshow', restore);
       coarse?.removeEventListener?.('change', resize);
       session.renderer.invalidate();
     };

@@ -235,6 +235,37 @@ async function expectGlobePixels(page: Page) {
   })).toBe(true);
 }
 
+test('the first sky on Home, Vision and return has a moon and backdrop before the next frame', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.setFixedTime(await page.evaluate(() => new Date(2026, 6, 14, 0, 8).getTime()));
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  // Sample once in the mount microtask. Polling a canvas after navigation
+  // would also accept the late worker paint that used to cause the pop.
+  await page.addInitScript(() => {
+    const firstSkies: boolean[] = [];
+    Object.assign(window, { firstSkies });
+    const seen = new WeakSet<Element>();
+    const observer = new MutationObserver(() => {
+      const sky = document.querySelector('.astrid-vision:not([hidden]) .astrid-sky, .astrid-public-site[data-astrid-lifecycle="active"] .astrid-sky');
+      if (!sky || seen.has(sky)) return;
+      seen.add(sky);
+      const painted = [...sky.querySelectorAll('canvas')].filter(canvas =>
+        canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+          .data.some((value, i) => i % 4 === 3 && value > 0),
+      );
+      firstSkies.push(painted.some(canvas => canvas.dataset.layer === 'sky') && painted.length > 1);
+      if (firstSkies.length === 3) observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  await page.locator('.astrid-beta').first().tap();
+  await page.locator('.astrid-vision-brand').first().tap();
+  await expect(page.locator('.astrid-beta').first()).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, 'firstSkies'))).toEqual([true, true, true]);
+});
+
 test('a pending mobile visit resolves on re-entry and a ready globe stays ready', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });

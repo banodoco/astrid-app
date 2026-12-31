@@ -28,6 +28,7 @@ import {
   ALL_VALID_PLACEMENTS,
   BUILTIN_CLIP_TYPES,
   DETERMINISM_STATUSES,
+  DOCUMENT_SCHEMA_SUBSET,
   FamilyAdapterRegistryImpl,
   RENDER_BLOCKER_REASONS,
   RENDER_ROUTES,
@@ -43,6 +44,7 @@ import {
   computeHostFingerprint,
   computeTimelineClipOutputFingerprint,
   createHostGeneratedObjectMeta,
+  createDocumentSchemaChecker,
   createExtensionSettingsService,
   crossReferenceManifest,
   describeShaderMaterializerRequirementScope,
@@ -63,6 +65,7 @@ import {
   shaderMissingMaterializerBlockerMessage,
   sourceToTimelineTime,
   timelineToSourceTime,
+  UnsupportedDocumentSchemaError,
 } from '@astrid/editor-sdk';
 import type {
   AstridExtension,
@@ -100,6 +103,9 @@ import type {
   DeclarationMaturity,
   DelegatedConformanceGap,
   DeterminismStatus,
+  DocumentSchemaChecker,
+  DocumentSchemaIssue,
+  DocumentSchemaSubset,
   ExecutionMaturity,
   FamilyAdapterManifest,
   FamilyAdapterManifestEntry,
@@ -118,6 +124,10 @@ import type {
   HostGenerationProvenance,
   ManifestCrossReferenceResult,
   NormalizeFamilyInput,
+  PanelMediaImportProgress,
+  PanelMediaImportRequest,
+  PanelMediaImportResult,
+  PanelVideoAdapter,
   RenderBlocker,
   RenderBlockerReason,
   RenderCapability,
@@ -141,6 +151,7 @@ import type {
   CreativeAssetReadSurface,
   CreativeDocumentPage,
   CreativeProjectDocument,
+  ExtensionPendingWork,
   ExtensionPendingWorkService,
   ExtensionPendingWorkState,
   ProjectDocumentSurface,
@@ -228,6 +239,24 @@ const exampleProjectReqs: ProjectExtensionRequirements = {
   requirements: [exampleProjectReq],
 };
 
+/**
+ * Demonstrate a recorder panel handing a captured take to the host: the panel
+ * names the media and its own operation id, watches the import's progress and
+ * keeps the stored media's digest. Nothing here touches the timeline.
+ */
+export async function importRecordedTake(
+  video: PanelVideoAdapter,
+  request: PanelMediaImportRequest,
+): Promise<PanelMediaImportResult | null> {
+  const progress: PanelMediaImportProgress[] = [];
+  const imported = await video.importMedia?.({
+    ...request,
+    onProgress: (state) => progress.push(state),
+  });
+  void progress;
+  return imported ?? null;
+}
+
 /** Demonstrate a host-rendered data-lane action descriptor. */
 export const exampleDataLaneAction: DataLaneActionDescriptor = {
   id: 'summarize-lane',
@@ -266,6 +295,10 @@ export async function demonstrateGenericEditorSurfaces(ctx: ExtensionContext): P
   const pendingWork: ExtensionPendingWorkService = ctx.creative.pendingWork;
   const pendingState: ExtensionPendingWorkState = { writing: false, unsaved: page.items.length > 0 };
   pendingWork.report(pendingState);
+  // Work in progress (a recording) holds navigation and shows a Stop outside the panel until ended.
+  const openWork: ExtensionPendingWork = { status: 'Recording', stop: () => undefined };
+  const endWork: () => void = pendingWork.begin(openWork);
+  endWork();
 
   const assets: CreativeAssetReadSurface = ctx.creative.assets;
   const assetMedia = assets.get('asset-1')?.media_id;
@@ -478,6 +511,42 @@ export function activateCoverageExtension(
     _hostFingerprint,
     _clipFingerprint,
   ];
+
+  // ---- Pack data formats -------------------------------------------------
+  // A pack declares one schema for its format, and the App applies the same
+  // check the agent does. Compile once per panel, check many documents, and
+  // refuse a schema outside the published subset rather than skip the format.
+  const _documentSchemaSubset: DocumentSchemaSubset = DOCUMENT_SCHEMA_SUBSET;
+  const _documentSchemaChecker: DocumentSchemaChecker = createDocumentSchemaChecker({
+    $schema: _documentSchemaSubset.dialect,
+    type: 'object',
+    additionalProperties: false,
+    required: ['schema', 'title', 'items'],
+    properties: {
+      schema: { const: 'coverage.note/v1' },
+      title: { type: 'string', minLength: 1, maxLength: 200 },
+      items: {
+        type: 'array',
+        maxItems: 500,
+        items: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+      },
+    },
+  });
+  const _documentSchemaIssues: DocumentSchemaIssue[] = _documentSchemaChecker.check({
+    schema: 'coverage.note/v1',
+    title: 'Coverage note',
+    items: [],
+  });
+  const _refusedSchemaPaths: readonly string[] = (() => {
+    try {
+      createDocumentSchemaChecker({ type: 'array', uniqueItems: true, items: { type: 'string' } });
+      return [];
+    } catch (error) {
+      if (error instanceof UnsupportedDocumentSchemaError) return error.paths;
+      throw error;
+    }
+  })();
+  void [_documentSchemaChecker, _documentSchemaIssues, _refusedSchemaPaths];
 
   return combineDisposeHandles({
     dispose(): void {

@@ -32,7 +32,7 @@ import { createPreviewCacheHeadersPlugin } from "./previewCacheHeaders";
 import { createAppBuildPlugin } from "./appBuild";
 import { createLocalUpdateStatusPlugin } from "./localUpdateStatus";
 import { createLocalUpdatePagePlugin } from "./localUpdatePage";
-import { createExtensionImportMapPlugin } from "./extensionImportMap";
+import { createExtensionImportMapPlugin, SHARED_MODULES_LOCK_ENV } from "./extensionImportMap";
 import { LOCAL_WORKSPACE_ORIGIN_HEADER } from "../../src/integrations/runtime/workspaceRuntimeConfig";
 import { injectLocalWorkspaceEntryWitness } from "../../src/app/localWorkspaceWitness";
 
@@ -293,7 +293,7 @@ export default defineConfig(() => {
       createAppBuildPlugin({ manifestPath: path.resolve(__dirname, "../../public/install-manifest.json"), selectedCheckout: astridSource.checkout, vendorRoot: path.resolve(__dirname, "../../vendor/astrid-browser") }),
       createLocalUpdateStatusPlugin({ manifestPath: path.resolve(__dirname, "../../public/install-manifest.json") }),
       createLocalUpdatePagePlugin(),
-      createExtensionImportMapPlugin(),
+      createExtensionImportMapPlugin({ sharedModulesLockPath: process.env[SHARED_MODULES_LOCK_ENV]?.trim() || undefined }),
       createPreviewCacheHeadersPlugin(),
       react(),
       createBundleBudgetPlugin(),

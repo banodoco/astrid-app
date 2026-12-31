@@ -24,7 +24,8 @@ import {
   type TimelineData,
 } from '@/tools/video-editor/lib/timeline-data.ts';
 import { getAssetResolutionToken } from '@/tools/video-editor/lib/asset-registry.ts';
-import { NonImageSelectionRefused, type UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
+import { type UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
+import { NonImageSelectionRefused } from '@/tools/video-editor/hooks/preparedMediaPlacement.ts';
 import type { TimelineProvisionedAsset } from '@/tools/video-editor/commands/provisioning.ts';
 import type { DragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinator.ts';
 import type {

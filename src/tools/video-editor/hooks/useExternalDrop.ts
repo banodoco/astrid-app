@@ -20,7 +20,8 @@ import {
 } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
 import type { DragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinator.ts';
 import { buildAssetDropEdit } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
-import { prepareVerifiedNonImageDrop, type UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
+import { type UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
+import { prepareVerifiedNonImageDrop } from '@/tools/video-editor/hooks/preparedMediaPlacement.ts';
 import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import type {
   TimelineApplyEdit,

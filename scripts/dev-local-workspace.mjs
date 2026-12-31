@@ -7,7 +7,7 @@
  * it to Vite's server-side proxy. The token is never printed or exposed as a
  * VITE_ value.
  */
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { packageManagerInvocation } from './node-package-manager.mjs';
 import { terminateProcessTree } from './terminate-process-tree.mjs';
@@ -16,7 +16,7 @@ import { createLocalUpdater, restorePreparedResources, updateFailureLines, valid
 import { restoreCheckout, releasePreparation, prepareUpdate, selectUpdateTarget } from './local-update-checkout.mjs';
 import { installedBackend, journalSettled, pinokioSession, readUpdateJournal, runBackendUpdate } from './local-update-backend.mjs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
 import { readGeneratedSchemaDigest, schemaDigestMismatch } from './runtime-schema-guard.mjs';
@@ -29,6 +29,8 @@ import {
   resolveWorkspaceDiscoveryPath,
   resolveRuntimeDataRoot,
   loadLocalRuntimeEnvironment,
+  preparePackBuildToolchain,
+  PACK_BUILD_TOOLCHAIN_FILE,
   shellQuote,
   LOCAL_EDITOR_PORT,
 } from './dev-local-workspace-options.mjs';
@@ -176,7 +178,35 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
   if (!runtimeCliChild) void cleanup(signal).catch((error) => fail(CANT_START, error.message));
 });
 
+const LAUNCHER_USAGE = `Usage: npm run dev:local -- [options]
+
+Start the local Astrid App against an Astrid workspace.
+
+Options:
+  --data-root <path>       Workspace data root (default: ASTRID_RUNTIME_DATA_ROOT, else ~/Astrid)
+  --runtime <path>         Runtime checkout to run
+  --astrid <path>          Agent checkout the Runtime serves
+  --source-manifest <path> Source-install manifest pinning the agent checkout
+  --check                  Verify the workspace and report, starting nothing
+  --build                  Rebuild the App and stop
+  --preview --preview-dir <directory>  Serve an already emitted App build
+  --paired                 Pair this App with a relay origin
+  --reset-pairing          Drop the stored pairing before starting
+  --acp                    Start the agent chat service
+  --hosted-origin <origin> Exact HTTPS origin for a hosted door (or 'off')
+  --verbose                Print technical details (or ASTRID_VERBOSE=1)
+  -h, --help               Print this help and stop`;
+
+// Help answers before anything is loaded, resolved or validated: someone asking what the
+// launcher takes should not need a working workspace, a Runtime checkout or a data root first.
+function helpRequested() {
+  if (!process.argv.slice(2).some((argument) => argument === '--help' || argument === '-h')) return false;
+  console.log(LAUNCHER_USAGE);
+  return true;
+}
+
 async function main() {
+if (helpRequested()) exit(0);
 let launcherOptions;
 try {
   loadLocalRuntimeEnvironment(process.cwd(), process.env);
@@ -610,6 +640,15 @@ if (launcherOptions.preview) {
   }
 }
 
+// The browser build toolchain a source install does not ship: `astrid packs add` refuses a pack with a panel without one,
+// and only a released install provides it. Both files stay in the launcher's own pack-build directory under the selected
+// data root, beside the release install's copy of the same name. The dev server writes the lock (its own file name in
+// config/vite/extensionImportMap.ts); a preview serves the copy its build emitted.
+const packBuildDirectory = resolve(runtimeSettings.dataRoot, 'pack-build');
+const sharedModulesLockPath = launcherOptions.preview
+  ? resolve(previewDirectory, 'extension-shared-modules.json')
+  : resolve(packBuildDirectory, 'extension-shared-modules.json');
+
 let discovery = existsSync(discoveryPath) || checkOnly || buildOnly
   ? readJson(discoveryPath, 'runtime discovery', NOT_SET_UP) : null;
 if (process.exitCode) exit(1);
@@ -838,6 +877,7 @@ const env = {
   PORT: port,
   ASTRID_RUNTIME_OPERATION_ORIGIN: `http://127.0.0.1:${port}`,
   ASTRID_ACP_VIA_DISCOVERY_PROXY: '1',
+  ...(launcherOptions.preview ? {} : { ASTRID_APP_SHARED_MODULES_LOCK: sharedModulesLockPath }),
   ASTRID_BRIDGE_TOKEN: credential.token,
   // The editor's RuntimeDataProvider talks to `/api/runtime`, which is a
   // separate Vite proxy from the historical `/api/astrid` bridge. Keep the
@@ -926,6 +966,62 @@ const flushHeld = () => {
 };
 const technical = (line) => { if (showTechnical) emit(`${line}\n`); };
 
+/**
+ * A lock or descriptor left by an earlier launch names the modules that launch served. Readiness has to mean this dev
+ * server wrote the lock, so neither survives into it; the launcher writes both again once it has answered. A preview is
+ * left alone: its build owns the lock it emitted.
+ */
+function clearStalePackToolchain() {
+  if (launcherOptions.preview) return;
+  for (const file of [sharedModulesLockPath, join(packBuildDirectory, PACK_BUILD_TOOLCHAIN_FILE)]) {
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // A file that will not go away is never a reason to refuse to start: the launch rewrites both once it answers.
+    }
+  }
+}
+
+/** Resolves true once the file exists, false at the deadline or when `aborted()` turns true. */
+function waitForFile(file, timeoutMs, aborted = () => false) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolveReady) => {
+    const attempt = () => {
+      if (existsSync(file)) resolveReady(true);
+      else if (aborted() || Date.now() >= deadline) resolveReady(false);
+      else setTimeout(attempt, 50);
+    };
+    attempt();
+  });
+}
+
+/** The dev server writes the lock when it first serves the page; a preview serves the copy its build emitted. */
+async function sharedModulesLockReady() {
+  if (existsSync(sharedModulesLockPath)) return true;
+  if (launcherOptions.preview || shuttingDown) return false;
+  try {
+    await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) });
+  } catch {
+    return false;
+  }
+  return waitForFile(sharedModulesLockPath, 3000, () => shuttingDown);
+}
+
+/**
+ * Hand the person the `--toolchain` path for a pack panel, which the Agent's `packs add` needs and a source install has
+ * no other way to give. Nothing is written or printed until the app answers and the lock exists, no tool comes from
+ * PATH, and a missing or wrong tool is one clear line that never stops the editor from launching.
+ */
+async function announcePackToolchain() {
+  if (!(await sharedModulesLockReady())) return;
+  const prepared = preparePackBuildToolchain({ appRoot: process.cwd(), lockPath: sharedModulesLockPath, directory: packBuildDirectory });
+  if (prepared.error) {
+    console.log(`Pack panels need the pinned build tools: ${prepared.error}.`);
+    return;
+  }
+  console.log(`Pack panel builds: astrid packs add <pack folder> --pack-id <pack id> --toolchain ${shellQuote(prepared.path)}`);
+}
+
 /** Reads a service's output: kept (the last few lines) for a `Details:` line, shown only for `showTechnical`. */
 function watch(child, onStdoutLine) {
   const state = { tail: '', pending: '' };
@@ -1000,6 +1096,7 @@ if (paired) {
   });
 }
 
+clearStalePackToolchain();
 const viteInvocation = packageManagerInvocation('npm', [...npmQuiet, ...viteChildArgs({
   preview: launcherOptions.preview,
   previewDir: previewDirectory,
@@ -1087,12 +1184,15 @@ const updaterEditor = {
     const mode = rollback ? app.previousMode : updaterEditor.mode;
     const output = rollback ? app.previousPreviewDirectory : resolve(process.cwd(), 'dist');
     const invocation = packageManagerInvocation('npm', viteChildArgs({ preview: mode === 'preview', previewDir: output, quiet: !showTechnical }), { env, execPath: env.ASTRID_NODE_EXECUTABLE || process.execPath });
+    clearStalePackToolchain();
     child = spawnService(invocation.command, invocation.args, { kind: 'vite', stdio: piped, env: serviceEnvironment() });
     viteOutput = watch(child);
     watchEditor(child);
     if (!(await waitForPort(port, VITE_START_TIMEOUT_MS, () => child.exitCode !== null || child.signalCode !== null))) {
       throw new Error(`The editor did not restart on port ${port}${withLast(viteOutput)}`);
     }
+    // The restarted editor drops the toolchain this launch no longer serves, so the person is handed the path again.
+    if (!shuttingDown) await announcePackToolchain();
   },
   async verify({ app, version, rollback }) {
     if (!(await verifyRuntime(endpoint, credential.token, expectedIdentity))) throw new Error('Runtime identity, selected realm, or handshake verification failed');
@@ -1163,6 +1263,7 @@ if (hostedOrigin) {
 } else if (await waitForPort(port, VITE_START_TIMEOUT_MS, () => shuttingDown)) {
   console.log(`Local App: ${editorUrl}`);
 }
+if (!shuttingDown) await announcePackToolchain();
 await launcherFinished;
 
 }

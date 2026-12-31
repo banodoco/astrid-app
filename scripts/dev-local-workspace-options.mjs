@@ -1,9 +1,13 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { parseEnv } from 'node:util';
 
 const VITE_ENTRY_RE = /^index-[A-Za-z0-9_-]+\.js$/;
 export const LOCAL_EDITOR_PORT = '5180';
+/** The pinned browser build toolchain a pack panel is built with, and the descriptor file the Agent is pointed at. */
+export const PACK_BUILD_ESBUILD_VERSION = '0.27.7';
+export const PACK_BUILD_TOOLCHAIN_FILE = 'toolchain.json';
 
 export const LOCAL_RUNTIME_ENV_KEYS = Object.freeze([
   'ASTRID_RUNTIME_DATA_ROOT', 'ASTRID_SUPPORT_ROOT', 'ASTRID_WORKSPACE_DISCOVERY',
@@ -234,6 +238,81 @@ export function viteChildArgs(options) {
     ];
   }
   return [...npm, 'run', 'dev', '--', '--host', '127.0.0.1', '--strictPort', ...logging];
+}
+
+function sha256File(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function isFile(file) {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Write the browser build toolchain descriptor a source install does not ship, for `astrid packs add --toolchain`.
+ *
+ * The Agent checks the descriptor exactly (these keys, absolute paths, the pinned versions and their sha256 digests) and
+ * refuses a pack whose tool does not match, so a missing or unexpected tool is reported and nothing is written. Only this
+ * Node (`process.execPath`) and the App's own `node_modules/esbuild` are named: no tool is ever resolved from PATH. The
+ * descriptor also carries the sha256 of the shared-module lock as it is now, so the Agent can tell that the lock it reads
+ * at install time is the one this launcher prepared. The descriptor and the directory holding it are owner-only.
+ * Returns `{ path }` or `{ error }`.
+ */
+export function preparePackBuildToolchain({
+  appRoot, lockPath, directory, nodePath = process.execPath, nodeVersion = process.version,
+}) {
+  const esbuildRoot = join(appRoot, 'node_modules', 'esbuild');
+  const esbuild = join(esbuildRoot, 'bin', 'esbuild');
+  const api = join(esbuildRoot, 'lib', 'main.js');
+  const repair = 'run npm install in the App';
+  let version;
+  try {
+    version = JSON.parse(readFileSync(join(esbuildRoot, 'package.json'), 'utf8')).version;
+  } catch {
+    return { error: `the App's own esbuild is missing at ${esbuildRoot}: ${repair}` };
+  }
+  if (version !== PACK_BUILD_ESBUILD_VERSION) {
+    return { error: `the App's own esbuild is ${String(version)}, not ${PACK_BUILD_ESBUILD_VERSION}: ${repair}` };
+  }
+  if (!isFile(esbuild) || !isFile(api)) {
+    return { error: `the App's own esbuild install is incomplete: ${isFile(esbuild) ? api : esbuild} is missing` };
+  }
+  let sharedLockSha256;
+  try {
+    sharedLockSha256 = sha256File(lockPath);
+  } catch {
+    return { error: `the shared-module lock ${lockPath} could not be read` };
+  }
+  const descriptor = {
+    version: 1,
+    node_path: nodePath,
+    node_version: String(nodeVersion).replace(/^v/, ''),
+    node_sha256: sha256File(nodePath),
+    esbuild_path: esbuild,
+    esbuild_version: version,
+    esbuild_sha256: sha256File(esbuild),
+    shared_modules_lock: lockPath,
+    shared_modules_lock_sha256: sharedLockSha256,
+  };
+  const path = join(directory, PACK_BUILD_TOOLCHAIN_FILE);
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, `${JSON.stringify(descriptor, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temporary, path);
+  } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // The descriptor failure below is what the person needs; a leftover temporary file is not.
+    }
+    return { error: `the pack build toolchain could not be written to ${path}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return { path };
 }
 
 /** Runtime selection is independent of an Astrid source checkout. */

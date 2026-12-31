@@ -7,7 +7,7 @@ import {
   VideoEditorRuntimeProvider,
   type VideoEditorRuntimeContextValue,
 } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import { buildPlacePreparedMediaCommand } from '@/tools/video-editor/hooks/useAssetManagement';
+import { buildPlacePreparedMediaCommand } from '@/tools/video-editor/hooks/preparedMediaPlacement';
 import { useAssetManagement } from './useAssetManagement';
 import { RUNTIME_MEDIA_IMPORT_MAX_BYTES } from '@/tools/video-editor/data/AssetResolver.ts';
 

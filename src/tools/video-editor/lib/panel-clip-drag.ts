@@ -15,8 +15,11 @@ import { getCompatibleTrackId } from '@/tools/video-editor/lib/coordinate-utils.
 
 /** Lower-case on purpose: browsers lower-case DataTransfer keys. */
 export const PANEL_CLIP_DRAG_TYPE = 'application/x-astrid-panel-clip';
-/** The sidecar of a live scene carries its whole package (up to 8 MiB of entry HTML), so the cap is generous. */
-const MAX_APP_CHARS = 16 * 1024 * 1024;
+/**
+ * The most `app` JSON a panel may put on one clip, whichever way it writes it: a live
+ * scene's sidecar carries its whole package (up to 8 MiB of entry HTML), so the cap is generous.
+ */
+export const PANEL_CLIP_APP_MAX_CHARS = 16 * 1024 * 1024;
 const MAX_LABEL = 200;
 
 /** Size of the sidecar as JSON, or null when it cannot be serialised. Costly: call once per drag, not per render. */
@@ -86,7 +89,7 @@ export function createPanelClipDragSource(extensionId: string, ownership: PanelC
         // Checked here, once per drag, because stringifying a scene's package on every render would be wasteful.
         if (checked.spec.app) {
           const size = panelClipAppSize(checked.spec.app);
-          if (size === null || size > MAX_APP_CHARS) return;
+          if (size === null || size > PANEL_CLIP_APP_MAX_CHARS) return;
         }
         const token = `panel-clip-${++sequence}`;
         mine.add(token);

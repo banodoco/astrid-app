@@ -18,7 +18,7 @@
  */
 import { chromium, expect, test as base, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DirectHarness, REPO_ROOT, startDirectHarness } from './support/harness.ts';
@@ -83,8 +83,6 @@ const test = base.extend<object, { harness: DirectHarness; browser: Browser }>({
   },
 });
 
-test.describe.configure({ mode: 'serial' });
-
 // ---------------------------------------------------------------------------------------------
 // Results: every check by name
 
@@ -122,27 +120,42 @@ async function journey(name: string, page: Page | null, body: (j: Journey) => Pr
       await page.screenshot({ path: file }).then(() => written.push(path.relative(REPO_ROOT, file))).catch(() => undefined);
     }
   }
+  flushRecords(name);
   expect(j.failures.map((entry) => `${entry.name}: ${entry.detail}`), `failed checks of "${name}"`).toEqual([]);
 }
 
+/**
+ * A failed test restarts the worker, so what each journey found is written down when it ends, and the report is made
+ * from everything written so far.
+ */
+function flushRecords(name: string): void {
+  const records = path.join(OUT, 'records');
+  mkdirSync(records, { recursive: true });
+  const file = path.join(records, `${String(Date.now()).padStart(15, '0')}-${name.replace(/\W+/g, '-')}.json`);
+  writeFileSync(file, JSON.stringify({ checks: checks.splice(0), measured: measured.splice(0), files: written.splice(0) }));
+}
+
 test.afterAll(() => {
-  mkdirSync(OUT, { recursive: true });
-  const failed = checks.filter((entry) => !entry.ok);
+  const records = path.join(OUT, 'records');
+  mkdirSync(records, { recursive: true });
+  const all = readdirSync(records).sort().map((name) => JSON.parse(readFileSync(path.join(records, name), 'utf8')) as { checks: Check[]; measured: Array<{ journey: string; name: string; value: string }>; files: string[] });
+  const everyCheck = all.flatMap((record) => record.checks);
+  const failed = everyCheck.filter((entry) => !entry.ok);
   const report = [
-    `Recorder add-to-Astrid live proof: ${checks.length - failed.length} of ${checks.length} checks passed.`,
+    `Recorder add-to-Astrid live proof: ${everyCheck.length - failed.length} of ${everyCheck.length} checks passed.`,
     '',
     '== Checks',
-    ...checks.map((entry) => `${entry.ok ? 'ok  ' : 'FAIL'} [${entry.journey}] ${entry.name}${entry.detail === '' || entry.ok ? '' : ` — ${entry.detail}`}`),
+    ...everyCheck.map((entry) => `${entry.ok ? 'ok  ' : 'FAIL'} [${entry.journey}] ${entry.name}${entry.detail === '' || entry.ok ? '' : ` \u2014 ${entry.detail}`}`),
     '',
     '== Measured',
-    ...measured.map((entry) => `[${entry.journey}] ${entry.name}: ${entry.value}`),
+    ...all.flatMap((record) => record.measured).map((entry) => `[${entry.journey}] ${entry.name}: ${entry.value}`),
     '',
     '== Files',
-    ...written,
+    ...all.flatMap((record) => record.files),
     '',
   ].join('\n');
   writeFileSync(path.join(OUT, 'results.txt'), report);
-  writeFileSync(path.join(OUT, 'results.json'), `${JSON.stringify({ checks, measured, files: written }, null, 2)}\n`);
+  writeFileSync(path.join(OUT, 'results.json'), `${JSON.stringify({ checks: everyCheck, measured: all.flatMap((record) => record.measured), files: all.flatMap((record) => record.files) }, null, 2)}\n`);
   process.stdout.write(`\n${report}\n`);
 });
 
@@ -573,7 +586,6 @@ test('1. camera take: Add to Astrid once, then Add to timeline, then one Undo', 
     const sending = wire.hold(isImport);
     await localRow(page, takeId).getByRole('button', { name: 'Add to Astrid', exact: true }).click();
     await sending.arrived;
-    await expect(localRow(page, takeId).getByRole('button')).toContainText(/Sending the recording/, { timeout: 10_000 }).catch(() => undefined);
     const sendingText = await settledText(page, `li[data-take="${takeId}"]`);
     j.check('while sending, the row says the recording is being sent', /Sending the recording/.test(sendingText), sendingText);
     await shot(page, '2-adding-sending-the-recording');

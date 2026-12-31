@@ -36,6 +36,7 @@ import {
   clipCopyDecodedDimensions,
   clipCopyFailure,
   clipCopyPlayback,
+  clipCopyPlaybackObject,
   clipCopyPreviewCaption,
   clipCopyRequestKey,
   createClipCopyClient,
@@ -59,6 +60,11 @@ type ClipCopyView = {
   retrySameRequest: boolean;
 };
 
+/** One copy the Stage keeps, with the scope and saved revision it settled under. */
+type KeptClipCopy = { scope: string; revision: string; result: ClipCopyResult };
+/** The size one object decoded to, tagged with the object that reported it. */
+type DecodedClipCopy = { scope: string; objectId: string; dimensions: ClipCopyDimensions | null };
+
 export const RenderedClipSequence: FC<{
   clip: ResolvedTimelineClip;
   fps: number;
@@ -73,36 +79,48 @@ export const RenderedClipSequence: FC<{
   const selectionKey = selection ? JSON.stringify(selection) : '';
   const allowed = enabled && !!selectionKey && !environment.isRendering && !environment.isClientSideRendering;
   const scope = selection && timeline ? JSON.stringify([selection.project, timeline, selection.clip]) : '';
-  // The last verified copy for this project, timeline and clip. It survives revision changes and
-  // failed checks, but never crosses to another clip, timeline or project.
-  const kept = useRef<{ scope: string; revision: string; result: ClipCopyResult } | null>(null);
-  const carried = (): ClipCopyResult | null => {
-    const last = kept.current;
-    if (!last || !scope || last.scope !== scope) return null;
-    return last.revision === selection?.revision ? last.result : clipCopyCarriedForward(last.result);
+  // The copy the Stage keeps for this project, timeline and clip: the last settled copy, carried to
+  // another saved revision of the same clip. It survives revision changes and failed checks, but
+  // never crosses to another clip, timeline or project.
+  const kept = useRef<KeptClipCopy | null>(null);
+  // The copy the kept one displaced, held until the replacement's media decodes. A replacement that
+  // never decodes hands the Stage back to the copy that did, with its label and out-of-date status.
+  const displaced = useRef<KeptClipCopy | null>(null);
+  const carriedFrom = (source: KeptClipCopy | null): ClipCopyResult | null => {
+    if (!source || !scope || source.scope !== scope) return null;
+    return source.revision === selection?.revision ? source.result : clipCopyCarriedForward(source.result);
   };
-  const empty = (): ClipCopyView => ({ selectionKey, result: carried(), busy: allowed, rendering: false, error: null, retrySameRequest: false });
+  const empty = (): ClipCopyView => ({ selectionKey, result: carriedFrom(kept.current), busy: allowed, rendering: false, error: null, retrySameRequest: false });
   const [view, setView] = useState<ClipCopyView>(empty);
   const [mediaFailed, setMediaFailed] = useState(false);
-  // The copy's actual decoded size, read from the media element that played it. A preview copy is
-  // the half-resolution proxy EA-2f renders, so the Stage names the real decoded size, never the
-  // composition's nominal resolution.
-  const [decoded, setDecoded] = useState<ClipCopyDimensions | null>(null);
+  // The copy's actual decoded size, read from the media element that played it and tagged with the
+  // object that reported it. A preview copy is the half-resolution proxy EA-2f renders, so the
+  // Stage names the real decoded size, never the composition's nominal resolution. The tag keeps a
+  // carried copy's label while its object is unchanged and stops a replacement wearing the size of
+  // the copy it displaced.
+  const [decoded, setDecoded] = useState<DecodedClipCopy | null>(null);
   const action = useRef<((render: boolean) => void) | null>(null);
+  // A media that never decoded is not a replacement: the copy it displaced comes back, so the Stage
+  // keeps the usable copy and its label instead of going blank.
+  const failMedia = () => {
+    const previous = displaced.current;
+    displaced.current = null;
+    kept.current = previous && previous.scope === scope ? previous : null;
+    setMediaFailed(true);
+  };
 
   // Keep the request owner outside Sequence: scrubbing past the clip must not
   // abandon the check->copy handoff. A new saved revision retires the old owner.
   useEffect(() => {
     setView(empty());
     setMediaFailed(false);
-    setDecoded(null);
     if (!allowed) { action.current = null; return; }
     const selected = JSON.parse(selectionKey) as ClipCopySelection;
     let active = true;
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let operation = { kind: 'lookup' as 'lookup' | 'render', key: clipCopyRequestKey() };
-    let previous: ClipCopyResult | null = carried();
+    let previous: ClipCopyResult | null = carriedFrom(kept.current);
     let uncertain = false;
     let busy = false;
     const run = async () => {
@@ -117,7 +135,11 @@ export const RenderedClipSequence: FC<{
         // A failed newer attempt must not erase the last usable copy.
         previous = result.copy ? result : previous?.copy ? { ...result, copy: previous.copy } : result;
         // Only a settled, unfailed response is a verified copy worth keeping for the next revision.
-        if (!failure && result.copy) kept.current = { scope, revision: selected.revision, result };
+        // The copy it displaces stays reachable until this one's media decodes.
+        if (!failure && result.copy) {
+          displaced.current = kept.current?.scope === scope ? kept.current : null;
+          kept.current = { scope, revision: selected.revision, result };
+        }
         busy = !failure && result.phase !== 'complete';
         uncertain = false;
         setView({ selectionKey, result: previous, busy, rendering: operation.kind === 'render', error: failure, retrySameRequest: false });
@@ -143,28 +165,43 @@ export const RenderedClipSequence: FC<{
   // Never paint another project's, timeline's or clip's response during the effect turn; the same
   // clip's last verified copy stays, marked out of date, while a new revision is checked.
   const current = view.selectionKey === selectionKey ? view : empty();
-  const copy = allowed ? current.result?.copy : null;
-  const hasCopy = !!copy && !mediaFailed;
+  // A media that failed to decode hands the Stage back to the copy it displaced, so the usable copy
+  // and its label stay on screen until a replacement decodes.
+  const displayed = mediaFailed ? carriedFrom(kept.current) : current.result;
+  const copy = allowed ? displayed?.copy : null;
+  const hasCopy = !!copy;
   // The Release 19 ruling locks the proxy format per browser: VP9-alpha WebM where CR-5 proved
   // the decoder, HEVC-alpha MOV in Safari where EA-3b proved it, and CR-5's middle still for
   // every copy that declares neither locked format or meets a browser it was not proved in.
-  const stillOnly = !!copy && clipCopyPlayback(typeof navigator === 'undefined' ? '' : navigator.userAgent, copy.managed_copy.media_type) === 'still';
+  const playback = copy ? clipCopyPlayback(typeof navigator === 'undefined' ? '' : navigator.userAgent, copy.managed_copy.media_type) : null;
+  const stillOnly = playback === 'still';
+  // The object the Stage plays, and the one whose decoded size the caption names.
+  const playbackObject = copy && playback ? clipCopyPlaybackObject(copy, playback) : null;
   const stillMessage = copy?.managed_copy.media_type === CLIP_COPY_PROXY_MEDIA_TYPES.mov ? 'Preview in Safari' : 'Preview in Chrome or Firefox';
   // The scheduled automatic attempt is observed through lookup: its copy phase reads as Rendering
   // whether or not this browser pressed Render, while `rendering` only marks the manual operation.
   const copyPhase = current.busy && current.result?.phase === 'copy';
-  const state = !allowed ? 'unavailable' : current.error || mediaFailed ? 'failed' : current.busy
+  const stale = !!copy && !copy.current;
+  const mediaFailure = mediaFailed ? 'Clip preview failed to load' : null;
+  const state = !allowed ? 'unavailable' : current.error || mediaFailure ? 'failed' : current.busy
     ? current.rendering || copyPhase ? 'in-progress' : 'checking' : copy ? copy.current ? 'current' : 'out-of-date' : 'never-rendered';
-  const message = !allowed ? 'Render to see this clip' : mediaFailed ? 'Clip preview failed to load'
-    : current.error ? 'Clip render failed' : current.busy ? copyPhase ? 'Rendering clip…'
-      : current.rendering ? 'Preparing clip render…' : 'Checking clip preview…'
-      : copy && !copy.current ? 'Out of date' : stillOnly ? stillMessage : 'Render to see this clip';
+  // A failure keeps the copy that played on screen, so the stale status is named beside the error
+  // and the retry instead of being replaced by them.
+  const message = !allowed ? 'Render to see this clip'
+    : stale && (current.error || mediaFailure) ? 'Out of date'
+      : current.error ? 'Clip render failed' : mediaFailure ? mediaFailure : current.busy ? copyPhase ? 'Rendering clip…'
+        : current.rendering ? 'Preparing clip render…' : 'Checking clip preview…'
+        : stale ? 'Out of date' : stillOnly ? stillMessage : 'Render to see this clip';
   const detail = !allowed ? 'Save the timeline in an editable workspace to render this clip.'
-    : current.error ?? (copy && !copy.current && current.busy ? 'Out of date' : stillOnly && message !== stillMessage ? stillMessage : null);
+    : current.error ? current.error
+      : mediaFailure && message !== mediaFailure ? mediaFailure
+        : stale && current.busy ? 'Out of date'
+          : stillOnly && message !== stillMessage ? stillMessage : null;
   const buttonLabel = current.busy ? undefined : current.retrySameRequest ? 'Check again'
-    : current.error || mediaFailed || copy && !copy.current ? 'Render again' : !copy ? 'Render clip' : undefined;
+    : current.error || mediaFailed || stale ? 'Render again' : !copy ? 'Render clip' : undefined;
   // Make it clear that what plays is a preview: name its actual decoded dimensions beside the copy.
-  const dimensionsCaption = hasCopy ? clipCopyPreviewCaption(decoded) : null;
+  const dimensions = decoded && decoded.scope === scope && decoded.objectId === playbackObject ? decoded.dimensions : null;
+  const dimensionsCaption = hasCopy ? clipCopyPreviewCaption(dimensions) : null;
   // A current copy still needs the badge when this browser can only show its middle still.
   const badgeStatus = state !== 'current' || stillOnly
     ? clipCopyPreviewStatus(clip.id, state === 'current' ? 'preview-fallback' : state, message) : null;
@@ -172,26 +209,31 @@ export const RenderedClipSequence: FC<{
     <Sequence from={Math.max(0, secondsToFrames(clip.at, fps))} durationInFrames={getClipDurationInFrames(clip, fps)}>
       <AbsoluteFill data-testid="rendered-clip" data-clip-id={clip.id} data-copy-state={state}>
         {hasCopy && copy && (!stillOnly ? (
-          <Video key={copy.outputs.clip_copy.object_id} data-testid="clip-copy-video"
+          <Video key={playbackObject} data-testid="clip-copy-video"
             src={client.objectUrl(copy.outputs.clip_copy.object_id)} crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.clip_copy.object_id))}
-            muted onError={() => setMediaFailed(true)}
-            onLoadedMetadata={event => setDecoded(clipCopyDecodedDimensions(event.currentTarget))}
+            muted onError={failMedia}
+            onLoadedMetadata={event => {
+              setDecoded({ scope, objectId: copy.outputs.clip_copy.object_id, dimensions: clipCopyDecodedDimensions(event.currentTarget) });
+              displaced.current = null;
+            }}
             style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
         ) : (
           <div data-testid="clip-copy-middle-still" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-            <img key={copy.outputs.contact_sheet.object_id} src={client.objectUrl(copy.outputs.contact_sheet.object_id)}
+            <img key={playbackObject} src={client.objectUrl(copy.outputs.contact_sheet.object_id)}
               crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.contact_sheet.object_id))} alt="Rendered clip, middle frame"
-              onError={() => setMediaFailed(true)}
+              onError={failMedia}
               onLoad={event => {
                 // The sheet decodes at three frames wide; the copy it shows is one frame.
                 const sheet = clipCopyDecodedDimensions(event.currentTarget);
-                setDecoded(sheet && { width: Math.round(sheet.width / CLIP_COPY_CONTACT_SHEET_FRAMES), height: sheet.height });
+                setDecoded({ scope, objectId: copy.outputs.contact_sheet.object_id,
+                  dimensions: sheet && { width: Math.round(sheet.width / CLIP_COPY_CONTACT_SHEET_FRAMES), height: sheet.height } });
+                displaced.current = null;
               }}
               style={{ position: 'absolute', width: '300%', maxWidth: 'none', height: '100%', left: '-100%', top: 0 }} />
           </div>
         ))}
-        {dimensionsCaption && decoded && (
-          <div data-testid="clip-copy-dimensions" data-preview-dimensions={`${decoded.width}x${decoded.height}`}
+        {dimensionsCaption && dimensions && (
+          <div data-testid="clip-copy-dimensions" data-preview-dimensions={`${dimensions.width}x${dimensions.height}`}
             style={{ position: 'absolute', top: 6, left: 6, padding: '2px 6px', borderRadius: 4,
               background: 'rgba(0, 0, 0, 0.6)', color: '#E2E8F0', pointerEvents: 'none',
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, lineHeight: 1.4 }}>

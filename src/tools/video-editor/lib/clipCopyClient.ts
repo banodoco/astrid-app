@@ -128,6 +128,19 @@ export function clipCopyPlayback(userAgent: string, mediaType: string | null | u
   }
 }
 
+/**
+ * The object the Stage actually plays for one copy: the alpha proxy, or CR-5's middle contact-sheet
+ * still where the browser was not proved for that proxy. The Stage keys both the media element and
+ * the decoded size that element reports on this object, so a carried copy keeps its label while its
+ * object is unchanged and a replacement never wears the size of the copy it displaced.
+ */
+export function clipCopyPlaybackObject(
+  copy: NonNullable<ClipCopyResult['copy']>,
+  playback: ClipCopyPlayback,
+): string {
+  return playback === 'still' ? copy.outputs.contact_sheet.object_id : copy.outputs.clip_copy.object_id;
+}
+
 /** The actual decoded pixel size of a copy, as the media element that played it reports. */
 export type ClipCopyDimensions = { width: number; height: number };
 

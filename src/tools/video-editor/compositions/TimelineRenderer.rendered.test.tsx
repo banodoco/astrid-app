@@ -204,6 +204,9 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(await screen.findByText('Renderer could not start')).toBeInTheDocument();
     expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
     expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    // The copy stays, named as out of date, beside the failure and its retry.
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Render again' })).toBeEnabled();
   });
 
   it('reuses the exact request after an uncertain acknowledgement', async () => {
@@ -330,6 +333,140 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     render(tree(fake, timeline, host(), mode === 'read-only' ? { renderExportEnabled: false } : {}));
     expect(screen.getByRole('button', { name: 'Render clip' })).toBeDisabled();
     expect(fake.lookup).not.toHaveBeenCalled(); expect(fake.render).not.toHaveBeenCalled();
+  });
+});
+
+// R1.6: the Stage keeps the copy that played, and the size it decoded to, until a replacement
+// decodes. A failed task, an interrupted request and a media that never decodes all leave the
+// usable copy and its label on screen, with the error and the retry beside its out-of-date status.
+describe('R1.6 keeps the last usable copy through failure and retry', () => {
+  /** A settled copy whose bytes are a distinct object, as a real replacement's digest would be. */
+  const withObject = (value: ClipCopyResult, objectId: string): ClipCopyResult => value.copy === null ? value : {
+    ...value,
+    copy: { ...value.copy, outputs: { ...value.copy.outputs, clip_copy: { ...value.copy.outputs.clip_copy, object_id: objectId } } },
+  };
+  const decodesAs = (element: HTMLElement, width: number, height: number) => {
+    Object.defineProperties(element, { videoWidth: { value: width, configurable: true }, videoHeight: { value: height, configurable: true } });
+    fireEvent.loadedMetadata(element);
+  };
+  const caption = () => screen.getByTestId('clip-copy-dimensions');
+
+  it('keeps the copy that played, its label and a retry when the next task fails', async () => {
+    const played = withObject(result(), 'copy-a.webm');
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(played)
+      .mockResolvedValue(result({ copy: false, phase: 'copy', state: 'failed', error: 'Renderer could not start' }));
+    const view = render(tree(fake));
+    decodesAs(await screen.findByTestId('clip-copy-video'), 640, 360);
+    expect(caption()).toHaveTextContent('Preview 640×360');
+
+    view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Renderer could not start')).toBeInTheDocument();
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
+    expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy-a.webm');
+    expect(caption()).toHaveTextContent('Preview 640×360');
+    expect(screen.getByRole('button', { name: 'Render again' })).toBeEnabled();
+  });
+
+  it('keeps the copy that played, its label and a retry when the next request is interrupted', async () => {
+    const played = withObject(result(), 'copy-a.webm');
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(played).mockRejectedValueOnce(new Error('Connection interrupted'));
+    const view = render(tree(fake));
+    decodesAs(await screen.findByTestId('clip-copy-video'), 640, 360);
+
+    view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Connection interrupted')).toBeInTheDocument();
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
+    expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy-a.webm');
+    expect(caption()).toHaveTextContent('Preview 640×360');
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  });
+
+  it('keeps the copy that played when the replacement never decodes', async () => {
+    const played = withObject(result(), 'copy-a.webm');
+    const replacement = withObject(result({ revision: 'revision-2' }), 'copy-b.webm');
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(played).mockResolvedValueOnce(replacement);
+    const view = render(tree(fake));
+    decodesAs(await screen.findByTestId('clip-copy-video'), 640, 360);
+
+    view.rerender(tree(fake, config('revision-2')));
+    await waitFor(() => expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy-b.webm'));
+    // The replacement is not the kept copy until it decodes, so it wears no size yet.
+    expect(screen.queryByTestId('clip-copy-dimensions')).not.toBeInTheDocument();
+    fireEvent.error(screen.getByTestId('clip-copy-video'));
+
+    expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy-a.webm');
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    expect(screen.getByText('Clip preview failed to load')).toBeInTheDocument();
+    expect(caption()).toHaveTextContent('Preview 640×360');
+    expect(screen.getByRole('button', { name: 'Render again' })).toBeEnabled();
+  });
+
+  it('labels a retried replacement with its own decoded size and drops the retired copy', async () => {
+    const played = withObject(result(), 'copy-a.webm');
+    const replacement = withObject(result({ revision: 'revision-2' }), 'copy-b.webm');
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(played)
+      .mockResolvedValue(result({ copy: false, phase: 'copy', state: 'failed', error: 'Renderer could not start' }));
+    fake.render.mockResolvedValue(replacement);
+    const view = render(tree(fake));
+    const retired = await screen.findByTestId('clip-copy-video');
+    decodesAs(retired, 640, 360);
+
+    view.rerender(tree(fake, config('revision-2')));
+    fireEvent.click(await screen.findByRole('button', { name: 'Render again' }));
+    await waitFor(() => expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy-b.webm'));
+    expect(screen.queryByTestId('clip-copy-dimensions')).not.toBeInTheDocument();
+    decodesAs(screen.getByTestId('clip-copy-video'), 320, 180);
+    expect(caption()).toHaveTextContent('Preview 320×180');
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+
+    // The retired copy left the Stage with its element, so a late report of its own size has
+    // nowhere left to land.
+    expect(retired).not.toBeInTheDocument();
+    expect(screen.getByTestId('clip-copy-video')).not.toBe(retired);
+  });
+
+  it('never wears the displaced size when a replacement lands on the same saved revision', async () => {
+    const played = withObject(result({ current: false }), 'copy-a.webm');
+    const replacement = withObject(result(), 'copy-b.webm');
+    const fake = client();
+    fake.lookup.mockResolvedValue(played);
+    fake.render.mockResolvedValue(replacement);
+    render(tree(fake));
+    decodesAs(await screen.findByTestId('clip-copy-video'), 640, 360);
+    expect(caption()).toHaveTextContent('Preview 640×360');
+
+    // The saved selector is unchanged, so only the object on screen moves on.
+    fireEvent.click(screen.getByRole('button', { name: 'Render again' }));
+    await waitFor(() => expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy-b.webm'));
+    expect(screen.queryByTestId('clip-copy-dimensions')).not.toBeInTheDocument();
+    decodesAs(screen.getByTestId('clip-copy-video'), 320, 180);
+    expect(caption()).toHaveTextContent('Preview 320×180');
+  });
+
+  it('keeps the middle still, its label and a retry when the next task fails in Safari', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI);
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(result())
+      .mockResolvedValue(result({ copy: false, phase: 'copy', state: 'failed', error: 'Renderer could not start' }));
+    const view = render(tree(fake));
+    const still = await screen.findByAltText('Rendered clip, middle frame');
+    // The sheet decodes three frames wide; the copy it shows is one frame.
+    Object.defineProperties(still, { naturalWidth: { value: 960, configurable: true }, naturalHeight: { value: 360, configurable: true } });
+    fireEvent.load(still);
+    expect(caption()).toHaveTextContent('Preview 320×360');
+
+    view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Renderer could not start')).toBeInTheDocument();
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    expect(screen.getByAltText('Rendered clip, middle frame')).toHaveAttribute('src', '/objects/sheet.png');
+    expect(caption()).toHaveTextContent('Preview 320×360');
+    expect(screen.getByRole('button', { name: 'Render again' })).toBeEnabled();
   });
 });
 

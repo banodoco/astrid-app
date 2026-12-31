@@ -1,3 +1,4 @@
+import {studio,watchChannel} from './listening.js'
 import {G,V,T,box,cone,ball,rod,ring,ivory,ink,wood,grain,bark,brass,step,sin,cos,mix,tick,light} from './kit.js'
 import {stoneBlock} from './approach.js'
 import {catchLight} from './studio-glass.js'
@@ -49,15 +50,15 @@ function gpuHealthy(k){
  const r=((h^(h>>>15))>>>0)/4294967296
  return k===0?24+4*r:22+26*r
 }
-function gpuLocalU(t){
- if(!Number.isFinite(t))return 0
+function gpuInterval(t){
+ if(!Number.isFinite(t))t=0
  if(t<0){
   let k=-1,end=0
   for(;;k--){
    const h=gpuHealthy(k),dur=h+5,start=end-dur
    if(t>=start){
     const local=t-start
-    return local<h?9*(local/h):9+(local-h)
+    return {u:local<h?9*(local/h):9+(local-h),cycle:k,remaining:h-local}
    }
    end=start
   }
@@ -67,13 +68,13 @@ function gpuLocalU(t){
   const h=gpuHealthy(k),dur=h+5
   if(t<start+dur){
    const local=t-start
-   return local<h?9*(local/h):9+(local-h)
+   return {u:local<h?9*(local/h):9+(local-h),cycle:k,remaining:h-local}
   }
   start+=dur
  }
 }
 export function gpuState(t){
- const u=gpuLocalU(t)
+ const {u,cycle,remaining}=gpuInterval(t)
  const steam=step(9.0,9.8,u)*(1-step(13.35,13.95,u))
  const rattle=step(9.0,9.5,u)*(1-step(12.2,12.5,u))*(u<11.2?1:.45)
  const crashed=step(11.15,11.30,u)*(1-step(13.28,13.52,u))
@@ -89,11 +90,11 @@ export function gpuState(t){
  const lift=Math.min(1,w1+w2+retLift)
  const green=u<9.0?1:step(13.40,13.60,u)
  const redBlink=(1-green)*(.5+.5*sin(u*(u<11.2?18:28)))
- return {u,steam,rattle,crashed,whack,green,stare,reach,lift,redBlink}
+ return {u,cycle,remaining,steam,rattle,crashed,whack,green,stare,reach,lift,redBlink}
 }
 export function typePose(t,j){
  const age=ageOfDrawing(t),gs=gpuState(t)
- const pause=Math.max(gs.stare,gs.reach)
+ const pause=Math.max(gs.stare,gs.reach,studio.open)
  const working=step(0,.22,age)*step(3.739,3.266,age)*(1-pause)
  const phase=(age-delay)/interval
  const current=(j>0?0:1)
@@ -116,9 +117,9 @@ export function artistLook(head,t,phase){
  const lookY=mix(.58,.74,gs.reach)+.04*sin(t*4.5)
  const lookX=mix(.58,.44,gs.reach)+.10*gs.whack-.07*gs.lift
  const lookZ=mix(-.06,-.08,gs.reach)+.05*gs.whack
- head.rotation.y=mix(baseY,lookY,gs.stare)
- head.rotation.x=mix(baseX,lookX,gs.stare)
- head.rotation.z=mix(baseZ,lookZ,gs.stare)
+ head.rotation.y=mix(baseY,lookY,gs.stare)+.108*studio.sway
+ head.rotation.x=mix(baseX,lookX,gs.stare)-.16*studio.groove+.39*studio.pulse
+ head.rotation.z=mix(baseZ,lookZ,gs.stare)-.12*studio.sway
 }
 
 function monitorCase(p){
@@ -1326,6 +1327,7 @@ vec3 genDiscoMink(vec2 q,float pAA,float gHash,float gHash2,float clock,float de
  const display=new T.Mesh(new T.PlaneGeometry(.852,.576),material)
  display.name='star-panel';display.position.set(0,.006,.047)
  panel.add(display)
+ const watch=watchChannel(panel,display),blue=new T.Color(0x7794ff)
  const glow=light(p,-.373,1.078,-.087,.64,1.431)
  const warm=new T.Color(0xffae71),cream=new T.Color(0xffe5ae),errRed=new T.Color(0xff3828)
  tick.push(t=>{
@@ -1333,14 +1335,15 @@ vec3 genDiscoMink(vec2 q,float pAA,float gHash,float gHash2,float clock,float de
   const gs=gpuState(t)
   gpuCrash.value=gs.crashed
   const u=t-begin
+  watch(t,gs,u)
   const s=(u-delay)/interval
   amount.value=u<.276?8:Math.max(0,Math.min(8,s))
   inkOn.value=1-step(0,.251,u)*step(.446,.298,u)
   const pulse=burst.value=step(3.027,3.341,u)*step(4.756,3.522,u)
   catchLight(pulse)
   const errFlick=gs.crashed*(.72+.28*sin(t*31))
-  glow.powerFactor=.813+.163*daylight.value+.741*pulse+.32*errFlick
-  glow.color.copy(warm).lerp(cream,pulse).lerp(errRed,gs.crashed*.68)
+  glow.powerFactor=.813+.163*daylight.value+.741*pulse+.32*errFlick+.38*studio.open+.25*studio.pulse
+  glow.color.copy(warm).lerp(cream,pulse).lerp(errRed,gs.crashed*.68).lerp(blue,studio.open)
  })
- return ()=>{if(now-begin>3.808)begin=now}
+ return ()=>{if(!studio.open&&now-begin>3.808)begin=now}
 }

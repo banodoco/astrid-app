@@ -1,6 +1,7 @@
 import { planetAngle, planetCamera } from './planetTime';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { VisionDialog } from '../VisionDialog';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
@@ -9,6 +10,7 @@ import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
 const livingPlanetPoster = new URL('./living-planet-poster.png', import.meta.url).href;
+const studioAssets = `${import.meta.env.BASE_URL ?? '/'}living-planet/`;
 const defaults = { zoom: planetCamera.zoom, x: 0, y: 0 };
 const sliders = [
   ['zoom', 'Zoom', .4, 3.6, .01],
@@ -78,6 +80,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const [transitionLive, setTransitionLive] = useState(
     () => !!document.documentElement.dataset.astridPageTransition);
   const [finished, setFinished] = useState(false);
+  const [watching, setWatching] = useState(false);
   const [adjustments, setAdjustments] = useState<Partial<typeof defaults & { angle: number }>>({});
   const tuning = { ...defaults, angle: planetAngle(session.getSnapshot().hours), ...adjustments };
   const [showTuner] = useState(() => {
@@ -232,6 +235,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     const start = async () => {
       const callbacks: PlanetCallbacks = {
         onReady: () => setRendered(true),
+        onStudio: () => { if (mounted) setWatching(true); },
         onLost: () => {
           flushSync(() => {
             setFinished(false);
@@ -243,7 +247,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       if (compact) {
         const { initMobilePlanet } = await import('./mobilePlanet');
         if (!mounted) return;
-        scene = initMobilePlanet(stage, callbacks, session.getSnapshot(), mobile && !reduced, unavailable);
+        scene = initMobilePlanet(stage, callbacks, session.getSnapshot(), mobile && !reduced, unavailable, !reduced);
       } else {
         const { initPlanetEngine } = await import('./planetEngine');
         if (!mounted) return;
@@ -262,14 +266,15 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, [boot, canRender, compact, mobile, reduced, session]);
 
   useLayoutEffect(() => {
-    engine?.setPaused(!active || !inView || transitionLive);
+    engine?.setPaused(!active || !inView || transitionLive || watching);
+    if (!active && watching) setWatching(false);
     // The compact canvas preserves its last frame. Keep that exact view for
     // scroll-back, modal dismissal and the next Home-to-Vision transition.
     if (!compact && (!active || !inView)) {
       setRendered(false);
       setFinished(false);
     }
-  }, [active, inView, transitionLive, engine, compact]);
+  }, [active, inView, transitionLive, engine, compact, watching]);
 
   useEffect(() => {
     if (!engine || !active || !inView) return;
@@ -291,6 +296,14 @@ export function PublicAstridPlanet({ live, active = true, session }: {
             {!poster && !canRender && <img src={livingPlanetPoster} decoding="async" alt="" />}
           </div>}
       </div>
+      {watching && active && (
+        <VisionDialog className="astrid-studio" identity="studio" title="A break with Melih"
+          eyebrow="banodoco · #showcase" onClose={() => setWatching(false)}>
+          <video controls playsInline muted autoPlay={!reduced}
+            poster={studioAssets + 'studio.webp'} src={studioAssets + 'banodoco.mp4'}
+            aria-label="The artist takes a break from ComfyUI to watch Melih’s neon drawings in banodoco, nodding along in headphones." />
+        </VisionDialog>
+      )}
       {showTuner && rendered && engine && <div className="planet-tuner">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Tune planet</button>
         {open && <section aria-label="Zoom & Orientation Tuner">

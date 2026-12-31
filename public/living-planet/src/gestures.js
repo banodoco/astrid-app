@@ -30,9 +30,10 @@ export function contacts({orbit,zoom,tap,embed=false}){
    pointers.set(id,current)
    return
   }
+  if(!press&&!dragged)return
   if(!dragged&&distance(current,press)<(e.pointerType==='touch'?7:4))return
   if(last.x===current.x&&last.y===current.y)return
-  if(embed&&!dragged&&e.pointerType==='touch'&&Math.abs(current.y-last.y)>Math.abs(current.x-last.x))return
+  if(embed&&!dragged&&e.pointerType==='touch'&&Math.abs(current.y-last.y)>Math.abs(current.x-last.x)){press=null;return}
   dragged=true
   pointers.set(id,current)
   orbit(current.x-last.x,current.y-last.y)
@@ -40,11 +41,13 @@ export function contacts({orbit,zoom,tap,embed=false}){
  function up(e,cancelled=false){
   if(!pointers.has(e.pointerId))return
   if(!cancelled)move(e)
-  const shouldTap=!cancelled&&!dragged&&press&&pointers.size===1
+  // A vertical pan belongs to the host page. It can reach pointerup
+  // without ever orbiting, so recheck the full displacement as well.
+  const shouldTap=!cancelled&&!dragged&&press&&pointers.size===1&&distance(point(e),press)<7
   pointers.delete(e.pointerId)
   if(pointers.size)dragged=true
   press=null
-  if(shouldTap&&!embed)tap(e)
+  if(shouldTap)tap(e)
  }
  return {down,move,up,get count(){return pointers.size},clear(){pointers.clear();press=null;dragged=false}}
 }
@@ -68,7 +71,7 @@ export function attachGestures(canvas,{hover,leave,orbit,zoom,tap,embed=false}){
  }
  canvas.onpointermove=e=>{
   if(events.count===0){
-   if(!embed&&e.pointerType!=='touch')hover(e)
+   if(e.pointerType!=='touch')hover(e)
   }else events.move(e)
  }
  function finish(e,cancel){

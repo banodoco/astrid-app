@@ -1,22 +1,23 @@
 import { skyState } from '../publicAstridSkyRender';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
-import { planetAngle, planetCamera, planetFocalLength } from './planetTime';
+import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './planetTime';
 
 // The full scene constructs ~19,000 objects on the main thread. This is the
 // same geometry at phone resolution, with ambient shadow and lantern lighting
 // baked by scripts/astrid-landing/bake-mobile-planet.mjs. One draw call, no
 // iframe, float render targets, import map or in-browser mesh processing.
 const meshUrl = new URL('./mobile-planet.bin', import.meta.url).href;
+const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp`;
 const vertexShader = `#version 300 es
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 groupAndSky;
 layout(location=2) in vec4 pigment;
 uniform vec3 camera;
-uniform vec2 motion;
+uniform vec4 motion;
 out vec3 world;
 out vec3 base;
 out vec2 light;
-flat out float water;
+flat out float groupId;
 
 vec2 turn(vec2 p, float a) {
   return mat2(cos(a), -sin(a), sin(a), cos(a)) * p;
@@ -34,8 +35,16 @@ void main() {
   } else if (group == 2. || group == 3.) {
     p.xz = turn(p.xz, motion.y - .275*t);
     p.y += group == 2. ? 1.44*sin(.3493 - .275*t) - .493 : .39*sin(.465*t + .66) - .239;
+  } else if (group == 5.) {
+    // Pivot through the neck in the artist's seat frame, headphones included.
+    const vec3 neck = vec3(3.515, 1.531, 3.3204);
+    p -= neck;
+    p.xz = turn(p.xz, 2.112);
+    p.yz = turn(p.yz, -motion.z);
+    p.xz = turn(p.xz, -2.112);
+    p += neck;
   }
-  water = group == 4. ? 1. : 0.;
+  groupId = group;
   world = p;
   base = pigment.rgb;
   light = vec2(groupAndSky.y / 255., pigment.a);
@@ -49,22 +58,29 @@ void main() {
 const fragmentShader = `#version 300 es
 precision highp float;
 uniform vec4 sun;
-uniform vec2 motion;
+uniform vec4 motion;
+uniform sampler2D monitor;
 in vec3 world;
 in vec3 base;
 in vec2 light;
-flat in float water;
+flat in float groupId;
 out vec4 color;
 
 void main() {
   vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
+  if (groupId == 6.) {
+    // The 48×32 cells include the ComfyUI view on either end of the break.
+    vec2 cell = vec2(mod(motion.w, 8.), floor(motion.w / 8.));
+    color = texture(monitor, (cell + clamp(light, .016, .984)) / 8.);
+    return;
+  }
   vec3 key = normalize(vec3(sun.x, sun.y, .46));
   float day = sun.z;
   float sky = smoothstep(.01,.65,light.x);
   float direct = max(0., dot(normal, key));
   float rim = max(0., dot(normal, normalize(vec3(-key.x,.6,-1.))));
   vec3 surface = base;
-  if (water > .5) {
+  if (groupId == 4.) {
     float flow = 11.*world.y + 7.*motion.x + 2.5*sin(37.*(world.x+world.z));
     surface += vec3(.14,.20,.21) * (.5+.5*sin(flow));
   }
@@ -107,7 +123,11 @@ function prepare(gl: WebGL2RenderingContext, data: ArrayBuffer) {
   const indices = new Uint16Array(data, indexStart);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   gl.enable(gl.DEPTH_TEST);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([36,32,55,255]));
   return {
+    screenReady: false,
     camera: gl.getUniformLocation(program, 'camera'),
     motion: gl.getUniformLocation(program, 'motion'),
     sun: gl.getUniformLocation(program, 'sun'),
@@ -120,13 +140,14 @@ const radians = Math.PI / 180;
 
 export function initMobilePlanet(
   parent: HTMLDivElement, callbacks: PlanetCallbacks, initial: PlanetTime,
-  animate: boolean, onUnavailable: () => void,
+  animate: boolean, onUnavailable: () => void, animateStudio = animate,
 ): PlanetEngineAPI {
   const canvas = document.createElement('canvas');
   canvas.className = 'planet-mobile';
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'slider');
   canvas.setAttribute('aria-label', 'Turn the planet through the day');
+  canvas.setAttribute('aria-description', 'Press Enter to watch the artist in the studio');
   canvas.setAttribute('aria-valuemin', '0');
   canvas.setAttribute('aria-valuemax', '24');
   // WebKit can clear the composited backing store between idle frames and
@@ -135,12 +156,22 @@ export function initMobilePlanet(
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, preserveDrawingBuffer: true });
   if (!gl) throw new Error('WebGL 2 unavailable');
   parent.append(canvas);
+  // Keep the notes legible at phone scale without adding a draw call.
+  const notes = document.createElement('span');
+  notes.className = 'planet-studio-notes';
+  notes.setAttribute('aria-hidden', 'true');
+  notes.hidden = true;
+  if (animateStudio) parent.append(notes);
+  let reel: HTMLImageElement | undefined;
+  let studioTime = 0;
   const request = new AbortController();
   let fence: WebGLSync | null = null;
   let scene: ReturnType<typeof prepare> | undefined;
   let mesh: ArrayBuffer | undefined;
   let { hours, times } = initial;
   let zoom = planetCamera.zoom, angleOffset = 0;
+  let studio: ReturnType<typeof studioOnPlanet> = null;
+  let lastYaw: number | undefined, lastZoom: number | undefined;
   let frame = 0, last = 0, elapsed = 0;
   let paused = true, drawn = false, revealed = false;
   let drag: { id: number; x: number; y: number; time: number; active: boolean } | null = null;
@@ -170,7 +201,7 @@ export function initMobilePlanet(
     if (!scene || !gl || paused || gl.isContextLost()) return;
     const dt = last ? Math.min((now - last) / 1000, .16) : 0;
     // Leave headroom for page scrolling and the sky on high-refresh phones.
-    if (animate && revealed && last && !pending && !speed && dt < .08) { schedule(); return; }
+    if (revealed && last && !pending && !speed && dt < (animate ? .08 : .12)) { schedule(); return; }
     // Keep at most one frame in flight. Otherwise a software GPU or a busy
     // WebKit compositor can strand page input while old frames stack up.
     if (fence) {
@@ -194,6 +225,37 @@ export function initMobilePlanet(
     const west = Math.sin((hours - noon) * Math.PI / 12);
     const twilight = Math.max(0, 1 - Math.min(Math.abs(hours - times.sunrise), Math.abs(hours - times.sunset)) / 1.5);
     const yaw = (planetAngle(hours) + angleOffset) * radians;
+    if (yaw !== lastYaw || zoom !== lastZoom) {
+      studio = studioOnPlanet(yaw, zoom);
+      lastYaw = yaw;
+      lastZoom = zoom;
+      if (studio) {
+        notes.style.left = `${(studio.x + .26 * studio.radius) * 100}%`;
+        notes.style.top = `${(studio.y - .22 * studio.radius) * 100}%`;
+      }
+    }
+    // The planet never waits on the reel. Only run this clock while the
+    // open wall faces the visitor. A slow fetch still starts on frame zero.
+    if (revealed && studio && !reel) {
+      reel = new Image();
+      reel.decoding = 'async';
+      reel.fetchPriority = 'low';
+      reel.onload = schedule;
+      reel.src = screenUrl;
+    }
+    if (!scene.screenReady && reel?.complete && reel.naturalWidth) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, reel);
+      scene.screenReady = true;
+    }
+    const playing = animateStudio && studio && scene.screenReady && revealed;
+    if (playing) studioTime += dt;
+    const age = Math.max(0, studioTime - 3.6) % 31;
+    const cell = age < 10.84 ? Math.round(age * 63 / 10.84) : 0;
+    const beat = age - .42;
+    const groove = Math.max(0, Math.min(1, beat / .66, (10 - beat) / .65));
+    const nod = groove * (.39 * Math.cos(beat * 4 * Math.PI) - .16);
+    const showNotes = !!playing && groove > 0;
+    if (notes.hidden === showNotes) notes.hidden = !showNotes;
     // Changing either canvas dimension clears its backing store. Wait for
     // the GPU fence and resize on the very draw that replaces those pixels.
     // The last frame stays visible during a rotation or toolbar change.
@@ -204,7 +266,7 @@ export function initMobilePlanet(
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform3f(scene.camera, yaw, planetCamera.elevation, planetFocalLength(zoom));
-    gl.uniform2f(scene.motion, elapsed, orbit);
+    gl.uniform4f(scene.motion, elapsed, orbit, nod, cell);
     gl.uniform4f(scene.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
     gl.drawElements(gl.TRIANGLES, scene.indices, gl.UNSIGNED_SHORT, 0);
     fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -220,9 +282,16 @@ export function initMobilePlanet(
       drawn = true;
       callbacks.onReady();
     }
-    if (animate && revealed) schedule();
+    if (animate && revealed || playing) schedule();
   }
 
+  function overStudio(event: PointerEvent) {
+    if (!studio) return false;
+    const rect = canvas.getBoundingClientRect();
+    const dx = event.clientX - rect.left - studio.x * rect.width;
+    const dy = event.clientY - rect.top - studio.y * rect.height;
+    return Math.hypot(dx, dy) < Math.max(22, rect.height * studio.radius);
+  }
   canvas.onpointerdown = event => {
     if (event.button !== 0 || drag || paused) return;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, active: false };
@@ -230,6 +299,9 @@ export function initMobilePlanet(
     canvas.setPointerCapture(event.pointerId);
   };
   canvas.onpointermove = event => {
+    if (!drag && event.pointerType === 'mouse') {
+      canvas.style.cursor = overStudio(event) ? 'pointer' : '';
+    }
     if (!drag || drag.id !== event.pointerId) return;
     const dx = event.clientX - drag.x;
     if (!drag.active) {
@@ -259,11 +331,18 @@ export function initMobilePlanet(
   }, { passive: true, signal: request.signal });
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
     if (!drag || event.pointerId !== drag.id) return;
+    const tapped = event.type === 'pointerup' && !drag.active && revealed &&
+      Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6 && overStudio(event);
     if (event.type !== 'pointerup' || event.timeStamp - drag.time > 85) speed = 0;
     drag = null;
+    if (tapped) callbacks.onStudio();
   };
   canvas.onkeydown = event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Enter' && !event.repeat && !paused && revealed) {
+      callbacks.onStudio();
+      return;
+    }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') pending -= 1;
     else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') pending += 1;
     else if (event.key === 'Home') pending = -hours;
@@ -302,7 +381,7 @@ export function initMobilePlanet(
       // clocks only once the visitor can see them.
       revealed = true;
       last = 0;
-      if (animate) schedule();
+      schedule();
     },
     setTimeOfDay(next) {
       if (next.hours === hours && times.sunrise === next.times.sunrise && times.sunset === next.times.sunset) return;
@@ -319,6 +398,7 @@ export function initMobilePlanet(
       stop();
       observer.disconnect();
       request.abort();
+      notes.remove();
       canvas.remove();
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     },

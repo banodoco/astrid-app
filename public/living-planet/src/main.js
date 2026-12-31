@@ -1,3 +1,4 @@
+import {studio} from './listening.js'
 import {T,world,tick,district,spots,V,clamp,mix,step,rand,TAU,sin,cos} from './kit.js'
 import {land} from './terrain.js'
 import {rivers,touchWater} from './water.js'
@@ -139,9 +140,27 @@ function rotate(delta){
  if(embed&&delta!==0)userDriven=true
  invalidate()
 }
+// The host can show the full film on a deliberate tap. Project just the
+// open studio wall instead of raycasting the whole island on pointermove.
+const studioPoint=V()
+function overStudio(e){
+ if(!studio.facing)return false
+ const rect=canvas.getBoundingClientRect()
+ studioPoint.set(3.21,1.58,3.35).project(camera)
+ const radius=.56*rect.height*camera.projectionMatrix.elements[5]/21
+ const dx=e.clientX-rect.left-rect.width*(.5+.5*studioPoint.x)
+ const dy=e.clientY-rect.top-rect.height*(.5-.5*studioPoint.y)
+ return Math.hypot(dx,dy)<Math.max(22,radius)
+}
+function visitStudio(){
+ if(parent!==window)parent.postMessage({type:'living-planet:studio'},location.origin)
+}
+if(embed)$('#tips').textContent='Turn the planet with the arrow keys. Press Enter to watch the artist in the studio.'
 const gestures=attachGestures(canvas,{
  embed,
- hover(e){hoverPoint.clientX=e.clientX;hoverPoint.clientY=e.clientY;cursor=hoverPoint;if(paused)updateHover()},
+ hover(e){
+  if(embed){canvas.style.cursor=overStudio(e)?'pointer':'grab';return}
+  hoverPoint.clientX=e.clientX;hoverPoint.clientY=e.clientY;cursor=hoverPoint;if(paused)updateHover()},
  leave:hideHint,
  orbit(dx,dy){
   if(selected)reset()
@@ -151,6 +170,7 @@ const gestures=attachGestures(canvas,{
  },
  zoom:magnify,
  tap(e){
+  if(embed){if(overStudio(e))visitStudio();return}
   invalidate()
   const spot=over(e),rect=canvas.getBoundingClientRect()
   const position=new T.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height)
@@ -209,6 +229,7 @@ window.onkeydown=e=>{
  if($('dialog').open||e.ctrlKey||e.altKey||e.metaKey||e.target.matches('input,textarea,select')||e.isComposing)return
  const k=e.key.toLowerCase()
  if(embed){
+  if(k==='enter'&&!e.repeat){visitStudio();return}
   if(k!=='arrowleft'&&k!=='arrowright')return
   gestures.stop()
   rotate(k==='arrowleft'?-15:15)
@@ -347,6 +368,7 @@ function loop(now,dt,resumed){
  angle=mix(angle,targetA,f);tilt=mix(tilt,targetTilt,f);zoom=mix(zoom,targetZoom,f);clock=mix(clock,hours,f);aim.lerp(point,f)
  if(!paused||t===0){
   t+=dt
+  studio.facing=cos(angle*rad-.093)>.62
   for(let i=0;i<tick.length;i++)tick[i](t,paused?0:dt)
  }
  if(selected?.p.userData.live&&!selected.airborne&&!selected.focus){

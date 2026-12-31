@@ -133,6 +133,57 @@
   -webkit-tap-highlight-color: transparent;
 }
 .planet-mobile:active { cursor: grabbing; }
+.planet-studio-notes {
+  position: absolute;
+  pointer-events: none;
+  color: #ffe599;
+  font: bold clamp(13px, 2.3vw, 18px)/1 system-ui, sans-serif;
+  text-shadow: 0 1px 3px #371626, 0 0 6px #58213080;
+}
+.planet-stage:has(.planet-denoise) .planet-studio-notes,
+.astrid-vision-planet:not([data-live]) .planet-studio-notes { display: none; }
+.planet-studio-notes::before, .planet-studio-notes::after {
+  content: '♫';
+  position: absolute;
+  opacity: 0;
+  animation: studio-note 2s infinite both;
+}
+.planet-studio-notes::after { content: '♪'; left: 10px; color: #b7eeff; animation-delay: .5s; }
+@keyframes studio-note {
+  0% { opacity: 0; transform: translate(-45%, -20%) scale(.5); }
+  13%, 34% { opacity: 1; }
+  59%, 100% { opacity: 0; transform: translate(-95%, -180%) rotate(-12deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .planet-studio-notes { display: none; }
+}
+
+/* Keep this little film edge to edge, even in the portrait dialog layout. */
+.astrid-vision dialog.astrid-studio {
+  pointer-events: auto;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(960px, 96vw, calc((100dvh - 106px) * 1.6));
+  height: fit-content;
+  max-height: 96dvh;
+  border-radius: 17px;
+}
+.astrid-studio .astrid-vision-details-shell {
+  height: auto;
+  max-height: none;
+  flex-direction: column-reverse;
+}
+.astrid-studio .astrid-vision-details-header {
+  padding: 12px 18px;
+  min-height: 0;
+  border: 0;
+  align-items: center;
+}
+.astrid-studio .astrid-vision-details-header h2 { font-size: clamp(20px, 4vw, 27px); }
+.astrid-studio .astrid-vision-details-eyebrow { margin-bottom: 4px; font-size: 11px; }
+.astrid-studio .astrid-vision-details-scroll { padding: 0; }
+.astrid-studio video { display: block; width: 100%; aspect-ratio: 8 / 5; background: #241827; }
 .planet-mobile:focus-visible { outline: none; }
 .astrid-vision-planet:has(.planet-mobile:focus-visible) {
   outline: 2px solid var(--astrid-accent);

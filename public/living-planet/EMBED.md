@@ -42,7 +42,7 @@ Local deviations from upstream, all under `?embed`:
   so the planet is never cropped at any zoom level. The post shader also
   fades alpha at the canvas edges (`edgeFade` in `src/renderer.js`, widening
   only beyond the fit range) as a safety net for landmark-focus shifts.
-  Bump the `?v=28` asset version when files in this copy change.
+  Bump the `?v=29` asset version when files in this copy change.
 - `src/main.js`: the `K` compare shortcut is ignored in embed mode (the
   concept-art `references/` are not shipped in the embed copy).
 - The host seeds the local hour, orientation and twilight bounds together.
@@ -54,9 +54,22 @@ Local deviations from upstream, all under `?embed`:
 - On first draw the embed reports ready and holds the 104-column image for
   the host's projected preview. The host's `living-planet:denoise-finish`
   releases the render loop. The final detail steps advance on visible frames.
+- The artist takes an automatic listening break between ComfyUI runs.
+  `src/listening.js` shares a clock with the monitor, headphones, arms and
+  notes. The three silent `melih-*.webp` sheets split the supplied portrait
+  clip at 0, 10 and 20 seconds. Each uses 36×64 frames at 8 fps in a 10×8
+  grid. Only one sheet loads per break while the room faces the camera.
+- On the compact planet, `studio-screen.webp` holds 64 views of the monitor
+  at 48×32 in an 8×8 grid, including both app switches. The studio head and
+  screen occupy groups 5 and 6 of the existing mesh. After geometry edits,
+  run `node scripts/astrid-landing/bake-mobile-planet.mjs` followed by
+  `node scripts/astrid-landing/bake-mobile-planet-preview.mjs`.
+- Tapping the open room or pressing Enter on the globe opens a silent
+  close-up in the host. Only this view requests `studio.webp` and
+  `banodoco.mp4`. No part of the automatic scene depends on the close-up.
 - Not shipped: `work/`, `docs/`, `references/`, `server.mjs`, `package.json`.
 
-All embed assets carry a `?v=28` cache-bust (stylesheet, pre-bundled entry and
+All embed assets carry a `?v=29` cache-bust (stylesheet, pre-bundled entry and
 an import map pinning the vendored three modules): bump the version whenever
 files in this copy change, or long-lived host tabs keep running the old build.
 

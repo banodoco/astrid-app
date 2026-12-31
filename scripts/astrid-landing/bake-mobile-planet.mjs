@@ -34,9 +34,22 @@ world.updateMatrixWorld(true);
 await Promise.all([simplifier.ready, encoder.ready]);
 // Keep the airborne models and falling water in their own animation groups.
 // The group numbers and vertex packing are shared with mobilePlanet.ts.
-const parts = [[], [], [], [], []];
+const parts = [[], [], [], [], [], [], []];
+const head = world.getObjectByName('artist-headphones').parent;
+const listening = new Set();
+head.traverse(child => listening.add(child));
 world.traverseVisible((mesh) => {
   if (!mesh.isMesh || mesh.geometry.isInstancedBufferGeometry || mesh.material.opacity < 0.49) return;
+  // The vapour vertex shader shrinks its unit quad to the width of a mug.
+  // Baking the raw quad as opaque geometry covers half the monitor.
+  if (mesh.name === 'tea-steam') return;
+  if (listening.has(mesh)) return parts[5].push(mesh);
+  if (mesh.name === 'star-panel') {
+    // Keep the screen in front of the simplified bezel.
+    mesh.position.z += .012;
+    mesh.updateWorldMatrix(true, false);
+    return parts[6].push(mesh);
+  }
   let root = mesh;
   while (root.parent !== world) root = root.parent;
   const group =
@@ -96,7 +109,7 @@ for (const [group, meshes] of parts.entries()) {
     3,
     [0.02, 0.02, 0.02],
     locked,
-    [85000, 5000, 1400, 1500, 1700][group] * 3,
+    [85000, 5000, 1400, 1500, 1700, 480, 2][group] * 3,
     1,
     ['Permissive', 'Prune'],
   );
@@ -108,7 +121,11 @@ for (const [group, meshes] of parts.entries()) {
       xyz.set(pos.subarray(i * 3, i * 3 + 3), map[i] * 3);
       color.set(rgb.subarray(i * 3, i * 3 + 3), map[i] * 3);
     }
-  if (err > 0.01) throw new Error('Review the simplification error for group ' + group);
+  // The head is a fraction of a world unit across. Measure the error in
+  // world units here so detail stays within a pixel on the phone mesh.
+  if (group === 5 ? err * simplifier.getScale(pos, 3) > .04 : err > .01) {
+    throw new Error('Review the simplification error for group ' + group);
+  }
   outputs.push({ xyz, color, tri });
 }
 // Orthographic visibility per vertex. A ring of samples around and above
@@ -192,6 +209,13 @@ for (const [group, part] of outputs.entries()) {
     data[cursor + 7] = byte(ambient[i / 3]);
     for (let j = 0; j < 3; j++) data[cursor + 8 + j] = byte(color[i + j]);
     data[cursor + 11] = byte(warm);
+    if (group === 6) {
+      // The emissive screen needs UVs in place of its two lighting bytes.
+      const screen = parts[6][0];
+      screen.worldToLocal(pos);
+      data[cursor + 7] = byte(.5 + pos.x / screen.geometry.parameters.width);
+      data[cursor + 11] = byte(.5 - pos.y / screen.geometry.parameters.height);
+    }
     cursor += 12;
   }
   for (const i of tri) {

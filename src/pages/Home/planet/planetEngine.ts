@@ -5,6 +5,7 @@ export type PlanetTime = Pick<PublicAstridSkySceneSnapshot, 'hours' | 'times'>;
 export interface PlanetCallbacks {
   onReady: () => void;
   onLost: () => void;
+  onStudio: () => void;
   onTimeChange: (hours: number) => void;
 }
 
@@ -38,7 +39,7 @@ function frameSrc({ hours, times }: PlanetTime): string {
   const hour = wrapHours(hours);
   const params = new URLSearchParams({ angle: String(planetAngle(hour)), zoom: planetCamera.zoom.toFixed(2), hour: String(hour) });
   for (const [key, value] of Object.entries(planetSun(times))) params.set(key, String(value));
-  return `living-planet/index.html?embed&${params}&v=28`;
+  return `living-planet/index.html?embed&${params}&v=29`;
 }
 
 export function initPlanetEngine(
@@ -96,6 +97,10 @@ export function initPlanetEngine(
       if (!paused && current === frame.contentDocument && current?.documentElement.hasAttribute('data-drawn')) {
         callbacks.onReady();
       }
+      return;
+    }
+    if (!paused && data?.type === 'living-planet:studio' && current === frame.contentDocument) {
+      callbacks.onStudio();
       return;
     }
     if (paused || data?.type !== TIME_MESSAGE || data.userDriven !== true ||

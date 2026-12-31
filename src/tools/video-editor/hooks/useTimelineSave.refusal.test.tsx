@@ -15,7 +15,8 @@ import { buildTimelineData, type TimelineData } from '../lib/timeline-data';
 import { createDefaultTimelineConfig } from '../lib/defaults';
 import { loadTimelineDraft, saveTimelineDraft } from '../data/timelineDraftIndexedDb';
 import { HEAD_BUSY_COPY } from '../commands/localSaveSession';
-import { BOOTSTRAP_TIMED_OUT_COPY, RECOVERY_PIN_MISSING_COPY, RECOVERY_PUBLICATION_MOVED_COPY } from './saveBar';
+import { BOOTSTRAP_HEAD_BUSY_COPY, BOOTSTRAP_MISSING_PIN_COPY, BOOTSTRAP_PUBLICATION_MOVED_COPY,
+  BOOTSTRAP_TIMED_OUT_COPY, RECOVERY_PIN_MISSING_COPY, RECOVERY_PUBLICATION_MOVED_COPY } from './saveBar';
 import type { DataProvider } from '../data/DataProvider';
 import type { TimelineConfig } from '../types/index.ts';
 
@@ -61,7 +62,9 @@ function applyChanges(payload: Json, changes: Array<{ op: string; path: string[]
   return next;
 }
 
-async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>; failSends?: boolean; gates?: Array<Promise<void>>; waitForOwner?: boolean; canonicalReload?: boolean; basisGate?: Promise<void>; failFirstBasis?: boolean; basisFailure?: unknown; headBusyFirstSend?: boolean } = {}) {
+async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>; failSends?: boolean; gates?: Array<Promise<void>>; waitForOwner?: boolean; canonicalReload?: boolean; basisGate?: Promise<void>; failFirstBasis?: boolean; basisFailure?: unknown; headBusyFirstSend?: boolean;
+  /** The head the Runtime's verified basis reports; a missing publication is a basis with no pin. */
+  basisHead?: { revisionId: string; publicationId?: string } } = {}) {
   const config = createDefaultTimelineConfig();
   const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' },
     { timelineId: TIMELINE, projectId: 'project-commit' }).data.canonical_document;
@@ -118,7 +121,7 @@ async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>;
     loadTimelineCommandBasis: vi.fn(async () => {
       if (failBasis) { failBasis = false; throw options.basisFailure ?? new Error('bootstrap failed'); }
       await options.basisGate;
-      return { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document };
+      return { head: options.basisHead ?? { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document };
     }),
     commitTimeline: send,
     getRecoverableIdentity: vi.fn(async () => ({ actorId: 'actor', realmId: 'realm' })),
@@ -542,6 +545,105 @@ describe('useTimelineSave refused authoring edits', () => {
         kind: 'refused', headline: BOOTSTRAP_TIMED_OUT_COPY, action: 'restart' });
       expect(harness.hook.result.current.saveStatus).toBe('error');
       expect(harness.send).not.toHaveBeenCalled();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('never sends a draft another tab put in the shared slot after this view offered its own', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    const pinned = { baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+      baseHeadPublicationId: 'p0' };
+    const payload = (file: string) => ({ config: { ...base.config, output: { ...base.config.output, file } },
+      registry: base.registry, bundle: null });
+    await saveTimelineDraft(TIMELINE, payload('mine.mp4'), 1,
+      { ownerId: 'this-tab', draftIdentity: 'this-identity', ...pinned });
+    const harness = await mount();
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      // The slot is one row for the whole timeline. Another tab replaces it after this
+      // view read it, and its unsaved work is not this view's to publish.
+      await saveTimelineDraft(TIMELINE, payload('theirs.mp4'), 1,
+        { ownerId: 'other-tab', draftIdentity: 'other-identity', ...pinned });
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      const draft = await loadTimelineDraft(TIMELINE);
+      expect(draft).toMatchObject({ ownerId: 'other-tab', baseHeadPublicationId: 'p0' });
+      expect(draft?.draft).toMatchObject({ config: { output: { file: 'theirs.mp4' } } });
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('does not publish the draft it read when the slot is replaced while the recovered build is running', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    const pinned = { baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+      baseHeadPublicationId: 'p0' };
+    const payload = (file: string) => ({ config: { ...base.config, output: { ...base.config.output, file } },
+      registry: base.registry, bundle: null });
+    await saveTimelineDraft(TIMELINE, payload('mine.mp4'), 1,
+      { ownerId: 'this-tab', draftIdentity: 'this-identity', ...pinned });
+    const harness = await mount();
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      // The replacement lands between the read the retry starts from and the commit it
+      // ends at: the record it built is no longer the record in the slot.
+      const retry = harness.hook.result.current.retryRecoveredDraft();
+      await saveTimelineDraft(TIMELINE, payload('theirs-again.mp4'), 1,
+        { ownerId: 'other-tab', draftIdentity: 'other-identity', ...pinned });
+      await act(async () => { await retry; });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      const draft = await loadTimelineDraft(TIMELINE);
+      expect(draft).toMatchObject({ ownerId: 'other-tab' });
+      expect(draft?.draft).toMatchObject({ config: { output: { file: 'theirs-again.mp4' } } });
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a verified base that carries no acceptance pin, and does not blame a version that moved', async () => {
+    // The Runtime's basis has a revision but no acceptance of it: there is no version
+    // to author against, and no reload turns that into one.
+    const harness = await mount({ waitForOwner: false, basisHead: { revisionId: 'r0' } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_MISSING_PIN_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toBe(RECOVERY_PUBLICATION_MOVED_COPY);
+      expect(harness.hook.result.current.saveStatus).toBe('error');
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toBeNull();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a timeline that moved on since this editor read it, and offers only the restart that re-reads it', async () => {
+    const harness = await mount({ waitForOwner: false, basisHead: { revisionId: 'r1', publicationId: 'p1' } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_PUBLICATION_MOVED_COPY, action: 'restart' });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a verified head the Runtime refused as busy, then starts on the next Try again', async () => {
+    const harness = await mount({ waitForOwner: false, failFirstBasis: true,
+      basisFailure: new ApiError(409, 'conflict', "rows of 'parent_revision' moved while this request verified them", '',
+        { status: 'refused', reason: 'head_busy', base: null, current: null, conflicts: [] }) });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_HEAD_BUSY_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toContain('parent_revision');
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      // Busy is transient: the same restart action starts the session once the Runtime is free.
+      await act(async () => { await harness.hook.result.current.tryAgain(); });
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar).toBeNull());
+      expect(harness.hook.result.current.saveStatus).toBe('saved');
     } finally { harness.hook.unmount(); }
   });
 

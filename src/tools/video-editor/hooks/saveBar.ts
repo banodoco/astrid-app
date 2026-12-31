@@ -1,4 +1,4 @@
-import type { LocalSaveState } from '../commands/localSaveSession.ts';
+import { storedSaveFailure, type LocalSaveState } from '../commands/localSaveSession.ts';
 
 /** What Try again runs. Computed with the headline, so the bar and its button can never disagree. */
 export type SaveBarAction =
@@ -50,7 +50,8 @@ export interface SaveBarSources {
 const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
 const reasonOf = (error: LocalSaveState['error']): string | undefined => error && typeof error === 'object' && !Array.isArray(error)
   ? text(error.message) : undefined;
-const HELD_ELSEWHERE = 'This timeline has unsaved changes open in another tab.';
+/** Another tab holds this timeline's unsaved work, so this one cannot start a save session for it. */
+export const HELD_ELSEWHERE_COPY = 'This timeline has unsaved changes open in another tab.';
 const withoutPrefix = (message: string) => message.replace(/^Local document save retained: /, '');
 /** A draft whose original acceptance pin was never recorded cannot be resent under any later head. */
 export const RECOVERY_PIN_MISSING_COPY = 'These changes were made on a version Astrid can no longer identify, so they cannot be sent back. '
@@ -60,16 +61,30 @@ export const RECOVERY_PUBLICATION_MOVED_COPY = 'These changes were made on a dif
   + 'Reload it to review the current version, or copy these changes out first.';
 /** A read that never answered is a timeout, not a refusal: name it, and keep the restart action. */
 export const BOOTSTRAP_TIMED_OUT_COPY = 'Astrid did not answer in time when starting this save. Try again to start it, or copy your changes out first.';
-const TIMED_OUT = /timed out|timeout|did not answer|did not respond/i;
+/** The Runtime's verified base for this timeline carries no acceptance identity to author against. */
+export const BOOTSTRAP_MISSING_PIN_COPY = 'Astrid cannot tell which version of this timeline this save starts from, so it has not '
+  + 'started. Try again, and reload the timeline if it keeps saying this.';
+/** The timeline moved on since this editor read it, so the verified base and the editor no longer agree. */
+export const BOOTSTRAP_PUBLICATION_MOVED_COPY = 'Astrid has a newer version of this timeline than the one open here, so saving has '
+  + 'not started. Reload the timeline to save from its current version, or copy your changes out first.';
+/** The Runtime was mid-change when it verified this save’s inputs, and accepted nothing. */
+export const BOOTSTRAP_HEAD_BUSY_COPY = 'Astrid was finishing another change when this save started, so it was not accepted yet. '
+  + 'Try again to start it.';
 
 /** The single function from today's state to the bar. Returns null when everything is saved or in flight. */
 export function saveBarInput(source: SaveBarSources): SaveBarInput | null {
   const { local } = source;
   if (source.bootstrapFailed) {
     const reason = reasonOf(local?.error) ?? 'The save session could not start.';
-    return { kind: 'refused',
-      headline: /already claimed/i.test(reason) ? HELD_ELSEWHERE : TIMED_OUT.test(reason) ? BOOTSTRAP_TIMED_OUT_COPY : reason,
-      action: 'restart' };
+    switch (storedSaveFailure(local?.error)) {
+      case 'missing-pin': return { kind: 'refused', headline: BOOTSTRAP_MISSING_PIN_COPY, action: 'restart' };
+      case 'publication-moved': return { kind: 'refused', headline: BOOTSTRAP_PUBLICATION_MOVED_COPY, action: 'restart' };
+      case 'head-busy': return { kind: 'refused', headline: BOOTSTRAP_HEAD_BUSY_COPY, action: 'restart' };
+      case 'timed-out': return { kind: 'refused', headline: BOOTSTRAP_TIMED_OUT_COPY, action: 'restart' };
+      case 'held-elsewhere': return { kind: 'refused', headline: HELD_ELSEWHERE_COPY, action: 'restart' };
+      default: break;
+    }
+    return { kind: 'refused', headline: reason, action: 'restart' };
   }
   if (local?.notice) return { kind: 'refused', headline: local.notice, action: 'local' };
   if (source.recoveryDraft?.retainedConflict) {
@@ -88,7 +103,7 @@ export function saveBarInput(source: SaveBarSources): SaveBarInput | null {
   }
   if (local && ['conflict', 'error', 'blocked'].includes(local.status)) {
     const reason = reasonOf(local.error) ?? 'The Runtime did not accept this change.';
-    return { kind: 'refused', headline: /already claimed/i.test(reason) ? HELD_ELSEWHERE : reason, action: 'local' };
+    return { kind: 'refused', headline: /already claimed/i.test(reason) ? HELD_ELSEWHERE_COPY : reason, action: 'local' };
   }
   if (source.conflictExhausted) return { kind: 'refused', headline: 'This timeline changed somewhere else.', action: 'conflict' };
   if (source.schemaIncompatible) {

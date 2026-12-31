@@ -11,13 +11,33 @@ import { TimelineVersionConflictError } from '@/sdk/video/timeline/errors.ts';
 /** A terminal local save refusal that did not establish a concurrent write. */
 export class TimelineSaveError extends Error {
   readonly code = 'timeline_save_refused' as const;
+  /** Set only by a throw site that knows why; never inferred from the message. */
+  readonly failure?: TimelineSaveFailure;
 
-  constructor(message = 'Timeline save was refused') {
+  constructor(message = 'Timeline save was refused', failure?: TimelineSaveFailure) {
     super(message);
     this.name = 'TimelineSaveError';
+    this.failure = failure;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
+
+/**
+ * Why a save could not proceed, in the terms the save bar names it. Carried
+ * typed from the throw site that knows the reason, so no surface has to parse
+ * an error message to decide what to tell the person.
+ */
+export type TimelineSaveFailure =
+  /** The verified base carries no acceptance identity to author against. */
+  | 'missing-pin'
+  /** The timeline's acceptance moved on since this editor read it. */
+  | 'publication-moved'
+  /** The Runtime was mid-change when this save verified its inputs. */
+  | 'head-busy'
+  /** The Runtime never answered the verification read. */
+  | 'timed-out'
+  /** Another tab holds this timeline's unsaved work. */
+  | 'held-elsewhere';
 
 export {
   TimelineVersionConflictError,

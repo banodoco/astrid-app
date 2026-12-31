@@ -145,6 +145,9 @@ export function useJourneyDirector(
   // anchors so the first frame back can map the old reading position.
   const bookmark = useRef<{ tops: number[]; width: number; height: number; lastY: number }>();
   const deckBookmark = useRef<string>();
+  // The phone's layout outlives the animation listeners. Resuming a tab
+  // or changing the motion preference must not discard its safe area.
+  const phoneLayout = useRef({ width: 0, height: 0, inset: 0, unit: '' });
   const readingLineHeight = useRef(0);
   const cachedChapter = useRef<Section>();
   const focused = useRef<HTMLElement | null>(null);
@@ -577,25 +580,44 @@ export function useJourneyDirector(
     // On iPad a resumed tab can update its dynamic height and visible
     // bounds before the layout viewport rotates. Never resize for a pinch.
     const viewport = window.visualViewport;
-    // Some mobile web views report the home indicator on the first
-    // paint, then drop it without exposing safe-area-max-inset-bottom.
-    // Keep only the actual inset for this width, not the sheet height.
-    let insetWidth = 0;
-    let heldInset = 0;
-    function rememberBottomInset(width: number) {
-      if (width > 640 && !heldInset) return;
-      const live = parseFloat(getComputedStyle(page).getPropertyValue('--j-live-inset')) || 0;
-      const next = width === insetWidth ? Math.max(live, heldInset) : live;
-      insetWidth = width;
-      if (next === heldInset) return;
-      heldInset = next;
-      page.style.setProperty('--j-held-inset', next ? next + 'px' : '');
+    // A web view can revise both safe areas and its small viewport estimate
+    // after first paint, even while the visible window stays exactly still.
+    // Only rescale type when the window changes. Keep the maximum safe
+    // area through toolbar changes but release it on a new layout width.
+    function syncPhoneLayout(width: number) {
+      const height = window.innerHeight;
+      if (!width || !height) return;
+      const held = phoneLayout.current;
+      const phone = width <= 640 && (height >= 540 || height >= width) && !readingLayout;
+      if (width > 640 && !held.inset && !held.unit && !page.dataset.phoneFit) return;
+      const style = phone ? getComputedStyle(page) : null;
+      const inset = parseFloat(style?.getPropertyValue('--j-browser-inset') || '') || 0;
+      const sameLayout = phone && Math.abs(width - held.width) <= 1;
+      if (!sameLayout) held.width = width;
+      if (!sameLayout || !held.unit || height !== held.height) {
+        const unit = style?.getPropertyValue('--j-browser-svh').trim() || '';
+        held.unit = unit.endsWith('px') && parseFloat(unit) > 0 ? unit : '';
+        held.height = height;
+        // The frame and its loading skeleton use the same height as the copy.
+        const small = Math.round(parseFloat(held.unit) * 100) || height;
+        if (width <= 640) {
+          const size = small <= 600 ? 'short' : small <= 700 ? 'compact' : small >= 780 ? 'tall' : 'regular';
+          if (page.dataset.phoneFit !== size) page.dataset.phoneFit = size;
+        } else delete page.dataset.phoneFit;
+      }
+      held.inset = sameLayout ? Math.max(inset, held.inset) : inset;
+      fit('--j-held-inset', held.inset ? held.inset + 'px' : '');
+      fit('--j-held-svh', held.unit);
+    }
+
+    function fit(property: string, value: string) {
+      if (page.style.getPropertyValue(property) !== value) page.style.setProperty(property, value);
     }
 
     function syncVisibleFrame() {
       if (!deck || (viewport && Math.abs(viewport.scale - 1) > 0.01)) return;
       const layoutWidth = document.documentElement.clientWidth;
-      rememberBottomInset(layoutWidth);
+      syncPhoneLayout(layoutWidth);
       const visibleWidth = Math.min(viewport?.width || layoutWidth, window.innerWidth);
       const short = Math.min(screen.width, screen.height);
       const long = Math.max(screen.width, screen.height);
@@ -605,9 +627,6 @@ export function useJourneyDirector(
       const width = turned ? Math.min(short, visibleWidth) : visibleWidth;
       const cropped = width >= 720 && width + 1 < layoutWidth;
       const height = cropped && viewport && viewport.height > width ? viewport.height : 0;
-      const fit = (property: string, value: string) => {
-        if (page.style.getPropertyValue(property) !== value) page.style.setProperty(property, value);
-      };
       fit('--j-visible-width', cropped ? width + 'px' : '');
       fit('--j-visible-height', height ? height + 'px' : '');
     }
@@ -1042,7 +1061,7 @@ export function useJourneyDirector(
       // Only the other layers use the result, so the sheet can shrink too.
       const paper = entries.find(({ target }) => target === sheet);
       if (paper && sheet && track) {
-        if (deck) rememberBottomInset(document.documentElement.clientWidth);
+        if (deck) syncPhoneLayout(document.documentElement.clientWidth);
         const sheetHeight = paper.borderBoxSize?.[0]?.blockSize ?? sheet.offsetHeight;
         track.style.setProperty('--j-sheet-height', sheetHeight ? sheetHeight + 'px' : '');
         if (entries.length === 1) return;
@@ -1096,7 +1115,8 @@ export function useJourneyDirector(
       window.removeEventListener('resize', measure);
       viewport?.removeEventListener('resize', syncVisibleFrame);
       window.removeEventListener('pageshow', syncVisibleFrame);
-      page.style.removeProperty('--j-held-inset');
+      // The sheet remains on screen while the tab pauses. Its phone
+      // measurements stay on the page element until the next layout.
       page.style.removeProperty('--j-visible-width');
       page.style.removeProperty('--j-visible-height');
       window.removeEventListener('hashchange', navigate);

@@ -12,18 +12,34 @@
   display: none;
 }
 
+/* Resolve the browser's reservation to pixels before sampling it. Keep
+   the remembered value and our own padding out of that measurement. */
+@property --j-browser-inset {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --j-browser-svh {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site[data-journey] {
-    --j-result: clamp(14px, 2.45svh, 26px);
-    --j-extra: clamp(58px, 8.5svh, 96px);
+    /* Size the copy and example from one small viewport measurement.
+       The page itself still follows the visible window at all times. */
+    --j-unit: 1svh;
+    --j-result: clamp(14px, 2.45 * var(--j-unit), 26px);
+    --j-extra: clamp(58px, 8.5 * var(--j-unit), 96px);
     --j-bottom-gap: clamp(6px, 1.8svh, 18px);
     --j-base: calc(env(safe-area-inset-bottom, 0px) + var(--j-bottom-gap));
     /* Two lines each of heading and explanation, then one action row.
        Tie the sheet to the type, so tall narrow screens give the extra
        height to the example instead of the gap above the arrows. */
-    --j-title: clamp(29px, min(10vw, 4.85svh), 51px);
-    --j-body: clamp(14px, min(4.1vw, 2.2svh), 19px);
-    --j-copy-gap: clamp(6px, .95svh, 11px);
+    --j-title: clamp(29px, min(10vw, 4.85 * var(--j-unit)), 51px);
+    --j-body: clamp(14px, min(4.1vw, 2.2 * var(--j-unit)), 19px);
+    --j-copy-gap: clamp(6px, .95 * var(--j-unit), 11px);
     --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
     --j-window: 100dvh;
     --j-toolbar-gap: 0px;
@@ -31,7 +47,7 @@
     --j-width: min(100%, 670px);
     --j-gutter: clamp(6px, 1.9vw, 14px);
     --j-cap: clamp(52px, 6.4svh, 60px);
-    --j-pad: clamp(12px, 1.65svh, 18px);
+    --j-pad: clamp(12px, 1.65 * var(--j-unit), 18px);
     --j-control: 44px;
     --j-control-gap: 6px;
     --j-pair: calc(2 * var(--j-control) + var(--j-control-gap));
@@ -58,18 +74,18 @@
   /* Keep the paper at the visible bottom edge. As the browser bars retract,
      share the new sky above and below the same small-viewport editor. Short
      landscape openings need their existing scrollable height. */
-  @media (pointer: coarse) and (width <= 640px) and (height >= 540px) {
+  @media (pointer: coarse) and (width <= 640px) and ((height >= 540px) or (orientation: portrait)) {
     .astrid-public-site[data-journey] {
-      --j-toolbar-gap: max(0px, 50dvh - 50svh);
+      --j-browser-svh: 1svh;
+      --j-unit: var(--j-held-svh, 1svh);
+      --j-toolbar-gap: max(0px, 50dvh - 50 * var(--j-unit));
       /* Older WebKit lacks the maximum inset. Reserve the home indicator
          only when the browser has retractable bars, up to 34 CSS pixels. */
-      --j-live-inset: env(safe-area-inset-bottom, 0px);
-      --j-base: max(
-        var(--j-bottom-gap),
-        var(--j-live-inset),
-        var(--j-held-inset, 0px),
+      --j-browser-inset: max(
+        env(safe-area-inset-bottom, 0px),
         env(safe-area-max-inset-bottom, min(34px, 100lvh - 100svh))
       );
+      --j-base: max(var(--j-bottom-gap), var(--j-browser-inset), var(--j-held-inset, 0px));
     }
     .astrid-public-site[data-journey] .astrid-showcase {
       margin-block: var(--j-toolbar-gap);
@@ -375,12 +391,14 @@
   }
 }
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (max-height: 700px) {
-  .astrid-public-site[data-journey] {
-    --j-cap: 52px;
-    --j-pad: 12px;
-    --j-foot: calc(184px + var(--j-base));
-    --j-gutter: 4px;
-    --j-extra: 58px;
+  @media (width >= 540px) {
+    .astrid-public-site[data-journey] {
+      --j-cap: 52px;
+      --j-pad: 12px;
+      --j-foot: calc(184px + var(--j-base));
+      --j-gutter: 4px;
+      --j-extra: 58px;
+    }
   }
   .j-copy .j-note h2 {
     font-size: clamp(28px, 8.5vw, 32px);
@@ -440,13 +458,15 @@
   }
 }
 
-@media (width < 540px) and (height <= 700px) {
+@media (width < 540px) and (orientation: landscape) {
   .astrid-public-site[data-journey] {
-    --j-room: calc(100svh - var(--j-safe-top) - var(--j-base));
+    --j-room: calc(100 * var(--j-unit) - var(--j-safe-top) - var(--j-base));
     --j-result: 14px;
     --j-extra: clamp(52px, var(--j-room) - 447px, 58px);
     --j-foot: calc(clamp(151px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
   }
+}
+@media (width < 540px) and (height <= 700px) {
   .j-copy .j-note {
     container: note / size;
   }
@@ -463,7 +483,7 @@
   }
 }
 
-@media (width < 540px) and (height <= 520px) {
+@media (width < 540px) and (height <= 520px) and (orientation: landscape) {
   .astrid-public-site[data-journey] {
     --j-cap: 48px;
     --j-pad: 9px;
@@ -729,7 +749,7 @@
     backdrop-filter: none;
   }
   .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet {
-    --j-button: clamp(46px, 6.1svh, 52px);
+    --j-button: clamp(46px, 6.1 * var(--j-unit), 52px);
     position: relative;
     grid-area: sheet;
     align-self: stretch;
@@ -801,7 +821,7 @@
     --astrid-phone-title-fit: max(17px, 100cqw / 7.12);
   }
 }
-@media (width <= 640px) and (height >= 540px) {
+@media (width <= 640px) and ((height >= 540px) or (orientation: portrait)) {
   .astrid-public-site[data-journey]:where(:not([data-reading])) {
     /* Reserve the first paint at the page level. Both App and Agent
        contribute to the opening's intrinsic height, even when one is
@@ -906,16 +926,16 @@
     font-size: 14px;
   }
 }
-@media (width < 540px) and (height >= 540px) {
-  /* One continuous size curve for phones. A toolbar can carry the
-     viewport across 700px while the page is loading. Keep the gutters,
-     title, three lines of copy and action row on the same measurements. */
+@media (width < 540px) and (orientation: portrait) {
+  /* A toolbar estimate can cross both 540px and 700px during loading.
+     Use the same layout for upright phones on both sides of those
+     thresholds. The grid already gives short openings room to scroll. */
   .astrid-public-site[data-journey]:not([data-reading]) {
-    --j-intro-heading: min(var(--j-title), 9.2vw, 4.35svh);
-    --j-intro-body: clamp(13px, min(3.8vw, 2svh), 16px);
+    --j-intro-heading: min(var(--j-title), 9.2vw, 4.35 * var(--j-unit));
+    --j-intro-body: clamp(13px, min(3.8vw, 2 * var(--j-unit)), 16px);
     --j-gutter: clamp(2px, 5vw - 14px, 10px);
-    --j-bottom-gap: clamp(10px, 1.5svh, 13px);
-    --j-cap: clamp(50px, 6.1svh, 52px);
+    --j-bottom-gap: clamp(10px, 1.5 * var(--j-unit), 13px);
+    --j-cap: clamp(50px, 6.1 * var(--j-unit), 52px);
     --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
   }
   .astrid-public-site:not([data-reading]) .j-copy .j-note {
@@ -937,7 +957,7 @@
     text-wrap: balance;
   }
 }
-@media (width < 540px) and (height < 540px) {
+@media (width < 540px) and (orientation: landscape) {
   .astrid-hero-copy .j-sheet h1 {
     font-size: min(6.7vw, 25px, var(--astrid-phone-title-fit));
   }

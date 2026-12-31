@@ -877,7 +877,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               <div className="astrid-hero-detail">
                 <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
                 <div className="astrid-hero-actions">
-                  <PublicAstridHeroCta active={visualActive} />
+                  {/* Opening a background tab should resume the editor without replaying the button entrance. */}
+                  <PublicAstridHeroCta active={lifecycle === 'active'} />
                 </div>
               </div>
             </div>

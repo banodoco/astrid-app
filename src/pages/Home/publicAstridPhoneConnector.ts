@@ -2,6 +2,7 @@
 // Retract along the curve already on screen, follow the bottom of the
 // moving label, then draw the new curve as the conversation lands.
 export const PHONE_FOLD_MS = 540;
+export const PHONE_FOLD_ID = 'astrid-phone-fold';
 export const PHONE_LAUNCHER_SIZE = 42;
 
 // The App button overhangs the lower-right corner of the miniature.

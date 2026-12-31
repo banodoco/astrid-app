@@ -1,6 +1,6 @@
 import { Component, createRef, type MutableRefObject, type ReactNode } from 'react';
 import { STACKED_QUERY } from './publicAstridLayout';
-import { PHONE_FOLD_MS, PHONE_LAUNCHER_SIZE, connectorPrefix, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
+import { PHONE_FOLD_ID, PHONE_FOLD_MS, PHONE_LAUNCHER_SIZE, connectorPrefix, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 
 export const CALLOUT_MOVE_MS = 720;
 // Tablet cards swap sides of the editor. Leave the old socket in place
@@ -240,7 +240,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       { translate: `${dx}px ${dy}px`, scale: `${PHONE_LAUNCHER_SIZE * open / box.width} ${PHONE_LAUNCHER_SIZE * open / box.height}`, borderRadius: '50%' },
       { translate: '0 0', scale: String(open), borderRadius: '14px' },
     ], {
-      duration: PHONE_FOLD_MS, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
+      id: PHONE_FOLD_ID, duration: PHONE_FOLD_MS, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
       direction: this.props.audience === 'app' ? 'reverse' : 'normal',
     });
     // The full conversation now includes the request again. Begin at

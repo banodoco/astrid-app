@@ -513,6 +513,7 @@ describe('public Site lifecycle and navigation ownership', () => {
     // it never reloads the hero; a parked page must own no frames.
     expect(document.querySelector('.astrid-vision')).toHaveAttribute('hidden', '');
     expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-astrid-visual-active', 'false');
+    expect(document.querySelector('.j-sheet .astrid-button')).toHaveAttribute('data-active', 'true');
     expect(frames.size).toBe(0);
     await update(returning);
     changeVisibility(false);

@@ -582,6 +582,10 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
   const visible = d.section !== 1;
   const home = !visible && !!conversation?.minimizeHero;
   const open = visible && expanded;
+  // Keep the inert suggestion in the folded phone window. Dropping its
+  // row on the first frame of Agent → App changes the height mid-fold.
+  const keepSuggestion = pocket && !home && !open &&
+    (!visible || (d.section === GENERATE && !!conversation?.minimizeHero));
 
   // Read receipts belong to requests, not positions. After rewinding,
   // the next turn can occupy a slot previously used by a different request.
@@ -743,7 +747,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
                     <ConversationComposer
                       active={home && !!opening?.active}
                       home={home}
-                      keepSuggestion={!open && pocket && !!conversation?.minimizeHero && d.section === GENERATE}
+                      keepSuggestion={keepSuggestion}
                     >
                       {draft && (
                         <Draft

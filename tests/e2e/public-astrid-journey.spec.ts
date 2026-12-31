@@ -3939,32 +3939,38 @@ test('phone notes show previews without shifting the chat, composer or close but
   // The card retains both its height and its composer as the note folds away.
   const leaving = await request.evaluate(async (link) => {
     const site = link.closest('.astrid-public-site')!;
-    const chat = site.querySelector('.astrid-chat-surface')!;
+    const chat = site.querySelector('.j-chat-frame')!;
+    const composer = link.closest('form')!;
     const height = chat.getBoundingClientRect().height;
     return new Promise<{ delta: number; footer: string }>((resolve) => {
       const observer = new MutationObserver(() => {
         if (site.getAttribute('data-journey') !== '4') return;
         observer.disconnect();
+        // The same chat moves to the dock. Its opening mask preserves
+        // the visible height while the suggestion leaves the composer.
+        const mask = getComputedStyle(chat).clipPath.match(/^inset\(0px [\d.]+px ([\d.]+)px/);
         resolve({
-          delta: Math.abs(chat.getBoundingClientRect().height - height),
-          footer: getComputedStyle(link).visibility,
+          delta: Math.abs(chat.getBoundingClientRect().height - Number(mask?.[1]) - height),
+          footer: getComputedStyle(composer).visibility,
         });
       });
       observer.observe(site, { attributes: true, attributeFilter: ['data-journey'] });
-      document.getElementById('extend')!.scrollIntoView({ behavior: 'instant' });
+      // Phone chapters share one scroll position. Follow the same
+      // fragment navigation as a card link to observe the handoff.
+      location.hash = 'extend';
     });
   });
   expect(leaving.footer).toBe('visible');
   expect(leaving.delta).toBeLessThan(1);
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-  await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
+  await go(page, 'tour-start', 1);
   await expect(tools).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(positions).toEqual({ y: box.y, preview: true, link: true, legible: true });
   await stable();
+  await expect(page.locator('.astrid-chat-surface .j-chat-frame:not([data-launcher])')).toBeVisible();
 
   const handoff = await tools.evaluate(async (button) => {
     const bottom = button.getBoundingClientRect().bottom;
-    const chat = document.querySelector('.astrid-chat-surface')!;
+    const chat = document.querySelector('.j-chat-frame')!;
     const start = chat.getBoundingClientRect().top;
     document.querySelector<HTMLButtonElement>('.astrid-minimize')!.click();
     // Read the first committed pose. A busy browser can already be
@@ -4158,6 +4164,51 @@ test.describe('phone toolbar', () => {
     await page.setViewportSize({ width: 844, height: 390 });
     await page.setViewportSize({ width: 390, height: 670 });
     await expect.poll(() => sheet.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom))).toBeLessThan(15);
+  });
+
+  test('the opening stays still as the browser revises its inset and toolbar estimates', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Only Chromium exposes a safe area emulation override.');
+    const cdp = await page.context().newCDPSession(page);
+    const maximum = (bottomMax: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0, bottomMax } });
+    await page.setViewportSize({ width: 393, height: 744 });
+    await maximum(34);
+    await page.addInitScript(() => {
+      const positions = ['.j-page-rule', '.j-sheet h1', '.j-sheet .astrid-button', '.j-page-links a:last-of-type'];
+      let first: number[] | undefined;
+      let drift = 0;
+      function sample() {
+        const tops = positions.map(s => document.querySelector(s)?.getBoundingClientRect().top ?? 0);
+        if (tops.every(y => y > 0) && document.querySelector('[data-chapter-deck]')) {
+          first ??= tops;
+          for (let i = 0; i < tops.length; i++) drift = Math.max(drift, Math.abs(tops[i] - first[i]));
+          document.documentElement.dataset.openingDrift = String(drift);
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await page.goto('/home?experience=app&type=compare&panel=closed', { waitUntil: 'domcontentloaded' });
+    const sheet = page.locator('.j-sheet');
+    await expect(sheet).toHaveCSS('padding-bottom', '34px');
+    await expect(page.locator('html')).toHaveAttribute('data-opening-drift', '0');
+    await maximum(0);
+    await page.setViewportSize({ width: 394, height: 744 });
+    await expect(sheet).toHaveCSS('padding-bottom', '34px');
+    await page.setViewportSize({ width: 393, height: 744 });
+    // The small viewport can be reported late with no change to the
+    // actual visible window. Neither the type nor the editor should jump.
+    const stage = page.locator('.j-stage');
+    const before = (await stage.boundingBox())!.height;
+    await cdp.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 125 });
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    // Rebind the director as a tab returning to the foreground would.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(sheet).toHaveCSS('padding-bottom', '34px');
+    expect(Math.abs((await stage.boundingBox())!.height - before)).toBeLessThan(1);
+    expect(Number(await page.locator('html').getAttribute('data-opening-drift'))).toBeLessThan(1);
   });
 
   test('the phone editor and chapter sheet keep their size as the toolbar retracts', async ({ page, browserName }) => {

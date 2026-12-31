@@ -2163,17 +2163,12 @@
   .astrid-button { min-height: 44px; }
   .astrid-landing-grid { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .astrid-landing-grid::after { margin-bottom: calc(-1 * max(10px, env(safe-area-inset-bottom))); }
-  .astrid-showcase { padding: 6px 0 8px; }
-  .astrid-editor-stage { --astrid-phone-chip: 36px; --astrid-phone-gap: 16px; }
 }
 /* Keep the product name and the App / Agent shortcut on small screens. */
 @media (max-width: 640px) and (max-height: 600px) {
   .astrid-mobile-hero-subtitles .astrid-subtitle-tail { display: none; }
   .astrid-hero-detail .astrid-mobile-hero-subtitles { margin: 3px 0 7px; }
   .astrid-hero-copy h1 { padding-bottom: 0; }
-  .astrid-brand { min-height: 36px; }
-  .astrid-showcase { padding: 4px 0 6px; }
-  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 8px; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
 }
 /* Tall screens have room to spare: give it to the headline, the chips and the panels. */
 @media (max-width: 640px) and (min-height: 780px) {
@@ -2183,10 +2178,24 @@
   .astrid-button { min-height: 52px; }
   .astrid-landing-grid { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .astrid-landing-grid::after { margin-bottom: calc(-1 * max(16px, env(safe-area-inset-bottom))); }
-  .astrid-brand { min-height: 44px; }
-  .astrid-editor-stage { --astrid-phone-chip: 42px; --astrid-phone-gap: 24px; --astrid-phone-scale: .86; --astrid-phone-inset-ratio: .05; }
-
-  .astrid-callout h2 { font-size: 13.5px; }
+}
+/* Use the opening's measured height for the frame too. The media height can
+   change while a mobile browser is initializing its toolbars. */
+@media (max-width: 640px) {
+  [data-phone-fit="compact"] {
+    & .astrid-showcase { padding: 6px 0 8px; }
+    & .astrid-editor-stage { --astrid-phone-chip: 36px; --astrid-phone-gap: 16px; }
+  }
+  [data-phone-fit="short"] {
+    & .astrid-brand { min-height: 36px; }
+    & .astrid-showcase { padding: 4px 0 6px; }
+    & .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 8px; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
+  }
+  [data-phone-fit="tall"] {
+    & .astrid-brand { min-height: 44px; }
+    & .astrid-editor-stage { --astrid-phone-chip: 42px; --astrid-phone-gap: 24px; --astrid-phone-scale: .86; --astrid-phone-inset-ratio: .05; }
+    & .astrid-callout h2 { font-size: 13.5px; }
+  }
 }
 
 @media (min-width: 641px) and ((max-width: 1280px) or ((pointer: coarse) and (width < 1400px))) {

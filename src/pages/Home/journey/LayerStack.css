@@ -255,7 +255,7 @@
 }
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site[data-journey]:not([data-reading]) {
-    --j-extra: clamp(10px, 2.4svh, 32px);
+    --j-extra: clamp(10px, 2.4 * var(--j-unit), 32px);
   }
   .j-stack[data-layer] .j-work {
     inset: auto 3% 102%;

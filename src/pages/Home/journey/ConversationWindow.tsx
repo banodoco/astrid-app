@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { PHONE_FOLD_ID } from '../publicAstridPhoneConnector';
 import { moveConversation } from './journeyLaunch';
 import { useJourney } from './JourneyContext';
 
@@ -58,11 +59,13 @@ export function ConversationContents({ home = false, children }: { home?: boolea
     // there, including after a visit to Agent, before any scroll starts.
     if (home !== (section === 1 && agent)) return;
     if (!reduced && section === 1 && !agent && frame.parentElement?.matches('.astrid-chat-surface')) {
-      // The editor owns the direct Agent → App fold until its final paint.
+      // The phone animates the whole card via WAAPI. The desktop uses
+      // CSS transitions. Keep the log in the card through either fold.
       // A section change or another toggle can take the window back sooner.
       const fold = frame.parentElement.getAnimations?.().filter(animation =>
-        animation instanceof CSSTransition && ['left', 'top', 'transform', 'width', 'height', 'border-radius']
-          .includes(animation.transitionProperty)) ?? [];
+        animation.id === PHONE_FOLD_ID ||
+        (animation instanceof CSSTransition && ['left', 'top', 'transform', 'width', 'height', 'border-radius']
+          .includes(animation.transitionProperty))) ?? [];
       if (fold.length) {
         let current = true;
         void Promise.allSettled(fold.map((animation) => animation.finished)).then(() => {

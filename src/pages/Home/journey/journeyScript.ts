@@ -5,24 +5,27 @@ import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 // A single editorial source for the left column and the pinned phone note.
 export const chapters = [
   {
-    tag: 'Generate anywhere',
+    tag: 'Unlock Open Models',
     title: 'Every local model,',
     accent: 'live in your editor.',
     description: 'Your agents figure out how to get local models to do what you need.',
   },
   {
-    tag: 'Create together',
+    tag: 'Create with agents',
     title: 'Work hands-on',
     accent: 'with your agent.',
     description: 'You and your agent work hand in hand on the same timeline.',
   },
   {
-    tag: 'Make it yours',
+    tag: 'Customize everything',
     title: 'A creative tool',
     accent: 'you adapt live.',
     description: 'You can adapt every layer of Astrid as you work, from runtime to preview.',
   },
 ];
+
+export const chapterNames = ['Introduction', ...chapters.map(({ tag }) => tag), 'The vision'];
+
 // The demo climbs from the local runtime to the picture on screen.
 // This is also the message order, including the opening Agent suggestion.
 export const layers = [

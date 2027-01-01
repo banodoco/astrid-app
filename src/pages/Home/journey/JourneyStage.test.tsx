@@ -30,6 +30,7 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     goToChapter: vi.fn(),
     goHome: vi.fn(),
     prepareRequest: vi.fn(),
+    jumpToSection: vi.fn(),
     moveChapter: vi.fn(),
     compareEdit: vi.fn(),
     replay: vi.fn(),
@@ -51,8 +52,12 @@ describe('changing illustrations', () => {
 
   it('keeps the complete chapter names and the focused link as the page number rolls', () => {
     const view = render(<JourneyStory director={frame(GENERATE)} />);
+    expect(view.getByRole('link', { name: 'Previous chapter · Introduction' })).toHaveAttribute(
+      'href',
+      '#tour-start',
+    );
     const next = view.getByRole('link', {
-      name: 'Next chapter · Create together',
+      name: 'Next chapter · Create with agents',
     });
     next.focus();
     view.rerender(<JourneyStory director={frame(EDIT)} />);
@@ -60,7 +65,7 @@ describe('changing illustrations', () => {
     expect(next).toHaveAttribute('href', '#extend');
     for (const selector of ['.j-story .j-eyebrow', '.j-page-index span']) {
       expect(Array.from(view.container.querySelectorAll(selector), (label) => label.textContent)).toEqual([
-        'Generate anywhere', 'Create together', 'Make it yours',
+        'Unlock Open Models', 'Create with agents', 'Customize everything',
       ]);
     }
     expect(view.getByRole('heading', { name: 'Every local model, live in your editor.' })).toBeVisible();

@@ -86,6 +86,12 @@
       overflow-y: clip;
       height: calc(var(--j-window) + var(--j-hero-overflow, 0px));
     }
+    /* The launcher travels across the full opening. Its collapsed
+       conversation can extend past the footer on a landscape phone. */
+    .j-messenger-track {
+      bottom: calc(-1 * var(--j-hero-overflow, 0px));
+      overflow: clip;
+    }
     .j-page-range.j-pocket {
       top: var(--j-hero-overflow, 0px);
     }

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2 });
 
-test('portrait pins both edges and keeps the mode buttons tappable during a slow opening and rotation', async ({ page }) => {
+test('portrait pins both edges and keeps the inline mode switch tappable during a slow opening and rotation', async ({ page }) => {
   test.setTimeout(120_000);
   let mount!: () => void;
   let decode!: () => void;
@@ -19,7 +19,7 @@ test('portrait pins both edges and keeps the mode buttons tappable during a slow
 
   const root = page.locator('.astrid-public-site');
   const stage = root.locator('.astrid-editor-stage');
-  const toggle = root.locator('.astrid-audience-switch');
+  const toggle = root.locator('.astrid-audience-phrase');
   const next = root.locator('.j-page-links a:last-child');
   const fits = () => root.evaluate(site => {
     const box = (selector: string) => site.querySelector(selector)!.getBoundingClientRect();
@@ -41,9 +41,8 @@ test('portrait pins both edges and keeps the mode buttons tappable during a slow
     await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
     await expect(masks).toHaveCount(0);
 
-    // In the old layout the heading intercepted these taps despite both
-    // controls having in-bounds rectangles. Exercise the actual touch path.
-    await toggle.getByRole('button', { name: 'Agent' }).tap();
+    // Exercise the real inline switch even while the first clip is loading.
+    await root.getByRole('button', { name: 'Switch to Agent' }).tap();
     await expect(root).toHaveAttribute('data-audience', 'agent');
     await expect(stage.locator('[data-astrid-mink-circle]')).toBeHidden();
     for (const [width, height] of [[1180, 718], [768, 1024], [834, 1194], [1024, 1366], [820, 1078]]) {
@@ -51,7 +50,7 @@ test('portrait pins both edges and keeps the mode buttons tappable during a slow
       await expect.poll(fits).toBe(true);
       await expect(toggle).toBeInViewport({ ratio: 1 });
     }
-    await toggle.getByRole('button', { name: 'App' }).tap();
+    await root.getByRole('button', { name: 'Switch to App' }).tap();
     await expect(root).toHaveAttribute('data-audience', 'app');
     await next.tap();
     await expect(root).toHaveAttribute('data-journey', '2');

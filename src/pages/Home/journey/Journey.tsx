@@ -6,7 +6,8 @@ import { PublicAstridSocialLinks } from '../PublicAstridSocialLinks';
 import { chapterIds } from './journeyMotion';
 import { useInPageLink } from '../useInPageLink';
 import type { Director } from './useJourneyDirector';
-import { chapters } from './journeyScript';
+import { chapterNames, chapters } from './journeyScript';
+import { ChapterPicker } from './ChapterPicker';
 import { JourneyMessenger } from './JourneyMessenger';
 import './Journey.css';
 import './JourneyStage.css';
@@ -22,10 +23,9 @@ import './JourneyColumn.css';
 import './JourneyMessenger.css';
 import './LayerStack.css';
 import './JourneyDeck.css';
+import './ChapterPicker.css';
 
 export { JourneyStage } from './JourneyStage';
-
-const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
 
 function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void }) {
   const page = d.section === 5 ? 4 : d.section;
@@ -50,7 +50,7 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
         <nav
           className="j-page-links"
           aria-label="Chapters"
-          data-title={d.reading ? '0' + page + ' / ' + stops[page - 1] : undefined}
+          data-title={d.reading ? '0' + page + ' / ' + chapterNames[page - 1] : undefined}
           onFocusCapture={(event) => {
             if (d.section === 5 && event.target.matches(':focus-visible')) {
               if (event.currentTarget.closest('[data-chapter-deck]')) d.moveChapter(-1);
@@ -58,9 +58,8 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
             }
           }}
         >
-          <div className="j-page-rule" aria-hidden="true">
-            <i />
-          </div>
+          <div className="j-page-rule" aria-hidden="true" />
+          {d.section !== 5 && d.active && <ChapterPicker section={d.section} onChoose={d.jumpToSection} />}
           {/* This line shares the arrows' pin. Each chapter retains its own
               accessible label, including when the page becomes a column. */}
           <div className="j-page-index" aria-hidden="true">
@@ -77,7 +76,7 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
             aria-disabled={page === 1 || undefined}
             tabIndex={page === 1 ? -1 : undefined}
             href={page === 1 ? undefined : '#' + (page === 2 ? 'tour-start' : chapterIds[page - 3])}
-            aria-label={page === 1 ? 'Previous chapter' : 'Previous chapter · ' + stops[page - 2]}
+            aria-label={page === 1 ? 'Previous chapter' : 'Previous chapter · ' + chapterNames[page - 2]}
             {...back}
           >
             <span className="j-arrow-face"><ArrowUp size={20} /></span>
@@ -85,7 +84,7 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
           <a
             ref={next}
             href={'#' + chapterIds[page - 1]}
-            aria-label={'Next chapter · ' + stops[page]}
+            aria-label={'Next chapter · ' + chapterNames[page]}
             {...forward}
           >
             <span className="j-arrow-face"><ArrowDown size={20} /></span>
@@ -200,11 +199,13 @@ export const JourneyStory = memo(function JourneyStory({
 
 export const JourneyFinale = memo(function JourneyFinale({
   onOpenVision,
+  onChooseChapter,
   onPlayDay,
   copyRef,
   phone,
 }: {
   onOpenVision?: () => void;
+  onChooseChapter?: Director['jumpToSection'];
   onPlayDay?: () => void;
   copyRef?: RefObject<HTMLDivElement>;
   phone?: boolean;
@@ -241,6 +242,7 @@ export const JourneyFinale = memo(function JourneyFinale({
         </div>
       </div>
       <PublicAstridSocialLinks className="j-finale-social" />
+      {onChooseChapter && <ChapterPicker section={5} onChoose={onChooseChapter} />}
     </section>
   );
 });

@@ -40,7 +40,11 @@
     --j-title: clamp(29px, min(10vw, 4.85 * var(--j-unit)), 51px);
     --j-body: clamp(14px, min(4.1vw, 2.2 * var(--j-unit)), 19px);
     --j-copy-gap: clamp(6px, .95 * var(--j-unit), 11px);
-    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
+    --j-action-gap: 12px;
+    --j-foot: calc(
+      var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) +
+      2.74 * var(--j-body) + var(--j-action-gap) + var(--j-cap) + var(--j-base)
+    );
     --j-window: 100dvh;
     --j-toolbar-gap: 0px;
     --j-opening: calc(var(--j-safe-top) + var(--j-extra) + var(--j-toolbar-gap));
@@ -49,6 +53,7 @@
     --j-cap: clamp(52px, 6.4svh, 60px);
     --j-pad: clamp(12px, 1.65 * var(--j-unit), 18px);
     --j-control: 44px;
+    --j-arrow-inset: 7px;
     --j-control-gap: 6px;
     --j-pair: calc(2 * var(--j-control) + var(--j-control-gap));
   }
@@ -223,8 +228,7 @@
     }
   }
 
-  /* A single, unbroken paper edge separates example from explanation.
-     The playhead follows reading position independently of demo time. */
+  /* A single, unbroken paper edge separates example from explanation. */
   .j-note,
   .j-page-links {
     position: relative;
@@ -241,6 +245,7 @@
   }
   .j-note .j-eyebrow {
     position: absolute;
+    left: calc(var(--j-gutter) + 4px);
     bottom: var(--j-base);
     height: var(--j-cap);
     display: flex;
@@ -273,7 +278,7 @@
     text-wrap: balance;
   }
   /* The chapter marker and buttons share the last baseline on the paper.
-     The progress line stays fixed at the top even as safe-area insets change. */
+     The divider stays fixed at the top even as safe-area insets change. */
   .j-page-links {
     display: flex;
     align-items: end;
@@ -288,35 +293,11 @@
     inset: 0 auto auto 50%;
     width: 100vw;
     translate: -50%;
-    height: 2px;
-    background: color-mix(in srgb, currentColor 16%, transparent);
-  }
-  .j-page-rule::before {
-    content: '';
-    position: absolute;
-    inset: -1px 0;
-    background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 25%);
-    opacity: 0.32;
-  }
-  .j-page-rule i {
-    display: block;
-    height: 100%;
-    background: var(--j-orange);
-    transform: translateX(calc(var(--read, 0%) - 100%));
-  }
-  .j-page-rule i:after {
-    content: '';
-    position: absolute;
-    top: -2px;
-    /* Keep both shoulders on screen at either end of the journey. */
-    right: clamp(var(--read, 0%) - 100%, -5px, var(--read, 0%) - 10px);
-    width: 10px;
-    height: 8px;
-    background: inherit;
-    clip-path: polygon(0 0, 100% 0, 100% 37%, 50% 100%, 0 37%);
+    height: 1px;
+    background: color-mix(in srgb, var(--astrid-ink) 10%, transparent);
   }
   .j-page-links a {
-    --j-face: min(var(--j-control), calc(var(--j-cap) - 14px));
+    --j-face: min(var(--j-control), calc(var(--j-cap) - 2 * var(--j-arrow-inset)));
     --j-fill: var(--astrid-panel);
     position: relative;
     display: grid;
@@ -395,7 +376,9 @@
     .astrid-public-site[data-journey] {
       --j-cap: 52px;
       --j-pad: 12px;
-      --j-foot: calc(184px + var(--j-base));
+      --j-title: 32px;
+      --j-body: 14px;
+      --j-copy-gap: 7px;
       --j-gutter: 4px;
       --j-extra: 58px;
     }
@@ -433,9 +416,10 @@
     --j-extra: 58px;
     --j-result: 10px;
     --j-short-body: clamp(13px, min(2vw, 3.8svh), 17px);
-    --j-foot: calc(clamp(113px, 32svh, 146px) + var(--j-base));
+    --j-foot: calc(clamp(118px, 32svh, 146px) + var(--j-base));
     --j-cap: 50px;
-    --j-pad: 10px;
+    /* The button and arrows already have space inside their row. */
+    --j-pad: 6px;
     --j-gutter: 6px;
   }
   .j-story .j-note {
@@ -445,9 +429,6 @@
     column-gap: 12px;
     align-items: center;
     padding-bottom: calc(var(--j-base) + var(--j-cap));
-  }
-  .j-note .j-eyebrow {
-    left: calc(var(--j-gutter) + 4px);
   }
   .j-copy .j-note h2 {
     font-size: clamp(22px, min(3.9vw, 7.6svh), 34px);
@@ -464,10 +445,10 @@
     --j-room: calc(100 * var(--j-unit) - var(--j-safe-top) - var(--j-base));
     --j-result: 14px;
     --j-extra: clamp(52px, var(--j-room) - 447px, 58px);
-    --j-foot: calc(clamp(151px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
+    --j-foot: calc(clamp(157px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
   }
 }
-@media (width < 540px) and (height <= 700px) {
+@media (width < 540px) and (height <= 700px) and (orientation: landscape) {
   .j-copy .j-note {
     container: note / size;
   }
@@ -858,7 +839,7 @@
       bottom: calc(var(--j-result) + var(--j-toolbar-gap) + 2px);
     }
 
-    /* The separately pinned copy, rule and chat share that same edge. */
+    /* Match the rule to the opening, including any extra wrapped lines. */
     .j-track {
       --j-foot: max(var(--j-foot-reserve), var(--j-sheet-height, 0px));
     }
@@ -911,20 +892,83 @@
      Use the same layout for upright phones on both sides of those
      thresholds. The grid already gives short openings room to scroll. */
   .astrid-public-site[data-journey]:not([data-reading]) {
-    --j-intro-heading: min(11.5vw, 5.6 * var(--j-unit), 56px);
+    /* Reserve the progress marks, the two 16px page insets and a gap.
+       Allow for both the App and hosted display faces on the longest line. */
+    --marks-room: calc(100vw - 2 * var(--j-gutter) - 32px - var(--marks-width) - 20px);
+    --j-intro-heading: min(11.5vw, 5.6 * var(--j-unit), 56px, var(--marks-room) / 6.42);
     --j-intro-body: clamp(13px, min(3.8vw, 2 * var(--j-unit)), 16px);
     --j-gutter: clamp(2px, 5vw - 14px, 10px);
     --j-bottom-gap: clamp(10px, 1.5 * var(--j-unit), 13px);
     --j-cap: clamp(50px, 6.1 * var(--j-unit), 52px);
-    /* Two tight display lines, then three lines of copy. The grid also
-       measures the sheet if a fallback font needs more room. */
-    --j-foot: calc(var(--j-pad) + 1.8 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
-  }
-  .astrid-public-site:not([data-reading]) .j-copy .j-note {
-    padding-top: calc(var(--j-pad) + 4px);
-  }
-  .j-sheet .astrid-hero-detail > :first-child {
-    margin-block: var(--j-copy-gap) 9px;
+    /* Share the extra height of a tall phone between the top margin
+       and the space above the controls, keeping the editor centred. */
+    --j-pad: clamp(12px, 4 * var(--j-unit) - 16px, 20px);
+    /* Keep a heading and its explanation close. Leave a full top pad
+       between the explanation and the first visible control. */
+    --j-action-gap: var(--j-pad);
+    --j-foot: calc(
+      var(--j-pad) + 1.8 * var(--j-intro-heading) + var(--j-copy-gap) +
+      3.78 * var(--j-intro-body) + var(--j-action-gap) + var(--j-cap) + var(--j-base)
+    );
+    .j-sheet .astrid-hero-detail > :first-child {
+      margin-block: var(--j-copy-gap) var(--j-action-gap);
+    }
+
+    /* Chapter titles and descriptions have two lines each. Keep the
+       opening's measured row intact so returning to it never reflows it. */
+    --j-note-title: min(var(--j-title), var(--marks-room) / 7.19);
+    --j-note-body: var(--j-body);
+    --j-note-gap: var(--j-copy-gap);
+    /* Use the same small viewport as the editor when toolbars retract. */
+    &:where([data-phone-fit='compact']) {
+      --j-note-title: min(clamp(28px, 8.5vw, 32px), var(--marks-room) / 7.19);
+      --j-note-body: 14px;
+      --j-note-gap: 7px;
+    }
+    @media (width <= 374px) {
+      --j-note-title: min(29px, var(--marks-room) / 7.19);
+      --j-note-body: 14px;
+    }
+    &[data-phone-fit='short'] {
+      --j-note-title: min(25px, var(--marks-room) / 7.19);
+      --j-note-body: 13px;
+      --j-note-gap: 5px;
+    }
+    /* The arrow faces already sit inside the action row. Count that
+       space once, and keep the whole row available for taps. */
+    --j-note-clearance: calc(var(--j-action-gap) - var(--j-arrow-inset));
+    --j-note-height: calc(
+      var(--j-pad) + 2 * var(--j-note-title) + var(--j-note-gap) +
+      2.74 * var(--j-note-body) + var(--j-note-clearance) + var(--j-cap) + var(--j-base)
+    );
+    .j-copy .j-note h2 {
+      font-size: var(--j-note-title);
+    }
+    .j-note .j-deck {
+      font-size: var(--j-note-body);
+      margin-block: var(--j-note-gap) var(--j-note-clearance);
+      max-width: none;
+    }
+    /* Fit the illustration before the first turn, even while the opening
+       covers it. The live timeline measures this destination in advance. */
+    .j-stage, .j-copy {
+      --j-foot: var(--j-note-height);
+    }
+    .j-stage {
+      grid-row-end: auto;
+      bottom: calc(var(--j-after) + 2px);
+    }
+    &:not([data-journey='1']) .j-track {
+      --j-foot: var(--j-note-height);
+    }
+    .astrid-landing-grid::after {
+      position: absolute;
+      bottom: 0;
+    }
+    .astrid-landing-grid::after, .j-page-links {
+      align-self: end;
+      height: var(--j-foot);
+    }
   }
   .astrid-hero-copy .j-sheet h1 {
     --j-title: var(--j-intro-heading, 10vw);
@@ -936,8 +980,8 @@
     line-height: 1.26;
     max-width: none;
   }
-  /* The three phone lines already have block breaks. Don't let a word
-     swap add a soft break to the height shared by all chapters. */
+  /* The three phone lines already have block breaks. Keep the opening
+     height steady while switching between App and Agent. */
   .astrid-public-site:not([data-reading]) .j-sheet .astrid-hero-subtitle {
     white-space: nowrap;
   }
@@ -948,6 +992,49 @@
   }
   .j-sheet .astrid-hero-subtitle {
     font-size: 13px;
+  }
+  .j-sheet .astrid-hero-detail > :first-child {
+    margin-block: 0 4px;
+  }
+}
+@media (width < 540px) and (orientation: landscape),
+       (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height > 565px) {
+  /* Let the sentence break after “open models,” in both modes. Keep the
+     ending together and leave the animated words as inline blocks. */
+  .j-sheet .astrid-hero-subtitle {
+    inline-size: min(100%, 22em);
+    text-wrap: pretty;
+  }
+  .j-sheet .astrid-subtitle-clause:first-child,
+  .j-sheet .astrid-subtitle-clause:first-child > span {
+    display: inline;
+  }
+  .j-sheet .astrid-subtitle-clause:last-child {
+    display: inline-block;
+  }
+}
+@media (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height > 565px) {
+  /* When the display face has tight leading, share its spare height
+     with the space above the title instead of leaving it all below. */
+  .astrid-hero-copy .j-sheet h1 {
+    margin-top: max(0px, 1em - 1lh);
+  }
+  .j-sheet .astrid-hero-detail > :first-child {
+    margin-block: 0 calc(var(--j-action-gap) - var(--j-copy-gap));
+  }
+  .j-note .j-deck {
+    margin-bottom: calc(var(--j-pad) - var(--j-arrow-inset));
+  }
+  @media (width < 720px) {
+    .astrid-public-site[data-journey] {
+      --j-cap: clamp(52px, 6.4svh, 54px);
+      --j-bottom-gap: clamp(10px, 1.5svh, 14px);
+    }
+  }
+  @media (width <= 640px) {
+    .astrid-public-site[data-journey] .j-note .j-deck {
+      max-width: 32ch;
+    }
   }
 }
 @media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height < 600px) {
@@ -987,8 +1074,7 @@
   }
 }
 
-/* Let the film and the sheet grow together on tablets. Leave room for
-   the App/Agent switch alongside the heading, clear of the arrows. */
+/* Let the film and the sheet grow together on tablets. */
 @media (720px <= width < 1400px) and (height >= 600px) and ((pointer: coarse) or ((width < 1100px) and (any-pointer: coarse))) {
   /* The pin, paper and progress rule share the actual page width. In
      particular, don't give WebKit a three-viewport-wide clip to composite
@@ -1041,23 +1127,6 @@
   .j-page-rule {
     width: 100cqw;
   }
-  /* The positioned heading would otherwise cover both touch targets. */
-  .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    grid-template-areas: 'title toggle' 'sub sub' 'cta cta';
-    column-gap: 16px;
-  }
-  .astrid-hero-copy .j-sheet .astrid-audience-switch {
-    display: grid;
-    grid-area: toggle;
-    margin: 0;
-    justify-self: end;
-    align-self: center;
-  }
-  .astrid-audience-switch button {
-    min-height: 44px;
-    font-size: 15px;
-  }
   .astrid-hero-copy .j-sheet h1 {
     font-size: var(--j-title);
   }
@@ -1070,7 +1139,10 @@
         --j-body: clamp(16px, var(--j-window) * .022, 19px);
         --j-cap: 54px;
         --j-pad: clamp(12px, var(--j-window) * .0165, 18px);
-        --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
+        --j-foot: calc(
+          var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) +
+          2.74 * var(--j-body) + var(--j-action-gap) + var(--j-cap) + var(--j-base)
+        );
       }
       .j-copy .j-note h2 {
         font-size: var(--j-title);
@@ -1142,29 +1214,40 @@
     .j-track {
       /* The effects card sits beside the editor now. Match the player. */
       --j-inspector-top: 6%;
-      --j-title: clamp(34px, 5.25svh, 48px);
-      --j-body: clamp(16px, 2.4svh, 19px);
+      --j-title: clamp(34px, min(5.25svh, 4.2vw), 48px);
+      /* The sentence now has its own column. Size it from the available
+         width so browser controls don't shrink it in landscape. */
+      --j-body: clamp(17px, 1.9vw, 21px);
       /* Balance the two rows about the centre, counting the home
          indicator once in the lower margin instead of adding it twice. */
       --j-base: max(12px, var(--j-bottom-gap), env(safe-area-inset-bottom, 0px));
       --j-pad: max(14px, var(--j-base));
       --j-cap: 54px;
-      --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + 8px + var(--j-cap) + var(--j-base));
+      --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-action-gap) + var(--j-cap) + var(--j-base));
+    }
+    /* Allow two lines of copy beside the progress marks even when browser
+       controls reduce the editor's height. Keep the editor at its own width. */
+    .j-sheet,
+    .j-story :is(.j-copy, .j-page-pin) {
+      --j-width: min(94%, 1040px);
     }
     .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet,
     .astrid-public-site[data-journey]:not([data-reading]) .j-copy .j-note {
       display: grid;
-      grid-template-columns: 44% minmax(0, 1fr);
+      grid-template-columns: 39% minmax(0, 1fr);
       grid-template-areas:
         'title sub'
-        'cta toggle';
+        'cta .';
       grid-template-rows: minmax(0, 1fr) var(--j-cap);
       column-gap: 28px;
-      row-gap: 8px;
+      row-gap: var(--j-action-gap);
       align-items: center;
     }
-    .astrid-hero-copy .j-sheet .astrid-audience-switch {
-      justify-self: start;
+    .astrid-public-site[data-journey]:not([data-reading]) .j-copy .j-note {
+      row-gap: calc(var(--j-pad) - var(--j-arrow-inset));
+    }
+    .astrid-hero-copy .j-sheet h1 {
+      margin-top: 0;
     }
     .j-sheet .astrid-hero-actions {
       width: 100%;
@@ -1177,7 +1260,6 @@
     .j-sheet .astrid-hero-subtitle,
     .j-note .j-deck {
       font-size: var(--j-body);
-      text-wrap: pretty;
     }
     .j-copy .j-note h2 {
       font-size: var(--j-title);

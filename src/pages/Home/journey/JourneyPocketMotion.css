@@ -14,22 +14,6 @@
   [data-journey='5']:not([data-chapter-deck]) .j-story :is(.j-note, .j-page-links a, .j-page-links button) {
     pointer-events: none;
   }
-  .j-page-rule i[data-jump] {
-    transition: transform var(--j-page-turn);
-  }
-  .j-page-rule i[data-jump]::after {
-    transition:
-      right var(--j-page-turn),
-      scale 160ms var(--j-rise);
-  }
-  .j-page-rule i::after {
-    transform-origin: center 3px;
-    transition: scale 160ms var(--j-rise);
-  }
-  .j-page-links:has(a:active) .j-page-rule i::after {
-    scale: 1 0.8;
-    transition-duration: 70ms;
-  }
   .j-arrow-face {
     transition: scale 160ms var(--j-rise);
   }
@@ -80,6 +64,18 @@
     translate: 0 var(--j-offset);
     clip-path: inset(calc(-1 * var(--j-offset)) -8px var(--j-offset));
     visibility: visible;
+  }
+  @media (width < 540px) and (orientation: portrait) {
+    .astrid-public-site[data-journey]:not([data-reading]) .j-track[data-sheet-moving] {
+      /* Both panels travel by one chapter height. The taller opening
+         keeps its own clipping edge as the divider moves down. */
+      .j-sheet {
+        translate: 0 calc(-1 * var(--j-turn) * var(--j-note-height));
+      }
+      .astrid-landing-grid::after, .j-page-links {
+        transition: height var(--j-page-turn);
+      }
+    }
   }
   /* The links tuck away first. On return let the brand lead the row,
      without holding the header offscreen through a quick reversal. */

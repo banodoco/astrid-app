@@ -882,7 +882,7 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
         expect(link.closest('.astrid-callout-body')).not.toHaveAttribute('inert');
       }
       expect(link).toHaveAttribute('href', href);
-      expect(link).toHaveAccessibleName(/, go to (Generate anywhere|Create together|Make it yours)$/);
+      expect(link).toHaveAccessibleName(/, go to (Unlock Open Models|Create with agents|Customize everything)$/);
       expect(link.querySelector('svg, .astrid-callout-destination')).toBeNull();
       expect(card.querySelectorAll('.astrid-callout-preview')).toHaveLength(1);
       if (card.dataset.callout === 'timeline') {

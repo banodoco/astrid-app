@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import { preparePublicAstridEditor } from './PublicAstridMountedEditor.tsx';
-import { PublicAstridInitialSelection } from './PublicAstridEditorParts.tsx';
+import { PublicAstridInitialSelection, PublicAstridTimeline } from './PublicAstridEditorParts.tsx';
 import { JourneyContext, EDIT, type Section } from './journey/JourneyContext.ts';
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
@@ -62,6 +62,28 @@ function documentView(data: TimelineData) {
 }
 
 describe('mounted public Astrid editor write boundary', () => {
+  it('shows the opening cut and accepts keyboard selection even before a viewport observation', async () => {
+    // The test environment's ResizeObserver never fires.
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const session = createJourneySession(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const ready = vi.fn();
+    const view = render(
+      <PublicAstridEditorProvider example={session.example} initialTimelineData={opening}>
+        <PublicAstridInitialSelection />
+        <PublicAstridTimeline active rowHeight={52} onReady={ready} />
+      </PublicAstridEditorProvider>,
+    );
+    expect(ready).toHaveBeenCalled();
+    const clips = view.container.querySelectorAll<HTMLElement>('.clip-action[role="button"]');
+    expect(clips).toHaveLength(3);
+    expect(view.getByTestId('timeline-ruler-labels')).toHaveTextContent('0:25');
+    await waitFor(() => expect(clips[0]).toHaveAttribute('data-selected', 'true'));
+    clips[1].focus();
+    fireEvent.keyDown(clips[1], { key: 'Enter' });
+    expect(clips[1]).toHaveAttribute('data-selected', 'true');
+    expect(clips[0]).not.toHaveAttribute('data-selected');
+  });
+
   it('starts on resolved clips without a second read, then accepts real selection and chapter changes', async () => {
     const request = vi.fn();
     const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE, request);

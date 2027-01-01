@@ -1,3 +1,4 @@
+import * as installed from '../contexts/installedEditorServices';
 import { createElement, useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +36,7 @@ describe('registered panel lifecycle', () => {
     });
     let assembly!: ReturnType<typeof useEditorRuntimeAssembly>;
     function Host({ extensions }: { extensions: readonly AstridExtension[] }) {
-      assembly = useEditorRuntimeAssembly({ extensions, commandRegistryCallbacks: {} });
+      assembly = useEditorRuntimeAssembly({ installed, extensions, commandRegistryCallbacks: {} });
       const panels = assembly.resolvedExtensionsConfig.registry.panels;
       return <ExtensionPanelHost panels={panels} visiblePanelKeys={new Set(panels.map(getPanelKey))} />;
     }

@@ -7,6 +7,14 @@ import { RenderedClipSequence } from '../compositions/VisualClip';
 
 // Public entry points must initialize on their own. Installed services can
 // still be loaded later by an installed provider or an explicit export.
+vi.mock('./installedEditorServices', () => { throw new Error('Preview loaded installed authoring services'); });
+vi.mock('../runtime/processes/ProcessManager', () => { throw new Error('Preview loaded process management'); });
+vi.mock('../runtime/liveDataRegistry', () => { throw new Error('Preview loaded live data services'); });
+vi.mock('../runtime/agentToolRegistry', () => { throw new Error('Preview loaded agent tools'); });
+vi.mock('../hooks/useTimelineSave', () => { throw new Error('Preview loaded the save session'); });
+vi.mock('../hooks/useTimelinePersistence', () => { throw new Error('Preview loaded the write queue'); });
+vi.mock('../hooks/useRenderState', () => { throw new Error('Preview loaded the export queue'); });
+vi.mock('../hooks/useProjectTranscriptHost', () => { throw new Error('Preview loaded transcript authoring'); });
 vi.mock('../runtime/renderPlanner', () => { throw new Error('Preview loaded the export planner'); });
 vi.mock('../runtime/extensionContextFactory', () => { throw new Error('Preview loaded extension activation'); });
 vi.mock('../components/PropertiesPanel/PropertiesPanel', () => { throw new Error('Preview loaded the installed inspector'); });

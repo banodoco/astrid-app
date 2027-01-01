@@ -38,10 +38,7 @@ import {
   createTimelineViewStore,
   type TimelineViewStoreApi,
 } from '@/tools/video-editor/lib/timeline-view-store.ts';
-import {
-  createProposalRuntime,
-  type ProposalPersistenceProvider,
-} from '@/tools/video-editor/lib/proposal-runtime.ts';
+import type { ProposalPersistenceProvider } from '@/tools/video-editor/lib/proposal-runtime.ts';
 import { useEffectRegistry } from '@/tools/video-editor/hooks/useEffectRegistry.ts';
 import {
   EffectRegistryProvider,
@@ -59,6 +56,7 @@ import {
 } from '@/tools/video-editor/hooks/useSequenceResources.ts';
 import { SequenceComponentRegistryProvider } from '@/tools/video-editor/sequences/SequenceComponentRegistryContext.tsx';
 import { TimelineStoreProvider, usePublishTimelineReader } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { PUBLIC_TIMELINE_AUTHORING } from '../runtime/timelineAuthoringHooks';
 import { useTimelineState } from '@/tools/video-editor/hooks/useTimelineState.ts';
 import { PUBLIC_TIMELINE_SERVICE_HOOKS, type TimelineHostServiceHooks } from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
 import type { UseTimelineStateResult } from '@/tools/video-editor/hooks/useTimelineState.types.ts';
@@ -97,23 +95,16 @@ import {
 import { LiveSceneOperationPort } from '@/tools/video-editor/runtime/liveSceneOperationPort';
 import { createRendererRegistry } from '@/tools/video-editor/runtime/extensionRendererRegistry';
 import {
-  createExtensionUiService,
   resolveRegisteredRenderers,
 } from '@/tools/video-editor/runtime/extensionRenderSurface';
 import {
-  createCommandRegistry,
   type CommandRegistry,
   type CommandRegistryCallbacks,
 } from '@/tools/video-editor/runtime/commandRegistry.ts';
-import { createEffectRegistrationService } from '@/tools/video-editor/runtime/effectRegistrationService.ts';
 import type { EffectRegistry } from '@/tools/video-editor/effects/registry/types.ts';
-import { createTransitionRegistrationService } from '@/tools/video-editor/runtime/transitionRegistrationService.ts';
 import type { TransitionRegistry } from '@/tools/video-editor/transitions/registry/types.ts';
-import { createShaderRegistrationService } from '@/tools/video-editor/runtime/shaderRegistrationService.ts';
 import type { ShaderEffectRegistry } from '@/tools/video-editor/shaders/registry/types.ts';
-import { createClipTypeRegistrationService } from '@/tools/video-editor/runtime/clipTypeRegistrationService.ts';
 import type { ClipTypeRegistry } from '@/tools/video-editor/clip-types/ClipTypeRegistry.ts';
-import { createDataKindRegistrationService } from '@/tools/video-editor/runtime/dataKindRegistrationService.ts';
 import {
   createDataKindRegistry,
   type DataKindRegistry,
@@ -122,28 +113,16 @@ import {
   DataKindRegistryProvider,
   useDataKindRegistryContext,
 } from '@/tools/video-editor/data-kinds/DataKindRegistryContext.tsx';
-import {
-  createAgentToolRegistry,
-  type AgentToolRegistry,
-} from '@/tools/video-editor/runtime/agentToolRegistry.ts';
-import {
-  createAgentToolInvocationService,
-  type AgentToolInvocationService,
-} from '@/tools/video-editor/runtime/agentToolInvocationService.ts';
+import type { AgentToolRegistry } from '@/tools/video-editor/runtime/agentToolRegistry.ts';
+import type { AgentToolInvocationService } from '@/tools/video-editor/runtime/agentToolInvocationService.ts';
 import type { ProcessStatus } from '@/sdk/video/families/processes';
 import {
   removeExtensionDiagnosticsFromCollection,
   syncExtensionDiagnosticsToCollection,
   syncLiveDiagnosticsToCollection,
 } from '@/tools/video-editor/runtime/diagnosticCollectionSync.ts';
-import {
-  createLiveDataRegistry,
-  type LiveDataRegistry,
-} from '@/tools/video-editor/runtime/liveDataRegistry.ts';
-import {
-  createProcessManager,
-  type ProcessManager,
-} from '@/tools/video-editor/runtime/processes/ProcessManager.ts';
+import type { LiveDataRegistry } from '@/tools/video-editor/runtime/liveDataRegistry.ts';
+import type { ProcessManager } from '@/tools/video-editor/runtime/processes/ProcessManager.ts';
 import type { ProcessResultAttachRecord } from '@/tools/video-editor/runtime/composition/processResultAttach.ts';
 import type {
   ExtensionSettingsSnapshot,
@@ -245,7 +224,10 @@ function publishSettingsPersistenceDiagnostic(
 // Outer half: per-mount registries, lifecycle host, process manager
 // ---------------------------------------------------------------------------
 
+export type InstalledEditorServices = typeof import('./installedEditorServices');
+
 export interface UseEditorRuntimeAssemblyOptions {
+  installed: InstalledEditorServices | undefined;
   extensions?: readonly AstridExtension[];
   documents?: import('@/sdk/context.ts').ProjectDocumentSurface;
   loadAssetProfile?: (assetKey: string) => Promise<import('@/tools/video-editor/data/AssetResolver.ts').AssetProfile | null>;
@@ -273,6 +255,7 @@ export interface UseEditorRuntimeAssemblyOptions {
 }
 
 export interface EditorRuntimeAssembly {
+  installed: InstalledEditorServices | undefined;
   documents?: import('@/sdk/context.ts').ProjectDocumentSurface;
   loadAssetProfile?: (assetKey: string) => Promise<import('@/tools/video-editor/data/AssetResolver.ts').AssetProfile | null>;
   shellRootRef: MutableRefObject<HTMLElement | null>;
@@ -309,6 +292,7 @@ export interface EditorRuntimeAssembly {
 }
 
 export function useEditorRuntimeAssembly({
+  installed,
   extensions,
   documents,
   loadAssetProfile,
@@ -320,6 +304,9 @@ export function useEditorRuntimeAssembly({
   enableShaderRegistry = false,
   onUnmount,
 }: UseEditorRuntimeAssemblyOptions): EditorRuntimeAssembly {
+  if ((enableLiveData || enableMutationServices) && !installed) {
+    throw new Error('Editor mutations and live data require installed services.');
+  }
   const shellRootRef = useRef<HTMLElement | null>(null);
   const [agentSelectionOwner] = useState(() => Symbol('video-editor-instance'));
 
@@ -334,8 +321,8 @@ export function useEditorRuntimeAssembly({
 
   // ---- live data registry (one per provider mount; embed host only) ----
   const liveDataRegistryRef = useRef<LiveDataRegistry | null>(null);
-  if (enableLiveData && !liveDataRegistryRef.current) {
-    liveDataRegistryRef.current = createLiveDataRegistry();
+  if (installed && enableLiveData && !liveDataRegistryRef.current) {
+    liveDataRegistryRef.current = installed.createLiveDataRegistry();
   }
 
   // ---- extension lifecycle host --------------------------------------------
@@ -348,8 +335,8 @@ export function useEditorRuntimeAssembly({
 
   // ---- command registry (one per provider mount) -----------------------
   const commandRegistryRef = useRef<CommandRegistry | null>(null);
-  if (enableMutationServices && !commandRegistryRef.current) {
-    commandRegistryRef.current = createCommandRegistry();
+  if (installed && enableMutationServices && !commandRegistryRef.current) {
+    commandRegistryRef.current = installed.createCommandRegistry();
   } else if (!enableMutationServices) {
     commandRegistryRef.current = null;
   }
@@ -380,10 +367,10 @@ export function useEditorRuntimeAssembly({
     liveSceneOperationPort.setAvailable(enableMutationServices);
     return () => liveSceneOperationPort.setAvailable(false);
   }, [enableMutationServices, liveSceneOperationPort]);
-  if (enableMutationServices && !agentToolRegistryRef.current) {
+  if (installed && enableMutationServices && !agentToolRegistryRef.current) {
     agentToolRegistryRef.current = liveDataRegistryRef.current
-      ? createAgentToolRegistry({ liveDataRegistry: liveDataRegistryRef.current })
-      : createAgentToolRegistry();
+      ? installed.createAgentToolRegistry({ liveDataRegistry: liveDataRegistryRef.current })
+      : installed.createAgentToolRegistry();
   } else if (!enableMutationServices) {
     agentToolRegistryRef.current = null;
   }
@@ -414,14 +401,14 @@ export function useEditorRuntimeAssembly({
 
   // ---- Process manager (host override or default from declared specs) --
   const processManagerRef = useRef<ProcessManager | null>(null);
-  if (!enableMutationServices) {
+  if (!installed || !enableMutationServices) {
     processManagerRef.current = null;
   } else if (hostProcessManager) {
     processManagerRef.current = hostProcessManager;
   } else if (!processManagerRef.current) {
     const declaredProcessSpecs = extensionRuntime.processes.map((d) => d.spec);
     processManagerRef.current = declaredProcessSpecs.length > 0
-      ? createProcessManager({ processes: declaredProcessSpecs })
+      ? installed.createProcessManager({ processes: declaredProcessSpecs })
       : null;
   }
 
@@ -511,6 +498,7 @@ export function useEditorRuntimeAssembly({
   );
 
   return {
+    installed,
     documents,
     loadAssetProfile,
     shellRootRef,
@@ -544,12 +532,8 @@ export function useEditorRuntimeAssembly({
 // Inner half: timeline state, proposal runtime, extension synchronization
 // ---------------------------------------------------------------------------
 
-export type ExtensionContextFactory = typeof import('../runtime/extensionContextFactory').createExtensionContext;
-
 export interface UseEditorRuntimeSyncOptions {
   assembly: EditorRuntimeAssembly;
-  /** Hosts that admit extensions supply their synchronous activation services. */
-  createExtensionContext: ExtensionContextFactory | undefined;
   /** Timeline project scope for the reader (app shell: host project id;
    *  embed host: null). */
   projectId: string | null;
@@ -612,7 +596,6 @@ export interface EditorRuntimeSync {
 }
 export function useEditorRuntimeSync({
   assembly,
-  createExtensionContext,
   projectId,
   timelineId,
   projectObjects,
@@ -628,6 +611,7 @@ export function useEditorRuntimeSync({
   shotComposition,
 }: UseEditorRuntimeSyncOptions): EditorRuntimeSync {
   const {
+    installed,
     documents,
     loadAssetProfile,
     extensionRuntime,
@@ -654,7 +638,9 @@ export function useEditorRuntimeSync({
   const effectResources = useResolvedEffectCatalog(effectCatalog);
   const sequenceComponentResources = useResolvedSequenceComponentCatalog(sequenceComponentCatalog);
 
-  const { store, editor, chrome, editorOps, timelineEditability, timelineEditingReady } = useTimelineState(timelineServices, initialTimelineData);
+  const { store, editor, chrome, editorOps, timelineEditability, timelineEditingReady } = useTimelineState(
+    timelineServices, initialTimelineData, installed?.timelineAuthoring ?? PUBLIC_TIMELINE_AUTHORING,
+  );
   const diagnosticCollection = useVideoEditorRuntime().diagnosticCollection;
   const activeExtensionIds = useMemo(
     () => new Set(extensionRuntime.extensions.map((ext) => ext.manifest.id as string)),
@@ -719,13 +705,13 @@ export function useEditorRuntimeSync({
   // Creation is gated on the persistence bridge being resolved (the app shell
   // resolves it synchronously; the embed host keeps it `undefined` until its
   // fail-closed initialize() succeeds).
-  const proposalRuntimeRef = useRef<ReturnType<typeof createProposalRuntime> | null>(null);
-  if (!enableMutationServices) {
+  const proposalRuntimeRef = useRef<ReturnType<InstalledEditorServices['createProposalRuntime']> | null>(null);
+  if (!installed || !enableMutationServices) {
     proposalRuntimeRef.current = null;
   } else if (!proposalRuntimeRef.current && proposalPersistenceProvider !== undefined) {
     const ops = store.getState().timelineOps;
     if (ops) {
-      proposalRuntimeRef.current = createProposalRuntime({
+      proposalRuntimeRef.current = installed.createProposalRuntime({
         timelineOps: ops,
         reader: timelineReader,
         persistenceProvider: proposalPersistenceProvider ?? undefined,
@@ -737,17 +723,17 @@ export function useEditorRuntimeSync({
   // App-shell strategy: when timelineOps first becomes available after
   // commit, create the ProposalRuntime if not yet created.
   useEffect(() => {
-    if (!enableMutationServices || !eagerProposalRetry) return;
+    if (!installed || !enableMutationServices || !eagerProposalRetry) return;
     if (proposalRuntimeRef.current) return;
     const ops = store.getState().timelineOps;
     if (ops) {
-      proposalRuntimeRef.current = createProposalRuntime({
+      proposalRuntimeRef.current = installed.createProposalRuntime({
         timelineOps: ops,
         reader: timelineReader,
         persistenceProvider: proposalPersistenceProvider ?? undefined,
       });
     }
-  }, [enableMutationServices, eagerProposalRetry, proposalPersistenceProvider, store, timelineReader]);
+  }, [installed, enableMutationServices, eagerProposalRetry, proposalPersistenceProvider, store, timelineReader]);
 
   // Sync proposalRuntime to the store so host-owned UI (ProposalPanel) can
   // access it.
@@ -766,13 +752,13 @@ export function useEditorRuntimeSync({
 
   // ---- Agent tool invocation service (registry + ProposalRuntime) -----
   const agentToolInvocationServiceRef = useRef<AgentToolInvocationService | null>(null);
-  if (!enableMutationServices) {
+  if (!installed || !enableMutationServices) {
     agentToolInvocationServiceRef.current = null;
   } else if (!agentToolInvocationServiceRef.current) {
     const registry = agentToolRegistryRef.current;
     const pr = proposalRuntimeRef.current;
     if (registry && pr) {
-      agentToolInvocationServiceRef.current = createAgentToolInvocationService({
+      agentToolInvocationServiceRef.current = installed.createAgentToolInvocationService({
         registry,
         proposalRuntime: pr,
       });
@@ -782,7 +768,7 @@ export function useEditorRuntimeSync({
   // App-shell strategy: keep the invocation service in sync when
   // proposalRuntime becomes available from an effect.
   useEffect(() => {
-    if (!enableMutationServices || !eagerProposalRetry) return;
+    if (!installed || !enableMutationServices || !eagerProposalRetry) return;
     // `timelineReader` is an intentional dependency: it tracks the renders on
     // which the proposal runtime may have been created.
     void timelineReader;
@@ -790,12 +776,12 @@ export function useEditorRuntimeSync({
     const registry = agentToolRegistryRef.current;
     const pr = proposalRuntimeRef.current;
     if (registry && pr) {
-      agentToolInvocationServiceRef.current = createAgentToolInvocationService({
+      agentToolInvocationServiceRef.current = installed.createAgentToolInvocationService({
         registry,
         proposalRuntime: pr,
       });
     }
-  }, [agentToolRegistryRef, enableMutationServices, eagerProposalRetry, timelineReader]);
+  }, [installed, agentToolRegistryRef, enableMutationServices, eagerProposalRetry, timelineReader]);
 
   // Sync extensions with live creative context.
   const liveCreativeOverrides = useMemo<Partial<CreativeContext>>(() => {
@@ -825,7 +811,7 @@ export function useEditorRuntimeSync({
     host.synchronize(
       extensionRuntime.extensions,
       (ext) => {
-        if (!createExtensionContext) throw new Error('This editor host does not support extension activation.');
+        if (!installed) throw new Error('This editor host does not support extension activation.');
         const extId = ext.manifest.id as string;
 
         // Declarations are part of the registration commit. Failed staged
@@ -874,7 +860,7 @@ export function useEditorRuntimeSync({
         // synchronize() before calling contextFactory, so we can obtain the
         // correct one from the host.
         const effectsService = effectRegistry
-          ? createEffectRegistrationService({
+          ? installed.createEffectRegistrationService({
               extension: ext,
               effectRegistry,
               diagnosticsService,
@@ -882,14 +868,14 @@ export function useEditorRuntimeSync({
           : undefined;
         // Create per-extension transitions service backed by the shared TransitionRegistry.
         const transitionsService = transitionRegistry
-          ? createTransitionRegistrationService({
+          ? installed.createTransitionRegistrationService({
               extension: ext,
               transitionRegistry,
               diagnosticsService,
             })
           : undefined;
         const shadersService: ShaderRegistrationService | undefined = shaderRegistry
-          ? createShaderRegistrationService({
+          ? installed.createShaderRegistrationService({
               extension: ext,
               shaderRegistry,
               diagnosticsService,
@@ -897,7 +883,7 @@ export function useEditorRuntimeSync({
           : undefined;
         // Create per-extension clipTypes service backed by the shared ClipTypeRegistry.
         const clipTypesService = clipTypeRegistry
-          ? createClipTypeRegistrationService({
+          ? installed.createClipTypeRegistrationService({
               extension: ext,
               clipTypeRegistry,
               diagnosticsService,
@@ -906,7 +892,7 @@ export function useEditorRuntimeSync({
         // dataKind V1: per-extension dataKinds service backed by the shared
         // DataKindRegistry (single bind path for typed-data lanes).
         const dataKindsService: DataKindRegistrationService | undefined = dataKindRegistry
-          ? createDataKindRegistrationService({
+          ? installed.createDataKindRegistrationService({
               extension: ext,
               dataKindRegistry,
               diagnosticsService,
@@ -962,7 +948,7 @@ export function useEditorRuntimeSync({
               }
             : undefined;
 
-        const ctx = createExtensionContext(
+        const ctx = installed.createExtensionContext(
           ext,
           creativeOverrides,
           commandsService,
@@ -972,7 +958,7 @@ export function useEditorRuntimeSync({
           agentToolsService,
           shadersService,
           settingsOptions,
-          createExtensionUiService({
+          installed.createExtensionUiService({
             extension: ext,
             diagnosticsService,
             rendererRegistry: rendererRegistryRef.current,
@@ -1006,7 +992,7 @@ export function useEditorRuntimeSync({
     agentToolRegistryRef,
     clipTypeRegistryRef,
     commandRegistryRef,
-    createExtensionContext,
+    installed,
     dataKindRegistryRef,
     diagnosticCollection,
     effectRegistryRef,

@@ -1,5 +1,5 @@
 import { areShotsSettling } from '@/tools/video-editor/lib/shots-settling.ts';
-import { useProjectTranscriptHost } from './useProjectTranscriptHost.ts';
+import type { TimelineAuthoringHooks } from '../runtime/timelineAuthoringHooks.ts';
 import { createDataKindItemsHost } from '@/tools/video-editor/data-kinds/dataKindItems.ts';
 import { createPendingWorkRegistry } from '@/tools/video-editor/runtime/pendingWorkRegistry.ts';
 import { transcriptRepositoryFromDocuments } from '@/tools/video-editor/data/typed/projectTranscript.ts';
@@ -31,10 +31,10 @@ import { useEditorPreferences } from '@/tools/video-editor/hooks/useEditorPrefer
 import { useExternalDrop } from '@/tools/video-editor/hooks/useExternalDrop.ts';
 import { useTimelinePlayback } from '@/tools/video-editor/hooks/useTimelinePlayback.ts';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
-import { useRenderState } from '@/tools/video-editor/hooks/useRenderState.ts';
+import type { useRenderState } from '@/tools/video-editor/hooks/useRenderState.ts';
 import { useTimelineHistory } from '@/tools/video-editor/hooks/useTimelineHistory.ts';
 import { useTimelineQueries } from '@/tools/video-editor/hooks/useTimelineQueries.ts';
-import { useTimelineSave } from '@/tools/video-editor/hooks/useTimelineSave.ts';
+import type { useTimelineSave } from '@/tools/video-editor/hooks/useTimelineSave.ts';
 import { withTimelineSaveReadiness, type TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import { useTimelineSelection } from '@/tools/video-editor/hooks/useTimelineSelection.ts';
 import {
@@ -611,7 +611,11 @@ function useGuardedEdit(
   }, [applyEdit, editability]);
 }
 
-export function useTimelineState(services: TimelineHostServiceHooks, initialTimelineData?: TimelineData): UseTimelineStateResult {
+export function useTimelineState(
+  services: TimelineHostServiceHooks,
+  initialTimelineData: TimelineData | undefined,
+  authoring: TimelineAuthoringHooks,
+): UseTimelineStateResult {
   const runtime = useVideoEditorRuntime();
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
@@ -683,11 +687,14 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
   const [gestureOwner, setGestureOwner] = useState(initialInteractionPolicyRef.current.gestureOwner);
   const [contextTarget, setContextTarget] = useState(initialInteractionPolicyRef.current.contextTarget);
   const [inspectorTarget, setInspectorTarget] = useState(initialInteractionPolicyRef.current.inspectorTarget);
-  const save = useTimelineSave(queries, runtime.provider, interactionStateRef, store, initialTimelineData);
+  const save = authoring.useTimelineSave(queries, runtime.provider, interactionStateRef, store, initialTimelineData);
   // Publish a new policy when readiness changes so context consumers update;
   // retained mutation callbacks still query the current owner at invocation.
   const timelineEditability = useMemo(
-    () => withTimelineSaveReadiness(runtime.timelineEditability, save.isTimelineEditingReady),
+    () => {
+      void save.timelineEditingReady;
+      return withTimelineSaveReadiness(runtime.timelineEditability, save.isTimelineEditingReady);
+    },
     [runtime.timelineEditability, save.isTimelineEditingReady, save.timelineEditingReady],
   );
   const pendingWorkRegistry = useMemo(createPendingWorkRegistry, []);
@@ -744,7 +751,7 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     commitTimelineData(nextData, { save: true, semantic: true });
     await flushTimelineSave();
   }, [commitTimelineData, flushTimelineSave, resolveAssetUrl, timelineEditability, timelineDataRef]);
-  const render = useRenderState(
+  const render = authoring.useRenderState(
     derived.resolvedConfig,
     derived.renderMetadata,
     runtime.exporter ?? null,
@@ -1162,7 +1169,7 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     report: (state: import('@/sdk/context.ts').ExtensionPendingWorkState) =>
       pendingWorkRegistry.report('haus.astrid.transcript-lane', state),
   }), [pendingWorkRegistry]);
-  const transcriptHost = useProjectTranscriptHost({
+  const transcriptHost = authoring.useProjectTranscriptHost({
     dataRef: save.dataRef,
     commitData: save.commitData,
     editability: timelineEditability,
@@ -1174,7 +1181,7 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     setTimelineLaneVisible: (visible) => transcriptPreferencesRef.current.setDataKindLaneVisible('astrid.transcript', visible),
     flushPendingSave: save.flushPendingSave,
   }, runtime.provider, runtime.timelineId);
-  useEffect(() => { void transcriptHost.refreshSources(); }, [transcriptHost, save.data?.transcriptReferences]);
+  useEffect(() => { void transcriptHost?.refreshSources(); }, [transcriptHost, save.data?.transcriptReferences]);
 
   const editorOps = useMemo(() => ({
     transcriptHost,

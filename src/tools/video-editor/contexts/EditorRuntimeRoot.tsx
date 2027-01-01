@@ -20,7 +20,7 @@ import { useOwnedResourceDisposal } from '@/tools/video-editor/hooks/useOwnedRes
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLayoutEffect } from 'react';
-import { createProposalPersistenceBridge, type ProposalPersistenceProvider } from '@/tools/video-editor/lib/proposal-runtime.ts';
+import type { ProposalPersistenceProvider } from '@/tools/video-editor/lib/proposal-runtime.ts';
 import { useEffectRegistry } from '@/tools/video-editor/hooks/useEffectRegistry.ts';
 import { type VideoEditorEffectCatalog } from '@/tools/video-editor/hooks/useEffectResources.ts';
 import { type VideoEditorSequenceComponentCatalog } from '@/tools/video-editor/hooks/useSequenceResources.ts';
@@ -35,7 +35,7 @@ import {
   useEditorRuntimeAssembly,
   useEditorRuntimeSync,
   type EditorRuntimeAssembly,
-  type ExtensionContextFactory,
+  type InstalledEditorServices,
 } from '@/tools/video-editor/contexts/editorRuntimeAssembly.tsx';
 import type { PackageStateInventoryEntry } from '@/tools/video-editor/runtime/extensionSurface.ts';
 import type { AstridExtension } from '@astrid/editor-sdk';
@@ -48,7 +48,7 @@ import type {
   VideoEditorToastHost,
   VideoEditorTelemetryHost,
 } from '@/tools/video-editor/runtime/ports.ts';
-import { createLivePermissionService } from '@/tools/video-editor/runtime/livePermissions.ts';
+import type { createLivePermissionService } from '@/tools/video-editor/runtime/livePermissions.ts';
 import type { ExtensionStateRepository } from '@/tools/video-editor/runtime/extensionStateRepository';
 import type { ExtensionSettingsSnapshot } from '@/tools/video-editor/runtime/extensionStateRepository';
 import {
@@ -97,14 +97,13 @@ export interface EditorRuntimeProviderProps {
 // validator behind EditorRuntimeProvider, outside the public entry.
 type RuntimeRootProps = EditorRuntimeProviderProps & (
   | { hostServices?: never; scopedContent?: never; initialTimelineData?: TimelineData;
-      enableMutationServices: false; createExtensionContext?: never }
+      enableMutationServices: false; enableRenderExport: false; enableLiveServices: false; installed?: never }
   | { scopedContent: typeof VideoEditorRuntimeContent; initialTimelineData?: never;
-      createExtensionContext: ExtensionContextFactory }
+      installed: InstalledEditorServices }
 );
 
 function EditorRuntimeProviderInner({
   Content,
-  createExtensionContext,
   children,
   timelineId,
   initialTimelineData,
@@ -126,7 +125,6 @@ function EditorRuntimeProviderInner({
   onSaveStatusChange,
 }: {
   Content: typeof VideoEditorRuntimeContent;
-  createExtensionContext?: ExtensionContextFactory;
   children: ReactNode;
   timelineId: string;
   initialTimelineData?: TimelineData;
@@ -151,7 +149,6 @@ function EditorRuntimeProviderInner({
 }) {
   const sync = useEditorRuntimeSync({
     assembly,
-    createExtensionContext,
     timelineServices,
     effectsQueryData,
     projectId: hostServices?.scope.projectId ?? null,
@@ -231,7 +228,7 @@ export function EditorRuntimeRoot(props: RuntimeRootProps) {
 
 function EditorRuntimeProviderInstance({
   Content,
-  createExtensionContext,
+  installed,
   astridElementHost,
   timelineEditability,
   effectsQueryData,
@@ -258,7 +255,7 @@ function EditorRuntimeProviderInstance({
   children,
 }: EditorRuntimeProviderProps & {
   Content: typeof VideoEditorRuntimeContent;
-  createExtensionContext?: ExtensionContextFactory;
+  installed?: InstalledEditorServices;
   initialTimelineData?: TimelineData;
 }) {
   const elementHost = requireAstridElementHost(astridElementHost);
@@ -266,8 +263,8 @@ function EditorRuntimeProviderInstance({
   // The permission service only exists while the host advertises live-service
   // access. A changed flag disposes the old instance through effect cleanup.
   const livePermissionServiceRef = useRef<ReturnType<typeof createLivePermissionService> | null>(null);
-  if (enableLiveServices && !livePermissionServiceRef.current) {
-    livePermissionServiceRef.current = createLivePermissionService();
+  if (installed && enableLiveServices && !livePermissionServiceRef.current) {
+    livePermissionServiceRef.current = installed.createLivePermissionService();
   } else if (!enableLiveServices) {
     livePermissionServiceRef.current = null;
   }
@@ -298,6 +295,7 @@ function EditorRuntimeProviderInstance({
   // can now supply real extension document/profile behavior without a Runtime.
   const loadAssetProfile = useMemo(() => dataProvider.loadAssetProfile?.bind(dataProvider), [dataProvider]);
   const assembly = useEditorRuntimeAssembly({
+    installed,
     extensions: effectiveExtensions,
     documents: enableMutationServices ? dataProvider.documents : undefined,
     loadAssetProfile: enableMutationServices ? loadAssetProfile : undefined,
@@ -435,7 +433,7 @@ function EditorRuntimeProviderInstance({
   // gate downstream readiness on success. Each effect cancels its own observer.
   useEffect(() => {
     const svc = persistedServiceRef.current;
-    if (!svc) {
+    if (!svc || !installed) {
       // No persistence service — inner already has a null bridge.
       return;
     }
@@ -447,7 +445,7 @@ function EditorRuntimeProviderInstance({
     persistenceInitializationRef.current.ready.then(() => {
       if (cancelled) return;
       proposalPersistenceBridgeRef.current = svc.capabilities.proposals
-        ? createProposalPersistenceBridge(svc)
+        ? installed.createProposalPersistenceBridge(svc)
         : null;
       setPersistenceInitVersion((v) => v + 1);
     }).catch((err: unknown) => {
@@ -464,7 +462,7 @@ function EditorRuntimeProviderInstance({
     return () => {
       cancelled = true;
     };
-  }, [enableMutationServices, userId, timelineId, dataProvider]);
+  }, [installed, enableMutationServices, userId, timelineId, dataProvider]);
   useOwnedResourceDisposal(persistedServiceRef.current, (service) => service?.dispose());
 
   // ---- stub hosts for browser-embedded contexts that don't provide full Astrid shell ----
@@ -602,7 +600,6 @@ function EditorRuntimeProviderInstance({
     <VideoEditorRuntimeProvider value={contextValue}>
       <EditorRuntimeProviderInner
         Content={Content}
-        createExtensionContext={createExtensionContext}
         timelineServices={timelineServices}
         effectsQueryData={effectsQueryData}
         userId={userId}

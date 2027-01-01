@@ -1,3 +1,4 @@
+import * as installed from './installedEditorServices';
 import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import { extensionSettingsGroup } from '@/tools/video-editor/runtime/extensionSettingsBacking';
 import { getSettingsStore } from '@/shared/settings/instance';
@@ -367,7 +368,7 @@ describe('EditorRuntimeProvider timeline services', () => {
       </EditorRuntimeProvider>,
     );
 
-    expect(useTimelineState).toHaveBeenCalledWith(timelineServices, undefined);
+    expect(useTimelineState).toHaveBeenCalledWith(timelineServices, undefined, installed.timelineAuthoring);
   });
 });
 
@@ -3023,7 +3024,7 @@ describe('EditorRuntimeProvider effect replay and Fast Refresh', () => {
     });
     const wrapper = ({ children }: { children: ReactNode }) => <StrictMode>{children}</StrictMode>;
     const view = renderHook(() => {
-      assembly = useEditorRuntimeAssembly({ extensions: [], commandRegistryCallbacks: {}, enableLiveData: true, onUnmount });
+      assembly = useEditorRuntimeAssembly({ installed, extensions: [], commandRegistryCallbacks: {}, enableLiveData: true, onUnmount });
       return assembly;
     }, { wrapper });
     await act(async () => {});

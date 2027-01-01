@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initMobilePlanet } from './mobilePlanet';
+import { loadMobilePlanetMesh } from './mobilePlanetMesh';
 
 vi.mock('./mobilePlanetMesh', () => ({
   loadMobilePlanetMesh: vi.fn().mockResolvedValue({ vertices: new Uint8Array(12), indices: new Uint16Array(3) }),
@@ -38,15 +39,15 @@ function startPlanet(refreshRate: number, animate: boolean, animateStudio = anim
   vi.stubGlobal('Image', class { complete = true; naturalWidth = 720; });
   const noop = () => {};
   const gl = {
-    TIMEOUT_EXPIRED: 1, NO_ERROR: 0,
+    TIMEOUT_EXPIRED: 1, NO_ERROR: 0, TRIANGLES: 4, UNSIGNED_SHORT: 0x1403,
     createProgram: () => ({}), createShader: () => ({}), createBuffer: () => ({}), createTexture: () => ({}),
-    shaderSource: noop, compileShader: noop, attachShader: noop, deleteShader: noop, linkProgram: vi.fn(),
-    getProgramParameter: vi.fn(() => true), useProgram: noop, bindBuffer: noop, bufferData: vi.fn(),
+    shaderSource: vi.fn(), compileShader: noop, attachShader: noop, deleteShader: noop, linkProgram: vi.fn(),
+    getProgramParameter: vi.fn(() => true), useProgram: vi.fn(), bindBuffer: noop, bufferData: vi.fn(),
     vertexAttribPointer: noop, enableVertexAttribArray: noop, enable: noop, bindTexture: noop,
     texParameteri: noop, texImage2D: noop, getUniformLocation: (_: unknown, name: string) => name,
     isContextLost: () => false, viewport: noop, clear: noop, uniform3f: noop, uniform4f: vi.fn(),
-    drawElements: () => draws.push(time), getError: vi.fn(() => 0), getExtension: () => null,
-    fenceSync: () => ({}), clientWaitSync: vi.fn(() => 2), deleteSync: vi.fn(), flush: noop,
+    drawElements: vi.fn(() => draws.push(time)), getError: vi.fn(() => 0), getExtension: () => null,
+    fenceSync: () => ({}), clientWaitSync: vi.fn(() => 2), deleteSync: vi.fn(), flush: vi.fn(),
   };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl as unknown as WebGL2RenderingContext);
   const host = document.createElement('div');
@@ -110,6 +111,48 @@ describe('compact planet frame scheduling', () => {
     expect(gl.linkProgram).toHaveBeenCalledTimes(2);
     expect(gl.bufferData).toHaveBeenCalledTimes(4);
     expect(onReady).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it('draws every baked face in order, splitting only the leading terrain from the animated groups', async () => {
+    const vertices = new Uint8Array(12 * 10);
+    for (let i = 4; i < 10; i++) vertices[12 * i + 6] = i - 3;
+    const indices = new Uint16Array([0, 1, 2, 1, 2, 3, 4, 4, 4, 9, 9, 9]);
+    vi.mocked(loadMobilePlanetMesh).mockResolvedValueOnce({ vertices, indices });
+    const { gl, engine, advance } = startPlanet(60, true);
+    await Promise.resolve();
+    advance();
+    expect(gl.shaderSource.mock.calls.map(([, source]) => source.includes('#define MOVING')))
+      .toEqual([true, true, false, false]);
+    expect(gl.bufferData.mock.calls.map(([, data]) => data)).toEqual([vertices, indices]);
+    expect(gl.drawElements.mock.calls).toEqual([
+      [gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0],
+      [gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 12],
+    ]);
+    expect(gl.useProgram.mock.calls[0][0]).not.toBe(gl.useProgram.mock.calls[1][0]);
+    const motion = gl.uniform4f.mock.calls.filter(([name]) => name === 'motion');
+    expect(motion).toHaveLength(2);
+    expect(motion[0]).toEqual(motion[1]);
+    expect(gl.flush).toHaveBeenCalledTimes(2); // Start linking and submit the first presentation fence.
+    advance();
+    engine.finishDenoise();
+    advance(15);
+    expect(gl.drawElements.mock.calls.length).toBeGreaterThan(4);
+    expect(gl.flush).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it('retains the original complete scene when the specialized shader cannot link', async () => {
+    const vertices = new Uint8Array(24);
+    vertices[18] = 4;
+    const indices = new Uint16Array([0, 0, 0, 1, 1, 1]);
+    vi.mocked(loadMobilePlanetMesh).mockResolvedValueOnce({ vertices, indices });
+    const { gl, engine, advance, onReady } = startPlanet(60, true);
+    gl.getProgramParameter.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await Promise.resolve();
+    advance(2);
+    expect(gl.drawElements.mock.calls).toEqual([[gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0]]);
+    expect(onReady).toHaveBeenCalledTimes(1);
     engine.dispose();
   });
 
@@ -182,6 +225,20 @@ describe('compact planet frame scheduling', () => {
     expect(lastMotion).toEqual(['motion', 0, expect.any(Number), expect.any(Number), expect.any(Number)]);
     expect(lastMotion![4]).toBeGreaterThan(0);
     planet.engine.dispose();
+  });
+
+  it('refreshes the held studio on return and stops resubmitting it once visible', async () => {
+    const { engine, draws, advance } = await openPlanet(60, false, true, 0);
+    const before = draws.length;
+    engine.setPaused(true);
+    advance(180);
+    expect(draws).toHaveLength(before);
+    engine.setPaused(false);
+    advance();
+    expect(draws).toHaveLength(before + 1);
+    advance(120);
+    expect(draws).toHaveLength(before + 1);
+    engine.dispose();
   });
 
   it('handles input on the next frame and resizes only once the GPU fence clears', async () => {

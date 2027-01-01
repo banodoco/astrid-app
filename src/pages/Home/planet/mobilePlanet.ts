@@ -11,10 +11,10 @@ import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './
 
 // The full scene constructs ~19,000 objects on the main thread. This is the
 // same geometry at phone resolution, with ambient shadow and lantern lighting
-// baked by scripts/astrid-landing/bake-mobile-planet.mjs. One draw call, no
+// baked by scripts/astrid-landing/bake-mobile-planet.mjs. Two ranges, no
 // iframe, float render targets, import map or in-browser geometry generation.
 const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp?v=3`;
-const vertexShader = `#version 300 es
+const vertexShader = `
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 groupAndSky;
 layout(location=2) in vec4 pigment;
@@ -23,7 +23,9 @@ uniform vec4 motion;
 out vec3 world;
 out vec3 base;
 out vec2 light;
+#ifdef MOVING
 flat out float groupId;
+#endif
 
 vec2 turn(vec2 p, float a) {
   return mat2(cos(a), -sin(a), sin(a), cos(a)) * p;
@@ -31,6 +33,7 @@ vec2 turn(vec2 p, float a) {
 
 void main() {
   vec3 p = position / 2048.;
+#ifdef MOVING
   float t = motion.x;
   float group = groupAndSky.x;
   // The cottage drifts with the wind. Plane and flock share the inclined
@@ -51,6 +54,7 @@ void main() {
     p += neck;
   }
   groupId = group;
+#endif
   world = p;
   base = pigment.rgb;
   light = vec2(groupAndSky.y / 255., pigment.a);
@@ -61,35 +65,41 @@ void main() {
   float depth = 24. - view.y;
   gl_Position = vec4(vec2(side.x * 8./9., view.x) * camera.z, (depth - 22.) * 1.25, depth);
 }`;
-const fragmentShader = `#version 300 es
+const fragmentShader = `
 precision highp float;
 uniform vec4 sun;
 uniform vec4 motion;
-uniform sampler2D monitor;
 in vec3 world;
 in vec3 base;
 in vec2 light;
+#ifdef MOVING
+uniform sampler2D monitor;
 flat in float groupId;
+#endif
 out vec4 color;
 
 void main() {
   vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
+#ifdef MOVING
   if (groupId == 6.) {
     // The 48×32 cells include the ComfyUI view on either end of the break.
     vec2 cell = vec2(mod(motion.w, 15.), floor(motion.w / 15.));
     color = texture(monitor, (cell + clamp(light, .016, .984)) / vec2(15., 12.));
     return;
   }
+#endif
   vec3 key = normalize(vec3(sun.x, sun.y, .46));
   float day = sun.z;
   float sky = smoothstep(.01,.65,light.x);
   float direct = max(0., dot(normal, key));
   float rim = max(0., dot(normal, normalize(vec3(-key.x,.6,-1.))));
   vec3 surface = base;
+#ifdef MOVING
   if (groupId == 4.) {
     float flow = 11.*world.y + 7.*motion.x + 2.5*sin(37.*(world.x+world.z));
     surface += vec3(.14,.20,.21) * (.5+.5*sin(flow));
   }
+#endif
   vec3 ambient = mix(vec3(.48,.53,.76), vec3(.98,1.,1.02), day);
   vec3 beam = mix(vec3(.65,.72,1.),vec3(1.,.96,.81),day);
   beam = mix(beam,vec3(1.3,.81,.56),sun.w);
@@ -100,27 +110,30 @@ void main() {
   color = vec4(lit + vec3(.024,.014,.026),1.);
 }`;
 
-function compile(gl: WebGL2RenderingContext) {
+function link(gl: WebGL2RenderingContext, moving: boolean) {
   const program = gl.createProgram();
   if (!program) throw new Error('Unable to allocate planet program');
   for (const [type, source] of [[gl.VERTEX_SHADER, vertexShader], [gl.FRAGMENT_SHADER, fragmentShader]] as const) {
     const shader = gl.createShader(type);
     if (!shader) throw new Error('Unable to allocate planet shader');
-    gl.shaderSource(shader, source);
+    gl.shaderSource(shader, '#version 300 es\n' + (moving ? '#define MOVING\n' : '') + source);
     gl.compileShader(shader);
     gl.attachShader(program, shader);
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
-  // Let the GPU work during transfer. Checking LINK_STATUS here can force
-  // the browser to wait synchronously for both shaders and the linker.
-  gl.flush();
   return program;
 }
 
 function prepare(gl: WebGL2RenderingContext, program: WebGLProgram, { vertices, indices }: MobilePlanetMesh) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Planet shader failed');
-  gl.useProgram(program);
+  // The bake writes complete groups in order. The first 89% of triangles
+  // need the same camera, lighting and flicker but no animation branches,
+  // water shading or monitor sampler. Keep the original buffers and order.
+  let split = 0;
+  while (split < indices.length && vertices[12 * indices[split] + 6] === 0) split++;
+  split -= split % 3;
+  const terrain = split && split < indices.length ? link(gl, false) : null;
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
   gl.vertexAttribPointer(0, 3, gl.SHORT, false, 12, 0);
@@ -133,14 +146,20 @@ function prepare(gl: WebGL2RenderingContext, program: WebGLProgram, { vertices, 
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([36,32,55,255]));
-  return {
-    screenReady: false,
-    lastPose: '',
-    camera: gl.getUniformLocation(program, 'camera'),
-    motion: gl.getUniformLocation(program, 'motion'),
-    sun: gl.getUniformLocation(program, 'sun'),
-    indices: indices.length,
-  };
+  const pass = (shader: WebGLProgram, start: number, end: number) => ({
+    program: shader,
+    camera: gl.getUniformLocation(shader, 'camera'),
+    motion: gl.getUniformLocation(shader, 'motion'),
+    sun: gl.getUniformLocation(shader, 'sun'),
+    count: end - start,
+    offset: start * indices.BYTES_PER_ELEMENT,
+  });
+  // Keep the full shader as a single-pass fallback. Let the specialized
+  // program link during buffer uploads before asking the driver for status.
+  const passes = terrain && gl.getProgramParameter(terrain, gl.LINK_STATUS)
+    ? [pass(terrain, 0, split), pass(program, split, indices.length)]
+    : [pass(program, 0, indices.length)];
+  return { screenReady: false, lastPose: '', passes };
 }
 
 const wrap = (hours: number) => (hours % 24 + 24) % 24;
@@ -217,6 +236,8 @@ export function initMobilePlanet(
     schedule(last + interval - performance.now() - 8);
   }
   function stop() {
+    // Refresh on return even if the compositor dropped a held surface.
+    if (scene) scene.lastPose = '';
     cancelAnimationFrame(frame);
     window.clearTimeout(wake);
     frame = wake = speed = pending = last = 0;
@@ -312,10 +333,13 @@ export function initMobilePlanet(
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniform3f(scene.camera, yaw, planetCamera.elevation, planetFocalLength(zoom));
-    gl.uniform4f(scene.motion, elapsed, orbit, nod, cell);
-    gl.uniform4f(scene.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
-    gl.drawElements(gl.TRIANGLES, scene.indices, gl.UNSIGNED_SHORT, 0);
+    for (const pass of scene.passes) {
+      gl.useProgram(pass.program);
+      gl.uniform3f(pass.camera, yaw, planetCamera.elevation, planetFocalLength(zoom));
+      gl.uniform4f(pass.motion, elapsed, orbit, nod, cell);
+      gl.uniform4f(pass.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
+      gl.drawElements(gl.TRIANGLES, pass.count, gl.UNSIGNED_SHORT, pass.offset);
+    }
     if (!drawn) {
       cancelFirstDraw?.();
       cancelFirstDraw = afterFirstDraw(gl, () => {
@@ -326,8 +350,8 @@ export function initMobilePlanet(
         callbacks.onReady();
       });
     } else {
+      // The end of the animation frame submits both draws and their fence.
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
     }
     const minute = Math.round(hours * 60) % 1440;
     const label = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
@@ -396,7 +420,11 @@ export function initMobilePlanet(
   function mount() {
     if (!gl || gl.isContextLost() || request.signal.aborted) return;
     try {
-      program ??= compile(gl);
+      // Start the full program during transfer without waiting on the linker.
+      if (!program) {
+        program = link(gl, true);
+        gl.flush();
+      }
       if (!mesh) return;
       resize();
       scene = prepare(gl, program, mesh);

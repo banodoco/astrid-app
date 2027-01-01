@@ -543,7 +543,9 @@ export function PublicAstridVision({
     }
     const cards = [...list.querySelectorAll<HTMLElement>('[data-principle]')];
     let active: HTMLElement | undefined;
+    let disposed = false;
     const observer = new IntersectionObserver(() => {
+      if (disposed) return;
       const middle = window.innerHeight / 2;
       const match = cards.find(card => {
         const bounds = card.getBoundingClientRect();
@@ -556,6 +558,7 @@ export function PublicAstridVision({
     }, { rootMargin: '-45% 0px -45% 0px' });
     cards.forEach(card => observer.observe(card));
     return () => {
+      disposed = true;
       observer.disconnect();
       if (active) delete active.dataset.sigilActive;
     };

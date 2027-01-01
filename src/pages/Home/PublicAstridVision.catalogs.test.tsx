@@ -168,6 +168,41 @@ it('keeps tap and scroll playback independent without rendering other cards', ()
   expect(list.querySelector('[data-play]')).toBeNull();
 });
 
+it('moves the phone sigil without repainting every card and ignores late observations after hiding', () => {
+  const content = visionFixture();
+  vi.mocked(usePublicVisionContent).mockReturnValue({ content, error: false, retry: vi.fn() });
+  const callbacks = new Map<Element, () => void>();
+  const Observer = window.IntersectionObserver;
+  window.IntersectionObserver = class extends Observer {
+    constructor(private callback: IntersectionObserverCallback) { super(callback); }
+    observe(target: Element) { callbacks.set(target, () => this.callback([], this)); }
+  };
+  try {
+    const environment = { visible: true, reducedMotion: false, phone: true };
+    const host = vi.fn();
+    const { container, rerender } = render(<PublicAstridVision environment={environment} planetHostRef={host} />);
+    const cards = [...container.querySelectorAll('[data-principle]')];
+    const notify = callbacks.get(cards[0])!;
+    let active = 0;
+    cards.forEach((card, i) => vi.spyOn(card, 'getBoundingClientRect').mockImplementation(() =>
+      new DOMRect(0, i === active ? window.innerHeight / 2 - 50 : 0, 100, 100)));
+    vi.mocked(VisionPrincipleSigil).mockClear();
+    act(notify);
+    expect(cards[0]).toHaveAttribute('data-sigil-active', 'true');
+    active = 1;
+    act(notify);
+    expect(cards[0]).not.toHaveAttribute('data-sigil-active');
+    expect(cards[1]).toHaveAttribute('data-sigil-active', 'true');
+    expect(VisionPrincipleSigil).not.toHaveBeenCalled();
+    rerender(<PublicAstridVision environment={{ ...environment, visible: false }} planetHostRef={host} />);
+    active = 2;
+    act(notify);
+    expect(container.querySelector('[data-sigil-active]')).toBeNull();
+  } finally {
+    window.IntersectionObserver = Observer;
+  }
+});
+
 it('keeps the disclosure targets and mounts only the expanded gap’s Markdown and current projects', async () => {
   const { container } = openCatalog('gaps');
   const button = screen.getByRole('button', { name: /Finish ambitious work/ });

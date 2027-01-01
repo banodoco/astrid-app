@@ -854,17 +854,17 @@ describe('durable command outbox', () => {
 
 /** Writes an owner row directly, as an older build left it. */
 function seedRow(factory: IDBFactory, row: { ownerId: string }): Promise<void> {
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const request = factory.open('astrid.command-outbox', 1);
-  request.addEventListener('upgradeneeded', () => { if (!request.result.objectStoreNames.contains('owners')) request.result.createObjectStore('owners'); });
-  request.addEventListener('error', () => reject(request.error));
-  request.addEventListener('success', () => {
-    const tx = request.result.transaction('owners', 'readwrite');
-    tx.objectStore('owners').put(row, JSON.stringify([scope.realmId, scope.actorId, scope.projectId, scope.timelineId, row.ownerId]));
-    tx.addEventListener('complete', () => { request.result.close(); resolve(); });
-    tx.addEventListener('error', () => reject(tx.error));
+  return new Promise<void>((resolve, reject) => {
+    const request = factory.open('astrid.command-outbox', 1);
+    request.addEventListener('upgradeneeded', () => { if (!request.result.objectStoreNames.contains('owners')) request.result.createObjectStore('owners'); });
+    request.addEventListener('error', () => reject(request.error));
+    request.addEventListener('success', () => {
+      const tx = request.result.transaction('owners', 'readwrite');
+      tx.objectStore('owners').put(row, JSON.stringify([scope.realmId, scope.actorId, scope.projectId, scope.timelineId, row.ownerId]));
+      tx.addEventListener('complete', () => { request.result.close(); resolve(); });
+      tx.addEventListener('error', () => reject(tx.error));
+    });
   });
-  return promise;
 }
 
 describe('the Runtime\'s published request ceiling', () => {

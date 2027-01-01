@@ -7,6 +7,31 @@ test.use({ deviceScaleFactor: 1, reducedMotion: 'reduce' });
 test.describe('tablet touch layout', () => {
   test.use({ hasTouch: true, isMobile: true });
 
+  test('the opening leaves room above the action in split view and after rotation', async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1078 });
+    await page.goto('/home?experience=app');
+    const site = page.locator('.astrid-public-site');
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await page.evaluate(() => document.fonts.ready);
+    for (const audience of ['app', 'agent']) {
+      if (audience === 'agent') await site.locator('.astrid-audience-phrase').tap();
+      await expect(site).toHaveAttribute('data-audience', audience);
+      for (const [width, height] of [[500, 380], [540, 960], [850, 628], [1180, 718], [820, 1078]]) {
+        await page.setViewportSize({ width, height });
+        await expect.poll(() => site.evaluate(root => {
+          const text = root.querySelector('.j-sheet .astrid-hero-subtitle')!;
+          const copy = text.getBoundingClientRect();
+          const action = root.querySelector('.j-sheet .astrid-button')!.getBoundingClientRect();
+          const line = parseFloat(getComputedStyle(text).lineHeight);
+          return Math.abs(copy.height - 2 * line) < 1 && text.scrollWidth <= text.clientWidth &&
+            action.top - copy.bottom >= (innerHeight < 540 ? 8 : 12);
+        }), { message: audience + ' ' + width + '×' + height }).toBe(true);
+      }
+    }
+  });
+
   test('the same chapter controls fit both audiences and survive rotation through the tour', async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 744, height: 1031 });
@@ -53,6 +78,14 @@ test.describe('tablet touch layout', () => {
       await page.setViewportSize(i % 2 ? { width: 1133, height: 642 } : { width: 820, height: 1180 });
       await expect(site.locator('#' + id + '-title')).toBeInViewport({ ratio: 0.99 });
       await expect(next).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => site.evaluate((root, chapter) => {
+        const box = (s: string) => root.querySelector(s)!.getBoundingClientRect();
+        const title = box('#' + chapter + ' h2');
+        const copy = box('#' + chapter + ' .j-deck');
+        const above = Math.min(title.top, copy.top) - box('.j-page-rule').bottom;
+        const below = box('.j-page-links a:last-child .j-arrow-face').top - Math.max(title.bottom, copy.bottom);
+        return Math.min(above, below) >= 12 && Math.abs(above - below) < 4;
+      }, id)).toBe(true);
     }
     await next.tap();
     await expect(site.locator('.j-finale-actions')).toBeInViewport({ ratio: 1 });

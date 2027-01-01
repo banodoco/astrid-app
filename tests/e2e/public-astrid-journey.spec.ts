@@ -2307,7 +2307,8 @@ test('a small landscape phone leaves room for the film, Agent and the ComfyUI re
   const panelHeight = (selector: string) =>
     grid.locator(selector).evaluate((el) => el.getBoundingClientRect().height);
   expect(await panelHeight('.astrid-player-surface')).toBeGreaterThan(100);
-  await page.evaluate((y) => scrollTo(0, y), height - viewport.height);
+  // Scroll the opening's own track on touch devices and the page on desktop.
+  await grid.locator('.j-sheet').scrollIntoViewIfNeeded();
   await expect(grid.locator('.astrid-hero-actions')).toBeInViewport({ ratio: 0.95 });
   await expect(grid.getByRole('button', { name: 'Play', exact: true })).toBeInViewport();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
@@ -2325,8 +2326,7 @@ test('a small landscape phone leaves room for the film, Agent and the ComfyUI re
       return stamp.top >= box.top && stamp.bottom <= box.bottom;
     }),
   ).toBe(true);
-  await page.evaluate(() => scrollTo(0, 0));
-  await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
+  await go(page, 'tour-start', 1);
 });
 
 test('a short landscape hero scrolls naturally and its Agent panels stay sharp', async ({ page }) => {
@@ -2352,7 +2352,10 @@ test('a short landscape hero scrolls naturally and its Agent panels stay sharp',
   await expectGridAtWindowBottom(page);
   await go(page, 'extend', 4);
   await expectGridAtWindowBottom(page);
-  await expect(page.locator('.astrid-chat-surface')).toHaveCSS('opacity', '1');
+  // Extend paints the Agent layer over the opening's hidden chat surface.
+  // Check the visible layer and keep checking that both boxes line up.
+  await expect(page.locator('.j-agent')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.j-agent')).toHaveCSS('opacity', '1');
   const bounds = await page.evaluate(() => {
     const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
     const label = rect('.j-agent'),
@@ -4106,6 +4109,25 @@ test.describe('phone toolbar', () => {
       },
     };
   }
+
+  test('a landscape phone stops at the bottom of the opening sheet', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/home?experience=app');
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    for (const [width, height] of [[568, 320], [640, 360], [844, 390]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.locator('.j-track').evaluate(track => {
+        track.scrollTop = track.scrollHeight;
+        const sheet = track.querySelector('.j-sheet')!.getBoundingClientRect();
+        return Math.abs(sheet.bottom - innerHeight);
+      })).toBeLessThan(1);
+      await expect(page.locator('.astrid-agent-launcher')).toBeInViewport();
+      await expect(page.locator('.j-sheet .astrid-button')).toBeInViewport({ ratio: 1 });
+    }
+  });
 
   test('switching the phone subtitle keeps three lines and restores the opening edge', async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 682 });

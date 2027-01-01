@@ -40,7 +40,11 @@
     --j-title: clamp(29px, min(10vw, 4.85 * var(--j-unit)), 51px);
     --j-body: clamp(14px, min(4.1vw, 2.2 * var(--j-unit)), 19px);
     --j-copy-gap: clamp(6px, .95 * var(--j-unit), 11px);
-    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
+    --j-action-gap: 12px;
+    --j-foot: calc(
+      var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) +
+      2.74 * var(--j-body) + var(--j-action-gap) + var(--j-cap) + var(--j-base)
+    );
     --j-window: 100dvh;
     --j-toolbar-gap: 0px;
     --j-opening: calc(var(--j-safe-top) + var(--j-extra) + var(--j-toolbar-gap));
@@ -396,7 +400,9 @@
     .astrid-public-site[data-journey] {
       --j-cap: 52px;
       --j-pad: 12px;
-      --j-foot: calc(184px + var(--j-base));
+      --j-title: 32px;
+      --j-body: 14px;
+      --j-copy-gap: 7px;
       --j-gutter: 4px;
       --j-extra: 58px;
     }
@@ -434,9 +440,10 @@
     --j-extra: 58px;
     --j-result: 10px;
     --j-short-body: clamp(13px, min(2vw, 3.8svh), 17px);
-    --j-foot: calc(clamp(113px, 32svh, 146px) + var(--j-base));
+    --j-foot: calc(clamp(118px, 32svh, 146px) + var(--j-base));
     --j-cap: 50px;
-    --j-pad: 10px;
+    /* The button and arrows already have space inside their row. */
+    --j-pad: 6px;
     --j-gutter: 6px;
   }
   .j-story .j-note {
@@ -465,7 +472,7 @@
     --j-room: calc(100 * var(--j-unit) - var(--j-safe-top) - var(--j-base));
     --j-result: 14px;
     --j-extra: clamp(52px, var(--j-room) - 447px, 58px);
-    --j-foot: calc(clamp(151px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
+    --j-foot: calc(clamp(157px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
   }
 }
 @media (width < 540px) and (height <= 700px) and (orientation: landscape) {
@@ -999,6 +1006,49 @@
   .j-sheet .astrid-hero-subtitle {
     font-size: 13px;
   }
+  .j-sheet .astrid-hero-detail > :first-child {
+    margin-block: 0 4px;
+  }
+}
+@media (width < 540px) and (orientation: landscape),
+       (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height > 565px) {
+  /* Let the sentence break after “open models,” in both modes. Keep the
+     ending together and leave the animated words as inline blocks. */
+  .j-sheet .astrid-hero-subtitle {
+    inline-size: min(100%, 22em);
+    text-wrap: pretty;
+  }
+  .j-sheet .astrid-subtitle-clause:first-child,
+  .j-sheet .astrid-subtitle-clause:first-child > span {
+    display: inline;
+  }
+  .j-sheet .astrid-subtitle-clause:last-child {
+    display: inline-block;
+  }
+}
+@media (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height > 565px) {
+  /* When the display face has tight leading, share its spare height
+     with the space above the title instead of leaving it all below. */
+  .astrid-hero-copy .j-sheet h1 {
+    margin-top: max(0px, 1em - 1lh);
+  }
+  .j-sheet .astrid-hero-detail > :first-child {
+    margin-block: 0 calc(var(--j-action-gap) - var(--j-copy-gap));
+  }
+  .j-note .j-deck {
+    margin-bottom: calc(var(--j-pad) - var(--j-arrow-inset));
+  }
+  @media (width < 720px) {
+    .astrid-public-site[data-journey] {
+      --j-cap: clamp(52px, 6.4svh, 54px);
+      --j-bottom-gap: clamp(10px, 1.5svh, 14px);
+    }
+  }
+  @media (width <= 640px) {
+    .astrid-public-site[data-journey] .j-note .j-deck {
+      max-width: 32ch;
+    }
+  }
 }
 @media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height < 600px) {
   .astrid-public-site[data-journey] .astrid-landing-grid {
@@ -1120,7 +1170,10 @@
         --j-body: clamp(16px, var(--j-window) * .022, 19px);
         --j-cap: 54px;
         --j-pad: clamp(12px, var(--j-window) * .0165, 18px);
-        --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
+        --j-foot: calc(
+          var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) +
+          2.74 * var(--j-body) + var(--j-action-gap) + var(--j-cap) + var(--j-base)
+        );
       }
       .j-copy .j-note h2 {
         font-size: var(--j-title);
@@ -1199,7 +1252,7 @@
       --j-base: max(12px, var(--j-bottom-gap), env(safe-area-inset-bottom, 0px));
       --j-pad: max(14px, var(--j-base));
       --j-cap: 54px;
-      --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + 8px + var(--j-cap) + var(--j-base));
+      --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-action-gap) + var(--j-cap) + var(--j-base));
     }
     .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet,
     .astrid-public-site[data-journey]:not([data-reading]) .j-copy .j-note {
@@ -1210,11 +1263,17 @@
         'cta toggle';
       grid-template-rows: minmax(0, 1fr) var(--j-cap);
       column-gap: 28px;
-      row-gap: 8px;
+      row-gap: var(--j-action-gap);
       align-items: center;
+    }
+    .astrid-public-site[data-journey]:not([data-reading]) .j-copy .j-note {
+      row-gap: calc(var(--j-pad) - var(--j-arrow-inset));
     }
     .astrid-hero-copy .j-sheet .astrid-audience-switch {
       justify-self: start;
+    }
+    .astrid-hero-copy .j-sheet h1 {
+      margin-top: 0;
     }
     .j-sheet .astrid-hero-actions {
       width: 100%;

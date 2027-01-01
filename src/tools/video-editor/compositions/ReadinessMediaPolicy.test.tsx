@@ -98,6 +98,29 @@ describe('owned media preview and export policy', () => {
     expect(screen.getByTestId('native-video')).toBeInTheDocument();
   });
 
+  it('allows Play on metadata-only native preloads and holds later buffering once the clip can play', () => {
+    const onLoadedMetadata = vi.fn();
+    const onCanPlay = vi.fn();
+    render(
+      <PublicPreviewMediaFailureProvider enabled preferNativeVideo>
+        <ReadinessVideo clipId="video" src="/movie.mp4" onLoadedMetadata={onLoadedMetadata} onCanPlay={onCanPlay} />
+      </PublicPreviewMediaFailureProvider>
+    );
+    const video = screen.getByTestId('managed-playback') as HTMLVideoElement;
+    Object.defineProperty(video, 'readyState', {value: HTMLMediaElement.HAVE_METADATA, configurable: true});
+    video.preload = 'auto';
+    act(() => state.videoProps.onLoadedMetadata?.({currentTarget: video}));
+    expect(state.videoProps.pauseWhenBuffering).toBe(true);
+    video.preload = 'metadata';
+    act(() => state.videoProps.onLoadedMetadata?.({currentTarget: video}));
+    expect(state.videoProps.pauseWhenBuffering).toBe(false);
+    expect(onLoadedMetadata).toHaveBeenCalledTimes(2);
+    Object.defineProperty(video, 'readyState', {value: HTMLMediaElement.HAVE_FUTURE_DATA});
+    act(() => state.videoProps.onCanPlay?.({currentTarget: video}));
+    expect(state.videoProps.pauseWhenBuffering).toBe(true);
+    expect(onCanPlay).toHaveBeenCalledOnce();
+  });
+
   it('keeps the native frame subscription across playhead ticks and waits for pictures on load and seek', () => {
     const first = vi.fn();
     const next = vi.fn();

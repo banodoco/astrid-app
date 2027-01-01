@@ -78,6 +78,7 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
     consumer.current?.(frame, ...timing);
   }, []);
   const [attempt, setAttempt] = useState(0);
+  const [metadataOnlyAttempt, setMetadataOnlyAttempt] = useState<number>();
   const defaultFailure = <div role="alert" data-testid="preview-media-error" data-media-state="error" data-media-src={props.src} data-clip-id={clipId}
     style={{position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center',
       zIndex: 30, pointerEvents: 'auto',
@@ -113,9 +114,23 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
   return <MediaErrorBoundary key={attempt} clipId={clipId} resetKey={String(attempt)} fallback={failure} onError={handleFailure}>
     <FrameMarker ref={present} source={props.src} />
     {policy?.preferNativeVideo && !props.disallowFallbackToOffthreadVideo ? (
-      <ManagedOffthreadVideo pauseWhenBuffering {...fallbackOffthreadVideoProps} src={src} style={props.style}
+      <ManagedOffthreadVideo pauseWhenBuffering={metadataOnlyAttempt !== attempt} {...fallbackOffthreadVideoProps} src={src} style={props.style}
         trimBefore={props.trimBefore} trimAfter={props.trimAfter} playbackRate={props.playbackRate}
         volume={props.volume} muted={props.muted}
+        onLoadedMetadata={event => {
+          // A metadata-only browser can require Play before it will fetch
+          // more frames. Waiting for canplay first would block that click.
+          const video = event.currentTarget;
+          if (video instanceof HTMLVideoElement && video.preload === 'metadata'
+            && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+            setMetadataOnlyAttempt(attempt);
+          }
+          props.onLoadedMetadata?.(event);
+        }}
+        onCanPlay={event => {
+          setMetadataOnlyAttempt(undefined);
+          props.onCanPlay?.(event);
+        }}
         onLoadedData={event => { nativePicture(event.currentTarget); props.onLoadedData?.(event); }}
         onSeeked={event => { nativePicture(event.currentTarget); props.onSeeked?.(event); }}
         onPause={event => { nativePicture(event.currentTarget); props.onPause?.(event); }}

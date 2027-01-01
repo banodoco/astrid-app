@@ -479,7 +479,9 @@ describe('V009 public host behavior qualification', () => {
     expect(publicBranchStart).toBeGreaterThanOrEqual(0);
     expect(appBranchStart).toBeGreaterThan(publicBranchStart);
     const publicBranch = main.slice(publicBranchStart, appBranchStart);
-    expect(publicBranch).toContain("await import('@/app/publicBootstrap.tsx')");
+    expect(publicBranch).toContain("import('@/app/publicBootstrap.tsx')");
+    expect(publicBranch).toContain('loadPublicRoom(pageAtLocation())');
+    expect(publicBranch).toContain('await startup');
     expect(publicBranch).toContain('renderPublicEntry(rootElement);');
     expect(publicBranch).toMatch(/return;\s*}/);
     expect(publicBranch).not.toContain('@/app/bootstrap');

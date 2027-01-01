@@ -20,6 +20,11 @@ vi.mock('@/app/publicBootstrap.tsx', () => ({
   renderPublicEntry: bootstrapMocks.renderPublicEntry,
 }));
 
+// The room and bootstrap imports now run in parallel. Exercise the real
+// classifier and loader without initializing either page's rendering graph.
+vi.mock('@/pages/Home/PublicAstridShell', () => ({ PublicAstridShell: vi.fn() }));
+vi.mock('@/pages/Home/PublicAstridVision', () => ({ PublicAstridVision: vi.fn(), PublicAstridPlanet: vi.fn() }));
+
 const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
 const indexDocument = new DOMParser().parseFromString(indexHtml, 'text/html');
 const bootMarkup = indexDocument.getElementById('boot');

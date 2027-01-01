@@ -42,6 +42,8 @@ describe('main welcome routing', () => {
       boot.steps.push('import public');
       return { renderPublicEntry: () => { boot.steps.push('render public'); } };
     });
+    vi.doMock('@/pages/Home/PublicAstridShell', () => ({ PublicAstridShell: vi.fn() }));
+    vi.doMock('@/pages/Home/PublicAstridVision', () => ({ PublicAstridVision: vi.fn(), PublicAstridPlanet: vi.fn() }));
     document.body.innerHTML = '<div id="boot" hidden></div><div id="root"></div>';
     window.history.replaceState({}, '', '/tools/video-editor');
   });
@@ -126,6 +128,8 @@ describe('main welcome routing', () => {
     window.history.replaceState({}, '', path);
     await import('@/app/main');
     await vi.waitFor(() => expect(boot.steps).toEqual(['import public', 'render public']));
+    const { rooms } = await import('@/pages/Home/publicRooms');
+    expect(Object.keys(rooms)).toEqual([path === '/vision' ? 'vision' : 'home']);
     expect(document.getElementById('boot')).toBeNull();
     expect(boot.release).not.toHaveBeenCalled();
     expect(boot.migrate).not.toHaveBeenCalled();

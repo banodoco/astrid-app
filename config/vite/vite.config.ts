@@ -27,6 +27,7 @@ import {
 import { createBundleBudgetPlugin } from "./bundleBudget";
 import { createPublicEditorPlugin } from "./publicEditor";
 import { createPublicCompressionPlugin } from "./publicCompression";
+import { createPublicHintsPlugin } from "./publicHints";
 import { createPairedRelayPlugin, resolvePairedRelayConfig } from "./pairedRelay";
 import { createShareMetaPlugin } from "./shareMeta";
 import { createInstallerAssetsPlugin } from "./installerAssets";
@@ -297,6 +298,7 @@ export default defineConfig(() => {
       createLocalUpdatePagePlugin(),
       createExtensionImportMapPlugin(),
       createPublicEditorPlugin(),
+      createPublicHintsPlugin(),
       createPreviewCacheHeadersPlugin(),
       createPublicCompressionPlugin(),
       react(),

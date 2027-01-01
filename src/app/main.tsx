@@ -11,6 +11,7 @@ import { installDocumentRequestRegistry, installNavigationPreparationProtocol } 
 import { releaseBootLayerWhenReady } from '@/app/bootLayer.ts';
 import { hasLocalPreloadRecovery } from '@/shared/runtime/preloadRecovery';
 import { migrateAstridBrowserStorage } from '@/migrations/astridRenameBrowserMigration.ts';
+import { loadPublicRoom, pageAtLocation, preloadVisibleContent } from '@/pages/Home/publicRooms';
 
 async function main(): Promise<void> {
   // First, before any module that can build a Runtime client or media URL is imported: the hosted
@@ -40,7 +41,9 @@ async function main(): Promise<void> {
     // The site paints immediately. The in-app startup animation belongs
     // only to a workspace that is waiting for its runtime.
     boot?.remove();
-    const { renderPublicEntry } = await import('@/app/publicBootstrap.tsx');
+    const startup = Promise.all([import('@/app/publicBootstrap.tsx'), loadPublicRoom(pageAtLocation())]);
+    preloadVisibleContent();
+    const [{ renderPublicEntry }] = await startup;
     clearPreloadReloadAfterRender(rootElement);
     await renderPublicEntry(rootElement);
     return;

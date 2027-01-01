@@ -102,13 +102,13 @@ it('holds the header while the dialog locks the body and skips offscreen phone c
   }
 });
 
-it('keeps the disclosure targets and mounts only the expanded gap’s Markdown and current projects', () => {
+it('keeps the disclosure targets and mounts only the expanded gap’s Markdown and current projects', async () => {
   const { container } = openCatalog('gaps');
   const button = screen.getByRole('button', { name: /Finish ambitious work/ });
   const body = document.getElementById(button.getAttribute('aria-controls')!)!;
   expect(body).toHaveAttribute('hidden');
   expect(container.querySelectorAll('.astrid-vision-part-body > *')).toHaveLength(0);
-  fireEvent.click(button);
+  await act(async () => { fireEvent.click(button); await vi.dynamicImportSettled(); });
   expect(button).toHaveAttribute('aria-expanded', 'true');
   expect(body.querySelector('strong')).toHaveTextContent('complete');
   expect(body.querySelectorAll('.astrid-vision-gap-plans a')).toHaveLength(2);

@@ -2,13 +2,18 @@
 import { StrictMode } from 'react';
 import { visionFixture } from '../../../tests/fixtures/public-vision';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadPublicRoom } from './publicRooms';
 import { PublicAstridSite } from './PublicAstridSite';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 
 const previewLoad = vi.hoisted(() => ({ decoded: true, controls: true }));
 const editorLoad = vi.hoisted(() => ({ pending: null as Promise<void> | null }));
 const conversationLoad = vi.hoisted(() => ({ defer: false, ready: null as null | (() => void) }));
+
+beforeAll(async () => {
+  await Promise.all([loadPublicRoom('home'), loadPublicRoom('vision')]);
+});
 
 vi.mock('./PublicAstridSky.tsx', async (original) => ({
   ...await original<typeof import('./PublicAstridSky')>(),

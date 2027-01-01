@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { isStackedLayout, STACKED_QUERY } from '../publicAstridLayout';
-import { tapOrigin, withinTap } from '../publicAstridLinks';
+import { tapOrigin, withinTap, VISION_PATH } from '../publicAstridLinks';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import { EDIT, EXTEND, GENERATE, type Chapter, type Section } from './JourneyContext';
@@ -990,6 +990,8 @@ export function useJourneyDirector(
       jumpTo(section, restore ? { request: 'restore' } : {}, false, !event);
     }
     chapterMove.current = (to, jump = {}) => {
+      // The first trip to Vision can still be downloading its page module.
+      if (location.pathname === VISION_PATH) return;
       const from = jump.pressed ?? current.current;
       if (deck && (from !== current.current || (typeof jump.request === 'function' && page.dataset.audience !== 'agent')))
         return;

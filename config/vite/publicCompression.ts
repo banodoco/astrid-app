@@ -8,7 +8,7 @@ import type { Plugin } from 'vite';
 const compress = promisify(brotliCompress);
 const hashedText = /^assets\/[\w.-]+-[\w-]{8,}\.(?:js|css)$/;
 
-/** Only the public entry, its static dependencies and Home's packed editor.
+/** Only the public entries, their static dependencies and Home's packed editor.
  * A full workspace build has hundreds of unrelated dynamic chunks. */
 function publicAssets(bundle: OutputBundle) {
   const files = new Set<string>();
@@ -22,7 +22,8 @@ function publicAssets(bundle: OutputBundle) {
     item.viteMetadata?.importedCss.forEach(visit);
   };
   for (const item of Object.values(bundle)) {
-    const entry = item.type === 'chunk' && (item.name === 'publicBootstrap' || (item.isEntry && item.name === 'index'));
+    const entry = item.type === 'chunk' && (['publicBootstrap', 'PublicAstridShell', 'PublicAstridVision'].includes(item.name)
+      || (item.isEntry && item.name === 'index'));
     if (entry || item.fileName.startsWith('assets/preview-editor-')) visit(item.fileName);
   }
   return files;

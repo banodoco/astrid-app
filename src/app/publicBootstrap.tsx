@@ -1,9 +1,11 @@
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import '@/index.css';
 import { followIntoInstalledApp } from '@/app/entryClassification.ts';
 import { PublicAstridSite } from '@/pages/Home/PublicAstridSite.tsx';
 import { VISION_PATH } from '@/pages/Home/publicAstridLinks';
+import { loadPublicRoom, pageAtLocation, rooms } from '@/pages/Home/publicRooms';
 import { chapterIds } from '@/pages/Home/journey/journeyMotion';
-import '@/index.css';
 
 // Keep the initial layout stable when the intro faces are available. An
 // optional hosted face must not hold the entire site on a stalled connection.
@@ -44,5 +46,8 @@ export async function renderPublicEntry(rootElement: HTMLElement): Promise<void>
   if (location.pathname !== VISION_PATH && typeof document.fonts?.load === 'function') {
     await waitForIntroFonts();
   }
-  createRoot(rootElement).render(<PublicAstridSite />);
+  // Back/Forward may have changed the initial destination during startup.
+  while (!rooms[pageAtLocation()]) await loadPublicRoom(pageAtLocation());
+  const root = createRoot(rootElement);
+  flushSync(() => root.render(<PublicAstridSite />));
 }

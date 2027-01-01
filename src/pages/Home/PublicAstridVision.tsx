@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { VisionMarkdown } from './VisionMarkdown';
 import { ChevronDown } from 'lucide-react';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { PublicAstridSky, usePublicAstridSkyControls } from './PublicAstridSky.tsx';
@@ -21,6 +21,8 @@ import type { PublicVisionContent } from './publicVisionContent';
 import './PublicAstridVision.css';
 import './VisionMobileLayout.css';
 import { PixelUnderline } from '@/shared/components/PixelUnderline';
+
+export { PublicAstridPlanet };
 
 // Keep the line break with the edited headline. Future feed subjects
 // still use the normal wrapping and the full title in the detail dialog.
@@ -61,7 +63,7 @@ const PROJECT_FILTERS: ReadonlyArray<{ value: ProjectFilter; label: string }> = 
 
 const MarkdownText = memo(function MarkdownText({ value, className }: { value: string; className?: string }) {
   return <div className={className ? 'astrid-vision-markdown ' + className : 'astrid-vision-markdown'}>
-    <ReactMarkdown>{value}</ReactMarkdown>
+    <VisionMarkdown>{value}</VisionMarkdown>
   </div>;
 });
 

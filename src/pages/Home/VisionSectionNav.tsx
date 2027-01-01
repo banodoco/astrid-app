@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { VISION_PATH } from './publicAstridLinks';
 
 const SECTIONS = [
   { id: 'astrid-vision-manifesto', label: 'Vision' },
@@ -130,6 +131,7 @@ export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = 
             const target = document.getElementById(id);
             if (!target) return;
             event.preventDefault();
+            if (location.pathname !== VISION_PATH) return;
             pendingJumpRef.current = id;
             // Update the highlight synchronously, then let the browser scroll.
             // While the jump runs, the scroll spy intentionally stays quiet.

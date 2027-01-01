@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { VisionMarkdown } from './VisionMarkdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
 import { latestPublishedRelease } from './publicVisionHighlights';
 import { VisionRoadmapSigil } from './VisionRoadmapSigil';
@@ -96,7 +96,7 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
     return <>
       <p className="astrid-roadmap-meta">Release {release.number} · {release.kind} · {release.state === 'Final' ? 'Final brief' : release.state} · toward {milestone.version}</p>
       <h3>{release.title}</h3>
-      <ReactMarkdown>{release.highlightMarkdown}</ReactMarkdown>
+      <VisionMarkdown>{release.highlightMarkdown}</VisionMarkdown>
       <ProjectLinks ids={release.projectIds} projects={projects} title="Included projects" />
       <a className="astrid-roadmap-source" href={release.githubUrl} target="_blank" rel="noreferrer">Read release brief ↗</a>
     </>;
@@ -114,9 +114,9 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
         <ProjectLinks ids={completed} projects={projects} title={`Completed projects (${completed.length})`} />
         <ProjectLinks ids={targets} projects={projects} title={`Targeted projects (${targets.length})`} targeted />
       </div>}
-      <ReactMarkdown>{milestone.aimMarkdown}</ReactMarkdown>
+      <VisionMarkdown>{milestone.aimMarkdown}</VisionMarkdown>
       <h4>How we will prove it</h4>
-      <ReactMarkdown>{milestone.proofMarkdown}</ReactMarkdown>
+      <VisionMarkdown>{milestone.proofMarkdown}</VisionMarkdown>
     </>}
     {milestone.releases.length > 0 && <>
       <h4>{target.kind === 'group' ? 'In release order' : 'Releases toward ' + milestone.version}</h4>

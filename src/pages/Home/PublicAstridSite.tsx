@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { isStackedLayout } from './publicAstridLayout';
 import { createPortal } from 'react-dom';
-import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
-import { PublicAstridShell } from './PublicAstridShell.tsx';
-import { PublicAstridVision } from './PublicAstridVision.tsx';
+import { withLocalPreloadRecovery } from '@/shared/runtime/preloadRecovery';
+import { loadPublicRoom, pageAtLocation, rooms, type PublicAstridPage } from './publicRooms';
 import { VISION_PATH } from './publicAstridLinks';
+import { preloadPublicVisionContent } from './publicVisionContent';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 import { usePublicAstridEnvironment } from './publicAstridLifecycle';
 import { readPublicAstridExperience, usePublicAstridNavigation, writePublicAstridExperience } from './publicAstridNavigation';
@@ -16,8 +16,6 @@ import { parsePublicAstridSkyPreview } from './publicAstridSkyPreviewParam';
 import { chapterIds, sectionAt } from './journey/journeyMotion';
 import type { Section } from './journey/JourneyContext';
 import './PublicAstridSite.css';
-
-type PublicAstridPage = 'home' | 'vision';
 
 function chapterTops() {
   return chapterIds.map(id => (document.getElementById(id)?.getBoundingClientRect().top ?? 0) + window.scrollY);
@@ -44,10 +42,6 @@ function homeScrollTarget(saved: ReturnType<typeof saveHomeScroll> | null) {
   // A narrower layout can change the chapter's height and activation line.
   return sectionAt(tops, y, window.innerHeight, isStackedLayout(), saved.section) === saved.section
     ? y : top;
-}
-
-function pageAtLocation(): PublicAstridPage {
-  return window.location.pathname === VISION_PATH ? 'vision' : 'home';
 }
 
 /** Both pages share one sky. Keep the editor mounted while reading Vision
@@ -84,7 +78,7 @@ export function PublicAstridSite() {
     };
   }, []);
 
-  const show = useCallback((next: PublicAstridPage, historyTravel = false) => {
+  const switchRoom = useCallback((next: PublicAstridPage, historyTravel = false) => {
     const nextExperience = next === 'home' ? readPublicAstridExperience() : null;
     const outgoingScroll = window.scrollY;
     const leavingHome = pageRef.current === 'home' && next === 'vision';
@@ -111,6 +105,32 @@ export function PublicAstridSite() {
     };
     run(commit, pageRef.current !== next ? next : undefined, presentation);
   }, [run]);
+  const navigation = useRef(0);
+  useLayoutEffect(() => () => { navigation.current++; }, []);
+  const show = useCallback((next: PublicAstridPage, historyTravel = false) => {
+    const id = ++navigation.current;
+    if (rooms[next]) {
+      switchRoom(next, historyTravel);
+      return;
+    }
+    // Keep the outgoing page intact while the other room loads. Back and
+    // Forward can supersede an in-flight download in either direction.
+    invalidate();
+    const current = () => id === navigation.current && next === pageAtLocation();
+    void withLocalPreloadRecovery(() => loadPublicRoom(next)).then(() => {
+      if (current()) switchRoom(next, historyTravel);
+    }, () => {
+      // The requested URL is already in history. A fresh document can pick
+      // up a redeploy or show the normal cold-start recovery card.
+      if (!current()) return;
+      if (next === 'home' && location.pathname === '/') {
+        // A launcher or returning visitor can have the workspace at /.
+        window.location.replace('/home' + location.search + location.hash);
+      } else {
+        window.location.reload();
+      }
+    });
+  }, [invalidate, switchRoom]);
   const pendingFocusRef = useRef<PublicAstridPage | null>(null);
 
   // run() flushes React inside the update callback. Settle focus and scroll
@@ -143,7 +163,7 @@ export function PublicAstridSite() {
     window.scrollTo({ left: 0, top: page === 'vision' ? visionScrollRef.current : homeScrollTarget(saved), behavior: 'instant' });
   }, [page, environment.visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onPopState = () => {
       pendingBackRef.current = false;
       lastHistoryChangeRef.current = 0;
@@ -160,6 +180,7 @@ export function PublicAstridSite() {
 
   const openVision = useCallback(() => {
     if (pageAtLocation() === 'vision' || pendingBackRef.current) return;
+    preloadPublicVisionContent();
     homeUrlRef.current = window.location.href;
     window.history.pushState({ astridPage: 'vision' }, '', VISION_PATH);
     locationRef.current = new URL(window.location.href);
@@ -167,7 +188,7 @@ export function PublicAstridSite() {
   }, [show]);
 
   const goHome = useCallback(() => {
-    if (pendingBackRef.current) return;
+    if (pageAtLocation() === 'home' || pendingBackRef.current) return;
     // Opened from home: step back through history, as the browser's Back button would.
     if ((window.history.state as { astridPage?: string } | null)?.astridPage === 'vision') {
       // Invalidate even if the deferred Vision commit has not changed the rendered page yet.
@@ -193,9 +214,12 @@ export function PublicAstridSite() {
     run(() => setExperience(next));
   }, [run]);
 
+  const PublicAstridShell = rooms.home?.PublicAstridShell;
+  const PublicAstridVision = rooms.vision?.PublicAstridVision;
+  const PublicAstridPlanet = rooms.vision?.PublicAstridPlanet;
   return (
     <>
-      {homeMounted && (
+      {homeMounted && PublicAstridShell && (
         // Set aside rather than display: none, which would restart the editor's entrance animations when
         // the page comes back (see [data-astrid-page-away] in PublicAstridSite.css). Inert while away.
         <div data-astrid-page-away={page !== 'home' || undefined} aria-hidden={page !== 'home' || undefined} {...(page !== 'home' ? { inert: '' } : {})}>
@@ -208,10 +232,10 @@ export function PublicAstridSite() {
           />
         </div>
       )}
-      {visionMounted && <PublicAstridVision onGoHome={goHome} skySession={skySession}
+      {visionMounted && PublicAstridVision && <PublicAstridVision onGoHome={goHome} skySession={skySession}
         environment={environment}
         parked={page !== 'vision'} planetHostRef={setPlanetHost} onPlanetObscured={setPlanetObscured} />}
-      {planetHost && createPortal(
+      {planetHost && PublicAstridPlanet && createPortal(
         <PublicAstridPlanet session={skySession} live={!environment.reducedMotion}
           active={page === 'vision' && environment.visible && !planetObscured} />, planetHost,
       )}

@@ -1,7 +1,7 @@
 /* The movie is the top lane, the music the lower one. Only the head and
    the waveform highlight move. The five shot boundaries never shift. */
 .j-strip {
-  --played: 100%;
+  --played: 100;
   width: 88%;
   position: relative;
   display: grid;
@@ -44,7 +44,9 @@
 .j-sound-meter b:last-child {
   scale: 1 0.27;
 }
+/* The playhead travels in lane widths without moving any layout boxes. */
 .j-score-lanes {
+  container-type: inline-size;
   position: relative;
   min-height: 0;
   background: #39291f;
@@ -68,7 +70,9 @@
 .j-strip-film::after {
   content: '';
   position: absolute;
-  inset: 0 0 42% var(--played);
+  inset: 0 0 42% 0;
+  transform-origin: right;
+  scale: calc(1 - var(--played) / 100) 1;
   background: #160c0947;
 }
 .j-score-lanes svg {
@@ -77,13 +81,13 @@
   height: 42%;
 }
 .j-played-signal {
-  clip-path: inset(0 calc(100% - var(--played)) 0 0);
+  clip-path: inset(0 calc(100% - var(--played) * 1%) 0 0);
 }
 .j-playhead {
   position: absolute;
-  left: var(--played);
+  left: 0;
   inset-block: -6px -2px;
-  translate: -50% 0;
+  translate: calc(var(--played) * 1cqw - 50%) 0;
   width: 2px;
   background: #fff9da;
   box-shadow:

@@ -53,7 +53,7 @@ export function BeatTimeline({
       const seconds = position * SCORE_SECONDS;
       const stamp = clock(seconds);
       updateJourneyText(time, stamp);
-      plate.setProperty('--played', position * 100 + '%');
+      plate.setProperty('--played', String(position * 100));
       bars.forEach((bar, i) => {
         bar.style.scale = '1 ' + meterLevel(seconds, i);
       });

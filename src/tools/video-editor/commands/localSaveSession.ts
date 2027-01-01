@@ -300,6 +300,14 @@ export async function createLocalSaveSession(options: Options) {
     return true;
   }
 
+  /** Whether the outbox can build this stored payload into a request at all: a payload the
+   * contract gate blocks has no request to measure and is never sent. */
+  function sendable(save: StoredSave): boolean {
+    const fullV2 = supportsFullV2Commit();
+    return Boolean((save.commands || (fullV2 && save.documentIntent))
+      && (fullV2 || !save.commands?.some((command) => command.op === 'doc.patch')));
+  }
+
   /** The one wire request for a stored intent: original operands, steps and IDs; only the base advances. */
   function buildRequest(intent: OutboxIntent, head: OutboxHead): { method: string; path: string; body: OutboxJson } {
     const original = saveOf(intent.payload);
@@ -360,9 +368,7 @@ export async function createLocalSaveSession(options: Options) {
         }
         const save = saveOf(record.intents[0].payload);
         // Activate only with the normal official full-v2 generated contract.
-        const fullV2 = supportsFullV2Commit();
-        if ((!save.commands && !(fullV2 && save.documentIntent))
-          || (!fullV2 && save.commands?.some((command) => command.op === 'doc.patch'))) { publish('blocked', dtoGap); return; }
+        if (!sendable(save)) { publish('blocked', dtoGap); return; }
         if (epoch !== discardEpoch) return;
         publish('saving');
         const acceptedId = record.accepted?.intentId;
@@ -489,14 +495,17 @@ export async function createLocalSaveSession(options: Options) {
       // Measured before the record is durable. The intent identity is one fresh uuid — the same 36
       // characters the outbox stores — and the base is the one this queue is on, so these are the
       // bytes the record would carry; the outbox re-measures the exact stored request before sending.
-      const built = buildRequest({ id: crypto.randomUUID(), basis: authoredBasis, payload: toOutboxJson(save) }, basis.head);
-      const bytes = requestBodyBytes(JSON.stringify(built.body));
-      if (bytes > TIMELINE_BODY_BYTES) {
-        oversizeRefusal = toOutboxJson({ kind: 'too_large', code: 'too_large',
-          message: timelineBodyTooLargeMessage(TIMELINE_BODY_BYTES),
-          details: { limit_bytes: TIMELINE_BODY_BYTES, size_bytes: bytes } });
-        publish('error', oversizeRefusal);
-        throw new Error(rejectionMessage(oversizeRefusal));
+      // A payload the contract gate blocks has no request to measure: it is never sent.
+      if (sendable(save)) {
+        const built = buildRequest({ id: crypto.randomUUID(), basis: authoredBasis, payload: toOutboxJson(save) }, basis.head);
+        const bytes = requestBodyBytes(JSON.stringify(built.body));
+        if (bytes > TIMELINE_BODY_BYTES) {
+          oversizeRefusal = toOutboxJson({ kind: 'too_large', code: 'too_large',
+            message: timelineBodyTooLargeMessage(TIMELINE_BODY_BYTES),
+            details: { limit_bytes: TIMELINE_BODY_BYTES, size_bytes: bytes } });
+          publish('error', oversizeRefusal);
+          throw new Error(rejectionMessage(oversizeRefusal));
+        }
       }
       // No read-back here: it re-transfers the whole record (every queued document) once per edit, and pump reads
       // the record itself before anything is sent.

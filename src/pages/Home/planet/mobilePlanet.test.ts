@@ -7,7 +7,7 @@ vi.mock('./mobilePlanetMesh', () => ({
 
 const originalResizeObserver = window.ResizeObserver;
 
-async function openPlanet(refreshRate: number, animate: boolean, animateStudio = animate, hours = 16) {
+function startPlanet(refreshRate: number, animate: boolean, animateStudio = animate, hours = 16) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   let time = 0, tick = 0, id = 0, frameCalls = 0;
   const frames = new Map<number, FrameRequestCallback>();
@@ -40,12 +40,12 @@ async function openPlanet(refreshRate: number, animate: boolean, animateStudio =
   const gl = {
     TIMEOUT_EXPIRED: 1, NO_ERROR: 0,
     createProgram: () => ({}), createShader: () => ({}), createBuffer: () => ({}), createTexture: () => ({}),
-    shaderSource: noop, compileShader: noop, attachShader: noop, deleteShader: noop, linkProgram: noop,
-    getProgramParameter: () => true, useProgram: noop, bindBuffer: noop, bufferData: noop,
+    shaderSource: noop, compileShader: noop, attachShader: noop, deleteShader: noop, linkProgram: vi.fn(),
+    getProgramParameter: vi.fn(() => true), useProgram: noop, bindBuffer: noop, bufferData: vi.fn(),
     vertexAttribPointer: noop, enableVertexAttribArray: noop, enable: noop, bindTexture: noop,
     texParameteri: noop, texImage2D: noop, getUniformLocation: (_: unknown, name: string) => name,
     isContextLost: () => false, viewport: noop, clear: noop, uniform3f: noop, uniform4f: vi.fn(),
-    drawElements: () => draws.push(time), getError: () => 0, getExtension: () => null,
+    drawElements: () => draws.push(time), getError: vi.fn(() => 0), getExtension: () => null,
     fenceSync: () => ({}), clientWaitSync: vi.fn(() => 2), deleteSync: vi.fn(), flush: noop,
   };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl as unknown as WebGL2RenderingContext);
@@ -60,18 +60,23 @@ async function openPlanet(refreshRate: number, animate: boolean, animateStudio =
     clientWidth: { get: () => width }, clientHeight: { value: 250 }, setPointerCapture: { value: noop },
   });
   engine.setPaused(false);
-  await Promise.resolve();
-  advance(2);
-  expect(onUnavailable).not.toHaveBeenCalled();
-  expect(onReady).toHaveBeenCalledTimes(1);
-  engine.finishDenoise();
-  advance();
   return {
-    engine, canvas, gl, times, onTimeChange, draws, advance,
+    engine, canvas, gl, times, onTimeChange, onReady, onUnavailable, draws, advance,
     get time() { return time; },
     get frameCalls() { return frameCalls; },
     resizeTo(next: number) { width = next; resize(); },
   };
+}
+
+async function openPlanet(...args: Parameters<typeof startPlanet>) {
+  const planet = startPlanet(...args);
+  await Promise.resolve();
+  planet.advance(2);
+  expect(planet.onUnavailable).not.toHaveBeenCalled();
+  expect(planet.onReady).toHaveBeenCalledTimes(1);
+  planet.engine.finishDenoise();
+  planet.advance();
+  return planet;
 }
 
 describe('compact planet frame scheduling', () => {
@@ -80,6 +85,42 @@ describe('compact planet frame scheduling', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.ResizeObserver = originalResizeObserver;
+  });
+
+  it('links during the download, checks the first draw after the fence and relinks after context loss', async () => {
+    const { gl, canvas, engine, onReady, advance } = startPlanet(60, true);
+    expect(gl.linkProgram).toHaveBeenCalledTimes(1);
+    expect(gl.getProgramParameter).not.toHaveBeenCalled();
+    expect(gl.bufferData).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(gl.linkProgram).toHaveBeenCalledTimes(1);
+    expect(gl.getProgramParameter).toHaveBeenCalledTimes(1);
+    expect(gl.bufferData).toHaveBeenCalledTimes(2);
+    gl.clientWaitSync.mockReturnValue(gl.TIMEOUT_EXPIRED);
+    advance(3);
+    expect(gl.getError).not.toHaveBeenCalled();
+    expect(onReady).not.toHaveBeenCalled();
+    gl.clientWaitSync.mockReturnValue(2);
+    advance();
+    expect(gl.getError).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    advance(2);
+    expect(gl.linkProgram).toHaveBeenCalledTimes(2);
+    expect(gl.bufferData).toHaveBeenCalledTimes(4);
+    expect(onReady).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it('keeps the preview when the first GPU draw fails', async () => {
+    const { gl, engine, onReady, onUnavailable, advance } = startPlanet(60, false);
+    gl.getError.mockReturnValue(1282);
+    await Promise.resolve();
+    advance(2);
+    expect(onUnavailable).toHaveBeenCalledTimes(1);
+    expect(onReady).not.toHaveBeenCalled();
+    engine.dispose();
   });
 
   it.each([[60, 80], [120, 80], [60, 120], [120, 120]])(

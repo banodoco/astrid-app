@@ -100,7 +100,7 @@ describe('first GPU frame', () => {
     vi.stubGlobal('cancelAnimationFrame', () => { frame = () => {}; });
     const ready = vi.fn();
     const gl = {
-      TIMEOUT_EXPIRED: 1, isContextLost: () => false,
+      SYNC_GPU_COMMANDS_COMPLETE: 0x9117, TIMEOUT_EXPIRED: 1, isContextLost: () => false,
       fenceSync: () => ({}), flush: vi.fn(), deleteSync: vi.fn(),
       clientWaitSync: vi.fn().mockReturnValue(1),
     };

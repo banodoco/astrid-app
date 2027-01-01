@@ -100,7 +100,7 @@ void main() {
   color = vec4(lit + vec3(.024,.014,.026),1.);
 }`;
 
-function prepare(gl: WebGL2RenderingContext, { vertices, indices }: MobilePlanetMesh) {
+function compile(gl: WebGL2RenderingContext) {
   const program = gl.createProgram();
   if (!program) throw new Error('Unable to allocate planet program');
   for (const [type, source] of [[gl.VERTEX_SHADER, vertexShader], [gl.FRAGMENT_SHADER, fragmentShader]] as const) {
@@ -112,6 +112,13 @@ function prepare(gl: WebGL2RenderingContext, { vertices, indices }: MobilePlanet
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
+  // Let the GPU work during transfer. Checking LINK_STATUS here can force
+  // the browser to wait synchronously for both shaders and the linker.
+  gl.flush();
+  return program;
+}
+
+function prepare(gl: WebGL2RenderingContext, program: WebGLProgram, { vertices, indices }: MobilePlanetMesh) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Planet shader failed');
   gl.useProgram(program);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -149,6 +156,14 @@ export function initMobilePlanet(
   canvas.setAttribute('aria-label', 'Turn the planet through the day');
   canvas.setAttribute('aria-valuemin', '0');
   canvas.setAttribute('aria-valuemax', '24');
+  // The canvas fills its host. Allocate the initial WebGL backing store at
+  // the displayed size instead of resizing twice just before first draw.
+  const renderWidth = (width: number) => Math.min(900, Math.round(width * Math.min(devicePixelRatio, 1.5)));
+  const initialWidth = renderWidth(parent.clientWidth);
+  if (initialWidth) {
+    canvas.width = initialWidth;
+    canvas.height = Math.round(initialWidth * 8 / 9);
+  }
   // WebKit can clear the composited backing store between idle frames and
   // after page scrolls. A single bounded, non-multisampled buffer also keeps
   // the last user-selected view visible when reduced motion stops the loop.
@@ -166,6 +181,7 @@ export function initMobilePlanet(
   const request = new AbortController();
   let fence: WebGLSync | null = null;
   let cancelFirstDraw: (() => void) | undefined;
+  let program: WebGLProgram | undefined;
   let scene: ReturnType<typeof prepare> | undefined;
   let mesh: MobilePlanetMesh | undefined;
   let { hours, times } = initial;
@@ -210,7 +226,7 @@ export function initMobilePlanet(
   }
   let requestedWidth = 0;
   function resize() {
-    requestedWidth = Math.min(900, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 1.5)));
+    requestedWidth = renderWidth(canvas.clientWidth);
     if (requestedWidth && canvas.width !== requestedWidth) schedule();
   }
   function paint(now: number) {
@@ -288,9 +304,11 @@ export function initMobilePlanet(
     gl.uniform4f(scene.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
     gl.drawElements(gl.TRIANGLES, scene.indices, gl.UNSIGNED_SHORT, 0);
     if (!drawn) {
-      if (gl.getError() !== gl.NO_ERROR) { onUnavailable(); return; }
       cancelFirstDraw?.();
       cancelFirstDraw = afterFirstDraw(gl, () => {
+        // Check errors after the fence so getError can't stall the UI
+        // waiting for the first draw to complete.
+        if (gl.getError() !== gl.NO_ERROR) { onUnavailable(); return; }
         drawn = true;
         callbacks.onReady();
       });
@@ -363,17 +381,23 @@ export function initMobilePlanet(
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   function mount() {
-    if (!mesh || !gl || gl.isContextLost() || request.signal.aborted) return;
+    if (!gl || gl.isContextLost() || request.signal.aborted) return;
     try {
+      program ??= compile(gl);
+      if (!mesh) return;
       resize();
-      scene = prepare(gl, mesh);
+      scene = prepare(gl, program, mesh);
       schedule();
-    } catch { onUnavailable(); }
+    } catch {
+      request.abort();
+      onUnavailable();
+    }
   }
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     stop();
     drawn = revealed = false;
+    program = undefined;
     scene = undefined;
     callbacks.onLost();
   }, { signal: request.signal });
@@ -382,6 +406,7 @@ export function initMobilePlanet(
     mesh = data;
     mount();
   }).catch(() => { if (!request.signal.aborted) onUnavailable(); });
+  mount();
 
   return {
     finishDenoise() {

@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { conservePublicData } from '../publicAstridNetwork';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
+import { MOBILE_PLANET_QUERY } from './planetLayout';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
 import { createPreview, gradePoster, gridRows, previewFrame, previewProgress, previewSteps } from './planetPreview';
 import './PublicAstridPlanet.css';
@@ -63,7 +64,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
 }) {
   // Keep the compact scene across orientation changes. It also runs on
   // software WebGL, where the full desktop simulation would block scrolling.
-  const [mobile] = useState(() => window.matchMedia('(max-width: 960px), (pointer: coarse)').matches);
+  const [mobile] = useState(() => window.matchMedia(MOBILE_PLANET_QUERY).matches);
   const reduced = !live || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [unavailable, setUnavailable] = useState(false);
   const supported = !unavailable && typeof WebGL2RenderingContext !== 'undefined';

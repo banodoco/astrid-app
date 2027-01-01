@@ -43,7 +43,13 @@ beforeEach(() => {
     createImageData: image, drawImage: vi.fn(), putImageData: vi.fn(),
     getImageData: (_x: number, _y: number, width: number, height: number) => image(width, height),
   };
-  const gl = { getExtension: () => null, getParameter: () => 'Apple M2' };
+  // The compact renderer starts shader work while the mesh is in flight.
+  const gl = {
+    getExtension: () => null, getParameter: () => 'Apple M2', isContextLost: () => false,
+    createProgram: () => ({}), createShader: () => ({}),
+    shaderSource: vi.fn(), compileShader: vi.fn(), attachShader: vi.fn(),
+    deleteShader: vi.fn(), linkProgram: vi.fn(), flush: vi.fn(),
+  };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     type => (type === '2d' ? pen : gl) as unknown as RenderingContext);
 });

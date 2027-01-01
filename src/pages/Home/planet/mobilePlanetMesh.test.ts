@@ -21,10 +21,38 @@ function expectOriginalMesh({ vertices, indices }: MobilePlanetMesh) {
 describe('mobile planet mesh transfer', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('ships the current bake in less than a third of the original bytes', () => {
+  it('ships the current bake in under 390 kB', () => {
     // zlib versions may choose different deflate blocks for identical data.
     expect(gunzipSync(packed).equals(gunzipSync(packMobilePlanet(original)))).toBe(true);
-    expect(packed.length).toBeLessThan(original.length / 3);
+    expect(packed.length).toBeLessThan(390_000);
+  });
+
+  it('handles signed coordinate boundaries, palette misses and long out-of-order references', async () => {
+    const count = 300;
+    const mesh = Buffer.alloc(4 + count * 12 + count * 6);
+    mesh.writeUInt32LE(count);
+    for (let i = 0; i < count; i++) {
+      const offset = 4 + i * 12;
+      mesh.writeInt16LE(i % 2 ? -32768 : 32767, offset);
+      mesh.writeInt16LE(i - 256, offset + 2);
+      mesh.writeInt16LE(256 - i, offset + 4);
+      mesh.writeUIntLE(i, offset + 8, 3);
+      mesh[offset + 11] = i % 2 ? 0 : 255;
+      const face = 4 + count * 12 + i * 6;
+      mesh.writeUInt16LE(count - 1, face);
+      mesh.writeUInt16LE(i, face + 2);
+      mesh.writeUInt16LE(count - 1 - i, face + 4);
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(packMobilePlanet(mesh))));
+    const { vertices } = await loadMobilePlanetMesh(new AbortController().signal);
+    expect(Buffer.from(vertices.buffer).equals(mesh)).toBe(true);
+  });
+
+  it('rejects invalid indices when repacking a bake', () => {
+    const mesh = Buffer.alloc(4 + 12 + 6);
+    mesh.writeUInt32LE(1);
+    mesh.writeUInt16LE(1, 16);
+    expect(() => packMobilePlanet(mesh)).toThrow('Invalid mobile planet index');
   });
 
   it('reconstructs every byte from a single packed request', async () => {
@@ -54,6 +82,12 @@ describe('mobile planet mesh transfer', () => {
     ['HTTP error', () => new Response(null, { status: 503 })],
     ['missing body', () => new Response(null)],
     ['truncated gzip', () => new Response(packed.subarray(0, 100))],
+    ['truncated packed mesh', () => new Response(gzipSync(gunzipSync(packed).subarray(0, -1)))],
+    ['oversized face count', () => {
+      const bytes = gunzipSync(packed);
+      bytes.writeUInt32LE(0xffffffff, 4);
+      return new Response(gzipSync(bytes));
+    }],
     ['invalid mesh', () => new Response(gzipSync(new Uint8Array(20)))],
   ] as const)('leaves the still in place after %s without another download', async (_, reply) => {
     const fetch = vi.fn(reply);

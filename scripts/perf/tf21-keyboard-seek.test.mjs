@@ -60,6 +60,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import { chromium } from 'playwright';
 import { createTokenFile, buildFakeRuntimeEnv } from '../../tests/e2e/fake-runtime/launch.mjs';
 import { beginInput, currentTime, matchPixels, makeReference, rulerMap, seekByRuler, PREVIEW, RULER, FPS } from './playhead-seek-probe.mjs';
@@ -358,8 +359,8 @@ after(async () => {
 
 test('TF-2.1 keyboard seek: first and repeated key presses at five kinds of point, with the two falsifiability controls', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
 
   const referencePaths = {

@@ -28,6 +28,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   installRedrawCounter, median, openVenue, rulerMap, scrollTimeline, seekByRuler,
   spread, startRedraws, stopRedraws, timelineScrollLeft, TIMELINE_SCROLL, writeManifest,
@@ -118,8 +119,8 @@ async function measureScroll(page) {
 
 test('TF-2 zoom and scroll: redraws across a zoom in/out and a scroll, with the two falsifiability controls', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('zoom-scroll');

@@ -41,6 +41,7 @@ import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   ADD_VIDEO_ROW, beginInput, clipIds, fileDrop, isRefused, median, openVenue, pollUntil,
   probeMediaSelectionRoute, REPO_ROOT, spread, undo, writeManifest,
@@ -155,8 +156,8 @@ async function removeAdded(page, added) {
 
 test('TF-2 add-file: until it appears, until its thumbnail and waveform show, with the no-drop control', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('add-file');

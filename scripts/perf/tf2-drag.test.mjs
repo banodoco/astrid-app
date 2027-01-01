@@ -29,6 +29,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   clipRect, dragFrom, installRedrawCounter, median, openVenue, pressPointOnClip, resetClip,
   rulerMap, seekByRuler, spread, startRedraws, stopRedraws, writeManifest,
@@ -130,8 +131,8 @@ async function restore(page, original) {
 
 test('TF-2 drag: redraws and durations across a clip drag, with the two falsifiability controls', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('drag');

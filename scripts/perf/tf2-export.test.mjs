@@ -41,6 +41,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   clickRender, EDITOR_PATH, installRenderObserver, isRefused, median, openVenue, pollUntil,
   probeCommitRoute, readRenderProbe, renderBlocker, renderControlState, renderedFilmOpen,
@@ -159,8 +160,8 @@ async function measureExport(page) {
 
 test('TF-2 export: until the first frame and frames per second, measured or named as a stand-in', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('export');

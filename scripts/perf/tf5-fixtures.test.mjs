@@ -66,6 +66,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 
 import { chromium } from 'playwright';
 
@@ -163,8 +164,8 @@ test('TF-5 three fixtures: one gate', { timeout: 10_800_000 }, async (t) => {
     bootError = error;
   }
   if (bootError) {
-    t.skip(`the venue did not boot: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
 
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || undefined, args: BROWSER_ARGS });

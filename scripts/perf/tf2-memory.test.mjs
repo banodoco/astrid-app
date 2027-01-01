@@ -30,6 +30,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   dragClipBy, median, openVenue, performanceMetric, seekByRuler,
   rulerMap, writeManifest,
@@ -99,8 +100,8 @@ function slope(points) {
 
 test('TF-2 memory: heap over ten minutes of an edit loop, sampled with forced GC', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page, context } = venue;
   const entry = scenarioEntry('memory');

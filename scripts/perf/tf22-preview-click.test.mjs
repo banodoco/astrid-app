@@ -82,6 +82,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import { chromium } from 'playwright';
 import { createTokenFile, buildFakeRuntimeEnv } from '../../tests/e2e/fake-runtime/launch.mjs';
 import {
@@ -837,8 +838,8 @@ after(async () => {
 
 test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of point, with the two falsifiability controls', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not reach the preview pane's position control in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
 
   const referencePaths = {

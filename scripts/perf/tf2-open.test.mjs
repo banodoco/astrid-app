@@ -27,6 +27,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import { installEditorProfile, median, openVenue, spread, writeManifest } from './tf2-harness.mjs';
 import { scenarioEntry } from './tf2-scenarios.mjs';
 
@@ -186,8 +187,8 @@ async function measureOpen(page, { busyMs = 0 } = {}) {
 
 test('TF-2 open: until usable and until quiet, with the two falsifiability controls', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('open');

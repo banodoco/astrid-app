@@ -46,6 +46,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   clipAtRest, clipRect, dragClipBy, isRefused, median, openVenue, pollUntil, probeCommitRoute,
   redo, resetClip, rulerMap, seekByRuler, spread, undo, undoRedoState, venueLabel, writeManifest,
@@ -221,8 +222,8 @@ function assertPressAccepted(record, label) {
 
 test('TF-2 undo/redo: until the screen shows the edit reverted and applied again', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('undo-redo');

@@ -33,6 +33,7 @@
  */
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
+import { declaredSkipIf } from '../quality/declared-skip.mjs';
 import {
   currentTime, beginInput, isPlaying, median, openVenue, rulerMap, seekByRuler,
   spread, timelineDurationSeconds, togglePlay, writeManifest, FPS,
@@ -143,8 +144,8 @@ async function measurePlay(page) {
 
 test('TF-2 play: delay to start and the ten-second hold, with the no-press control', { timeout: 3_600_000 }, async (t) => {
   if (bootError) {
-    t.skip(`editor/runtime did not boot in this venue: ${bootError.message}`);
-    return;
+    if (declaredSkipIf(t, 'perf-editor-venue-unavailable')) return;
+    throw bootError;
   }
   const { page } = venue;
   const entry = scenarioEntry('play');

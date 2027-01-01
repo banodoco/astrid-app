@@ -80,6 +80,13 @@ export const SKIP_REGISTRY = {
     ci: [],
     manual: 'opt-in: no CI job sets SAVE_LOOP_TEST_PYTHON; run with SAVE_LOOP_TEST_PYTHON=<python with the pinned Runtime> node --test scripts/save-loop/film-import.runtime.test.mjs scripts/save-loop/film-overrun.runtime.test.mjs',
   },
+  'perf-editor-venue-unavailable': {
+    skipWhen: 'harnessUnavailableReason() !== null: the App editor venue (a hosted dist/ build, the Runtime and Agent authoring venvs, and openssl) is not available',
+    reason: 'the Plan 86 perf probes measure a booted App editor, so a venue without the hosted build, the authoring venvs or openssl cannot run them',
+    applies: harnessUnavailableReason,
+    ci: [],
+    manual: 'opt-in: the Plan 86 perf probes are run by hand, e.g. `node --test scripts/perf/tf1-playhead-seek.test.mjs`; no CI job runs them',
+  },
   'public-vision-roadmap-feed-missing': {
     skipWhen: "ASTRID_PUBLIC_VISION_ROADMAP_FEED === 'missing': the published Vision feed does not carry the Roadmap yet",
     reason: 'the real Roadmap capture needs a published Vision feed that includes the Roadmap chapter',

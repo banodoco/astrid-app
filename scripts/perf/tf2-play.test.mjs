@@ -210,6 +210,10 @@ test('TF-2 play: delay to start and the ten-second hold, with the no-press contr
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-2 play: delay to start ${JSON.stringify(delayMs)} ms (median ${summary.medianDelayToStartMs}, spread ${summary.delaySpreadMs}); rate ${JSON.stringify(rates)} (median ${summary.medianRate}); hold ${HOLD_MS} ms; controls ${JSON.stringify(controlResults)}`);
 
     assert.equal(records.length, RUNS, `expected ${RUNS} measured plays, got ${records.length}`);
     const noStart = records.filter((record) => record.firstAdvanceFrame === null);

@@ -190,6 +190,10 @@ test('TF-2 zoom and scroll: redraws across a zoom in/out and a scroll, with the 
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-2 zoom-scroll: zoom redraws ${JSON.stringify(zoomCommits)} (median ${summary.medianZoomCommits}, spread ${summary.zoomCommitsSpread}); scroll redraws ${JSON.stringify(scrollCommits)} (median ${summary.medianScrollCommits}, spread ${summary.scrollCommitsSpread}); controls ${JSON.stringify(controlResults)}`);
 
     assert.equal(zoomRecords.length, RUNS, `expected ${RUNS} zoom runs, got ${zoomRecords.length}`);
     assert.equal(scrollRecords.length, RUNS, `expected ${RUNS} scroll runs, got ${scrollRecords.length}`);

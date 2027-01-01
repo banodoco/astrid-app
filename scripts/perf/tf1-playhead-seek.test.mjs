@@ -368,6 +368,11 @@ test('TF-1 moving the playhead: first and repeated seeks at five kinds of point,
     await mkdir(dirname(manifestPath), { recursive: true });
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-1 by kind: ${JSON.stringify(byKind)}`);
+    t.diagnostic(`TF-1 controls: ${JSON.stringify(controlResults)}`);
 
     // Every recorded seek must have shown the right frame (the pixel proof), and
     // the wrong-timestamp reference must have been rejected.

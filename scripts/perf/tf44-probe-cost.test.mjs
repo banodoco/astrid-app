@@ -247,5 +247,9 @@ test('TF-4.4 probe cost: a bitmap poll replaces the per-capture screenshot, and 
     };
     const path = await writeManifest('tf44-probe-cost.json', manifest);
     t.diagnostic(`manifest written to ${path}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-4.4 probe cost: ${JSON.stringify(cost)}; falsifiability ${JSON.stringify(falsifiability)}; noise ${JSON.stringify(manifest.noiseSummary)}`);
   }
 });

@@ -166,6 +166,10 @@ test('TF-2 memory: heap over ten minutes of an edit loop, sampled with forced GC
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-2 memory: ${summary.samples} samples, ${summary.edits} edits over ${EDIT_MS} ms; net heap growth ${summary.growthMb} MB, slope ${summary.heapSlopeMbPerMin} MB/min against the ${MAX_MB_PER_MIN} MB/min bound; heap MB min/median/max ${summary.minHeapMb}/${summary.medianHeapMb}/${summary.maxHeapMb}`);
 
     assert.ok(samples.length >= WARMUP_SAMPLES + 2, `memory run collected too few samples: ${samples.length}`);
     assert.ok(edits > 0, `the edit loop performed no edits over ${EDIT_MS} ms`);

@@ -238,6 +238,10 @@ test('TF-2 add-file: until it appears, until its thumbnail and waveform show, wi
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-2 add-file ${ranAs}: until it appears ${JSON.stringify(appears)} ms (median ${summary.medianAppearsMs}, spread ${summary.appearsSpreadMs}); thumbnail ${JSON.stringify(thumbs)} ms (median ${summary.medianThumbnailMs}); waveform ${JSON.stringify(waves)} ms (median ${summary.medianWaveformMs}); venue media probe HTTP ${mediaRoute?.status ?? 'none'}; controls ${JSON.stringify(controlResults)}`);
 
     assert.equal(records.length, RUNS, `expected ${RUNS} measured adds, got ${records.length}`);
     const noAppear = records.filter((record) => !(record.addedIds.length >= 2));

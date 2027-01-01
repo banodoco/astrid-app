@@ -1,9 +1,10 @@
 import { Component, lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
-import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
+import { useOptionalPreviewMediaFailure, type PreviewVideoRequest } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { loadTimelineJsonFromProvider, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { createJourneySession } from './journey/journeyTimeline.ts';
+import { LIGHT_STUDY_MEDIA } from './content/light-study-v1/media.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { generationTrackHeights } from './journey/useJourneyPose.ts';
 import { mixAt, OPENING_RETURN } from './journey/journeyTiming.ts';
@@ -23,22 +24,30 @@ import type { PublicAstridScriptedConversation } from './PublicAstridScriptedCon
 import './PublicAstridMountedEditor.css';
 
 /**
- * Resolve the packaged opening cut before React mounts the editor. This reads
- * only the local document and registry, never the film. Each mount still owns
- * its mutable journey session, including the version used on a chapter change.
+ * Resolve the packaged opening cut before React mounts the editor. Give the
+ * visible shell the verified source while the player and panels initialize.
+ * Preparation never waits for the film or mutates the resolved timeline.
  */
-export async function preparePublicAstridEditor(example: PublicAstridExampleBundle) {
+export async function preparePublicAstridEditor(example: PublicAstridExampleBundle, onOpeningVideo?: (source: string) => void) {
   const opening = createJourneySession(example).example;
   // Replacement packages keep their own provider and normal query lifecycle.
   if (opening === example) return undefined;
   const { dataProvider, timelineId } = opening;
   // Leave load errors and retries to the normal editor query path.
-  return loadTimelineJsonFromProvider(dataProvider, dataProvider, timelineId).catch(() => undefined);
+  const data = await loadTimelineJsonFromProvider(dataProvider, dataProvider, timelineId).catch(() => undefined);
+  const first = data?.resolvedConfig.clips[0];
+  const film = LIGHT_STUDY_MEDIA['first-light'];
+  if (first?.at === 0 && first.asset === 'first-light' && first.assetEntry?.src === film.videoUrl
+    && first.assetEntry.content_sha256 === film.sha256 && first.assetEntry.type === 'video/mp4') {
+    onOpeningVideo?.(film.videoUrl);
+  }
+  return data;
 }
 
 export interface PublicAstridMountedEditorProps {
   example: PublicAstridExampleBundle;
   initialTimelineData?: TimelineData;
+  openingVideo?: PreviewVideoRequest;
   inspectorPanel?: typeof PropertiesPanelBody;
   conversationPanel?: typeof PublicAstridScriptedConversation;
   audience: 'app' | 'agent';
@@ -123,11 +132,12 @@ function PreviewRetry() {
 export const PublicAstridMountedEditor = memo(function PublicAstridMountedEditor({
   example,
   initialTimelineData,
+  openingVideo,
   ...props
 }: PublicAstridMountedEditorProps) {
   const [session] = useState(() => createJourneySession(example));
   return (
-    <PublicAstridEditorProvider example={session.example} initialTimelineData={initialTimelineData} previewFailureEnabled>
+    <PublicAstridEditorProvider example={session.example} initialTimelineData={initialTimelineData} openingVideo={openingVideo} previewFailureEnabled>
       <EditorSurfaces {...props} session={session} />
     </PublicAstridEditorProvider>
   );
@@ -154,7 +164,7 @@ function EditorSurfaces({
   onOpenVerifiedResult,
   preloadConversation,
   conversationActive,
-}: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData'> & {session: ReturnType<typeof createJourneySession>}) {
+}: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData' | 'openingVideo'> & {session: ReturnType<typeof createJourneySession>}) {
   const [transportOutlet, setTransportOutlet] = useState<HTMLDivElement | null>(null);
   const { section, step } = useJourney();
   const appView = audience === 'app';

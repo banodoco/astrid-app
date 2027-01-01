@@ -6,6 +6,7 @@ import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMot
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
 import { isEditorImportFailure, loadEditorPayload } from './publicEditorDelivery';
+import { useOpeningFilm } from './useOpeningFilm';
 import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import './PublicAstridHero.css';
 import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
@@ -63,7 +64,7 @@ async function loadSplitEditor() {
   return { ...module, example };
 }
 
-async function loadPublicAstridMountedEditor(attempt = 0) {
+async function loadPublicAstridMountedEditor(attempt: number, requestFilm: ReturnType<typeof useOpeningFilm>) {
   const {
     PublicAstridMountedEditor: MountedEditor,
     example,
@@ -71,13 +72,17 @@ async function loadPublicAstridMountedEditor(attempt = 0) {
     PropertiesPanelBody,
     PublicAstridScriptedConversation,
   } = await loadEditorPayload(loadSplitEditor, attempt);
-  const initialTimelineData = await preparePublicAstridEditor?.(example);
+  let openingVideo: PublicAstridMountedEditorProps['openingVideo'];
+  const initialTimelineData = await preparePublicAstridEditor?.(example, source => {
+    openingVideo = requestFilm(source);
+  });
   return {
-    default: (props: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData' | 'inspectorPanel' | 'conversationPanel'>) => (
+    default: (props: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData' | 'openingVideo' | 'inspectorPanel' | 'conversationPanel'>) => (
       <MountedEditor
         {...props}
         example={example}
         initialTimelineData={initialTimelineData}
+        openingVideo={openingVideo}
         inspectorPanel={PropertiesPanelBody}
         conversationPanel={PublicAstridScriptedConversation}
       />
@@ -194,8 +199,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const [editorRetryCount, setEditorRetryCount] = useState(0);
   const [editorLoadStatus, setEditorLoadStatus] = useState<'initial' | 'loading' | 'failed' | 'ready'>('initial');
   const [editorReloadFollowup, setEditorReloadFollowup] = useState(false);
+  const requestFilm = useOpeningFilm(visualActive && state.audience === 'app', editorAttempt);
   const [LazyPublicAstridMountedEditor, setLazyPublicAstridMountedEditor] = useState(
-    () => lazy(loadPublicAstridMountedEditor),
+    () => lazy(() => loadPublicAstridMountedEditor(0, requestFilm)),
   );
   const [conversationReady, setConversationReady] = useState(false);
   const initialReadiness = useRef(createPublicAstridReadiness(0)).current;
@@ -610,8 +616,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     setEditorLoadStatus('loading');
     setConversationReady(false);
     setEditorAttempt(nextAttempt);
-    setLazyPublicAstridMountedEditor(() => lazy(() => loadPublicAstridMountedEditor(nextAttempt)));
-  }, []);
+    setLazyPublicAstridMountedEditor(() => lazy(() => loadPublicAstridMountedEditor(nextAttempt, requestFilm)));
+  }, [requestFilm]);
 
   useEffect(() => {
     if (editorLoadStatus !== 'failed' || !visualActive) return;

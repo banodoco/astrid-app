@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useInRouterContext } from 'react-router-dom';
 import { EditorRuntimeRoot } from '@/tools/video-editor/contexts/EditorRuntimeRoot.tsx';
-import { PublicPreviewMediaFailureProvider } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
+import { PublicPreviewMediaFailureProvider, type PreviewVideoRequest } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { createVideoEditorEffectCatalog } from '@/tools/video-editor/lib/effect-catalog.ts';
 import { createVideoEditorSequenceComponentCatalog } from '@/tools/video-editor/lib/sequence-component-catalog.ts';
 import { PUBLIC_TIMELINE_SERVICE_HOOKS } from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
@@ -51,11 +51,13 @@ export function PublicAstridEditorProvider({
   children,
   example,
   initialTimelineData,
+  openingVideo,
   previewFailureEnabled = false,
 }: {
   children: ReactNode;
   example: PublicAstridExampleBundle;
   initialTimelineData?: TimelineData;
+  openingVideo?: PreviewVideoRequest;
   previewFailureEnabled?: boolean;
 }) {
   const [queryClient] = useState(() => createPublicQueryClient(initialTimelineData ? example.timelineId : undefined));
@@ -85,7 +87,7 @@ export function PublicAstridEditorProvider({
   return (
     <PublicAstridExampleProvider example={example}>
       <QueryClientProvider client={queryClient}>
-        <PublicPreviewMediaFailureProvider enabled={previewFailureEnabled} preferNativeVideo={preferNativeVideo}>
+        <PublicPreviewMediaFailureProvider enabled={previewFailureEnabled} preferNativeVideo={preferNativeVideo} openingVideo={openingVideo}>
           {hasRouter ? editor : <MemoryRouter initialEntries={['/']}>{editor}</MemoryRouter>}
         </PublicPreviewMediaFailureProvider>
       </QueryClientProvider>

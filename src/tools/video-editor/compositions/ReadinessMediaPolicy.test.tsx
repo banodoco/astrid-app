@@ -6,9 +6,10 @@ import {ReadinessVideo} from './ReadinessVideo.tsx';
 import {PublicPreviewMediaFailureProvider} from './PreviewMediaFailureContext.tsx';
 
 const state = vi.hoisted(() => ({environment: {isRendering: false, isClientSideRendering: false}, timelineFrame: 0, imageProps: {} as any,
-  videoProps: {} as any, unmounted: vi.fn(), throwVideo: false}));
+  videoProps: {} as any, unmounted: vi.fn(), throwVideo: false, unblock: vi.fn()}));
 vi.mock('remotion', () => ({
   useRemotionEnvironment: () => state.environment,
+  useBufferState: () => ({delayPlayback: () => ({unblock: state.unblock})}),
   Internals: {useTimelinePosition: () => state.timelineFrame},
   OffthreadVideo: (props: any) => {state.videoProps = props; return <video data-testid="managed-playback" />;},
   Img: (props: any) => {state.imageProps = props; return <img alt="owned still" src={props.src} onError={props.onError} />;},
@@ -23,6 +24,58 @@ beforeEach(() => {vi.useFakeTimers();});
 afterEach(() => {cleanup(); state.environment = {isRendering: false, isClientSideRendering: false}; state.timelineFrame = 0; state.throwVideo = false; vi.clearAllMocks(); vi.useRealTimers();});
 
 describe('owned media preview and export policy', () => {
+  it.each([true, false])('waits for one transfer and requires an actual frame with native preference %s', async preferNativeVideo => {
+    let finish!: (url: string) => void;
+    const ready = new Promise<string>(resolve => { finish = resolve; });
+    const view = render(
+      <PublicPreviewMediaFailureProvider enabled preferNativeVideo={preferNativeVideo} openingVideo={{source: '/movie.mp4', ready}}>
+        <ReadinessVideo clipId="video" src="/movie.mp4" trimBefore={15} trimAfter={55} />
+      </PublicPreviewMediaFailureProvider>,
+    );
+    expect(screen.queryByTestId('managed-playback')).toBeNull();
+    expect(screen.queryByTestId('native-video')).toBeNull();
+    expect(state.unblock).not.toHaveBeenCalled();
+    await act(async () => { finish('blob:opening'); await ready; });
+    expect(state.unblock).toHaveBeenCalledOnce();
+    expect(state.videoProps).toMatchObject({src: 'blob:opening', trimBefore: 15, trimAfter: 55});
+    const marker = view.container.querySelector('[data-preview-media-src="/movie.mp4"]');
+    expect(marker).toHaveAttribute('data-preview-decoded-frame', 'false');
+    act(() => state.videoProps.onVideoFrame({}));
+    expect(marker).toHaveAttribute('data-preview-presented-frame', '0');
+  });
+
+  it('lets a failed transfer retry at the original URL and releases buffering', async () => {
+    const onError = vi.fn();
+    const ready = Promise.resolve(null);
+    render(
+      <PublicPreviewMediaFailureProvider enabled openingVideo={{source: '/movie.mp4', ready}}>
+        <ReadinessVideo clipId="video" src="/movie.mp4" onError={onError} />
+      </PublicPreviewMediaFailureProvider>,
+    );
+    await act(async () => { await ready; });
+    expect(onError).toHaveBeenCalledOnce();
+    expect(state.unblock).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', {name: 'Retry video'}));
+    expect(state.videoProps.src).toBe('/movie.mp4');
+  });
+
+  it('does not delay a seek to another clip or report a stale transfer error', async () => {
+    const onError = vi.fn();
+    let fail!: (url: null) => void;
+    const ready = new Promise<null>(resolve => { fail = resolve; });
+    const preview = (src: string) => (
+      <PublicPreviewMediaFailureProvider enabled openingVideo={{source: '/movie.mp4', ready}}>
+        <ReadinessVideo clipId="video" src={src} onError={onError} />
+      </PublicPreviewMediaFailureProvider>
+    );
+    const view = render(preview('/movie.mp4'));
+    view.rerender(preview('/replacement.mp4'));
+    expect(state.unblock).toHaveBeenCalledOnce();
+    expect(state.videoProps.src).toBe('/replacement.mp4');
+    await act(async () => { fail(null); await ready; });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it('uses the public native path without claiming readiness early and preserves retry and trims', () => {
     const renderPreview = (allow: boolean) => (
       <PublicPreviewMediaFailureProvider enabled preferNativeVideo>

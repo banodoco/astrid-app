@@ -63,8 +63,10 @@ function documentView(data: TimelineData) {
 
 describe('mounted public Astrid editor write boundary', () => {
   it('starts on resolved clips without a second read, then accepts real selection and chapter changes', async () => {
-    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const request = vi.fn();
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE, request);
     expect(opening?.resolvedConfig.clips[0].assetEntry?.src).toMatch(/first-light\.mp4$/);
+    expect(request).toHaveBeenCalledExactlyOnceWith(opening?.resolvedConfig.clips[0].assetEntry?.src);
     const session = createJourneySession(LIGHT_STUDY_PUBLIC_EXAMPLE);
     const read = vi.spyOn(session.example.dataProvider, 'loadTimeline');
     const registry = vi.spyOn(session.example.dataProvider, 'loadAssetRegistry');
@@ -225,7 +227,9 @@ describe('mounted public Astrid editor write boundary', () => {
   });
 
   it('loads a different timeline package through the same shared editor runtime', async () => {
-    expect(await preparePublicAstridEditor(REPLACEMENT_PUBLIC_EXAMPLE)).toBeUndefined();
+    const request = vi.fn();
+    expect(await preparePublicAstridEditor(REPLACEMENT_PUBLIC_EXAMPLE, request)).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
     const snapshot: MountedSnapshot = {
       runtime: null,
       data: null,

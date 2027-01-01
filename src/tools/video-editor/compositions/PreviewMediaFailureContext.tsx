@@ -7,9 +7,17 @@ export type PreviewMediaFailure = Readonly<{
   identity: string;
 }>;
 
+/** The owner retains the decoded URL for the player lifetime. A failed
+ * transfer resolves to null and a retry uses the original source. */
+export type PreviewVideoRequest = Readonly<{
+  source: string;
+  ready: Promise<string | null>;
+}>;
+
 export type PreviewMediaFailurePolicy = Readonly<{
   enabled: boolean;
   preferNativeVideo?: boolean;
+  openingVideo?: PreviewVideoRequest;
   failure: PreviewMediaFailure | null;
   retryPending: boolean;
   retryTokenFor: (clipId: string, source: string) => number;
@@ -40,10 +48,12 @@ export function PublicPreviewMediaFailureProvider({
   children,
   enabled,
   preferNativeVideo = false,
+  openingVideo,
 }: {
   children: ReactNode;
   enabled: boolean;
   preferNativeVideo?: boolean;
+  openingVideo?: PreviewVideoRequest;
 }) {
   const [failure, setFailure] = useState<PreviewMediaFailure | null>(null);
   const [retryState, setRetryState] = useState<{identity: string; token: number; pending: boolean}>({
@@ -117,6 +127,7 @@ export function PublicPreviewMediaFailureProvider({
   const value = useMemo<PreviewMediaFailurePolicy>(() => ({
     enabled,
     preferNativeVideo,
+    openingVideo,
     failure,
     retryPending: retryState.pending && retryState.identity === failure?.identity,
     retryTokenFor,
@@ -125,7 +136,7 @@ export function PublicPreviewMediaFailureProvider({
     markFrameReady,
     markRetryFailed,
     syncActiveClips,
-  }), [enabled, preferNativeVideo, failure, markFrameReady, markRetryFailed, reportFailure, retry, retryState.identity, retryState.pending, retryTokenFor, syncActiveClips]);
+  }), [enabled, preferNativeVideo, openingVideo, failure, markFrameReady, markRetryFailed, reportFailure, retry, retryState.identity, retryState.pending, retryTokenFor, syncActiveClips]);
 
   return <PreviewMediaFailurePolicyProvider policy={value}>{children}</PreviewMediaFailurePolicyProvider>;
 }

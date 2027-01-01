@@ -39,7 +39,7 @@ describe('browser entry classification', () => {
     expect(publicBootstrap).not.toContain('@/app/bootstrap');
     expect(publicBootstrap).not.toContain('initializeVideoEditorExtensionRuntime');
     expect(shell).toContain("import('./PublicAstridMountedEditor.tsx')");
-    expect(shell).toContain('lazy(loadPublicAstridMountedEditor)');
+    expect(shell).toContain('lazy(() => loadPublicAstridMountedEditor(0, requestFilm))');
     expect(shell).toContain('EditorChunkBoundary');
     expect(shell).toContain('Loading the shared editor, preview and timeline');
     expect(mountedEditor).toContain("import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx'");

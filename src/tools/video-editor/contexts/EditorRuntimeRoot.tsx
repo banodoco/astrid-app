@@ -21,13 +21,11 @@ import { useOwnedResourceDisposal } from '@/tools/video-editor/hooks/useOwnedRes
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLayoutEffect } from 'react';
 import type { ProposalPersistenceProvider } from '@/tools/video-editor/lib/proposal-runtime.ts';
-import { useEffectRegistry } from '@/tools/video-editor/hooks/useEffectRegistry.ts';
 import { type VideoEditorEffectCatalog } from '@/tools/video-editor/hooks/useEffectResources.ts';
 import { type VideoEditorSequenceComponentCatalog } from '@/tools/video-editor/hooks/useSequenceResources.ts';
 import type { DataProvider, ExtensionPersistenceService } from '@/tools/video-editor/data/DataProvider.ts';
 import {
   VideoEditorRuntimeProvider,
-  useVideoEditorRuntime,
   type VideoEditorRuntimeContextValue,
 } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import {
@@ -169,21 +167,6 @@ function EditorRuntimeProviderInner({
       notificationRegistryRef: settingsNotificationRegistryRef,
     },
   });
-
-  const draftRuntime = useVideoEditorRuntime();
-
-  // Pre-existing embed-host behavior (suspected redundant, preserved as-is):
-  // a second useEffectRegistry call outside the EffectRegistryProvider, which
-  // registers into a standalone throwaway registry. The scaffold's effect
-  // registry bridge performs the registration that actually matters.
-  useEffectRegistry(
-    sync.effectsQueryData?.map((effect) => ({
-      slug: effect.slug,
-      code: effect.code,
-    })),
-    sync.effectResources.effects,
-    { projectId: draftRuntime.project.projectId, provider: draftRuntime.provider },
-  );
 
   useLayoutEffect(() => {
     sync.store.getState().setMounted(true);

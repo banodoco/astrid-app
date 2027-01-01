@@ -20,6 +20,7 @@ import {
   useTimelineOpsFromStoreSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { EffectRegistryProvider, useEffectRegistrySnapshot } from '@/tools/video-editor/effects/registry/EffectRegistryContext.tsx';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import { useTimelineCommandsService } from '@/tools/video-editor/hooks/useTimelineCommandsService.ts';
@@ -62,6 +63,24 @@ function documentView(data: TimelineData) {
 }
 
 describe('mounted public Astrid editor write boundary', () => {
+  it('registers built-in effects only in its own registry, leaving a surrounding editor untouched', async () => {
+    function Probe({name}: {name: string}) {
+      const {records} = useEffectRegistrySnapshot();
+      return <output aria-label={name}>{records.map(record => record.effectId).join(' ')}</output>;
+    }
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const view = render(
+      <EffectRegistryProvider>
+        <Probe name="surrounding editor" />
+        <PublicAstridEditorProvider example={LIGHT_STUDY_PUBLIC_EXAMPLE} initialTimelineData={opening}>
+          <Probe name="public editor" />
+        </PublicAstridEditorProvider>
+      </EffectRegistryProvider>,
+    );
+    expect(await view.findByLabelText('public editor')).toHaveTextContent('fade');
+    expect(view.getByLabelText('surrounding editor')).toBeEmptyDOMElement();
+  });
+
   it('shows the opening cut and accepts keyboard selection even before a viewport observation', async () => {
     // The test environment's ResizeObserver never fires.
     const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);

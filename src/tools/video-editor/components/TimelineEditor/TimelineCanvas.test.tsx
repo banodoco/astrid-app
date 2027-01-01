@@ -599,17 +599,19 @@ describe('TimelineCanvas DOM contract', () => {
   it('measures a read-only embed immediately without ResizeObserver and recovers from zero width', () => {
     const original = window.ResizeObserver;
     window.ResizeObserver = undefined as unknown as typeof ResizeObserver;
-    let width = 140;
+    let width = 0;
     const getter = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
     try {
-      renderCanvas({ readOnly: true, observeViewportBeforePaint: true, startLeft: 40 });
-      expect(screen.getByRole('button', { name: 'Follow playhead' })).toBeInTheDocument();
-      width = 0;
-      fireEvent(window, new Event('resize'));
+      renderCanvas({
+        readOnly: true, observeViewportBeforePaint: true, startLeft: 40,
+        row: { ...row, actions: [{ ...action, end: 9 }] },
+      });
+      expect(getter).toHaveBeenCalled();
       expect(screen.queryByRole('button', { name: 'Follow playhead' })).toBeNull();
       width = 140;
       fireEvent(window, new Event('resize'));
       expect(screen.getByRole('button', { name: 'Follow playhead' })).toBeInTheDocument();
+      expect(screen.getByTestId('timeline-ruler-labels')).toHaveTextContent('0:09');
     } finally {
       getter.mockRestore();
       window.ResizeObserver = original;

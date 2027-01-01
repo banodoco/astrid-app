@@ -469,10 +469,10 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   // A short public cut can mount all its clips and ticks without forcing
   // layout in a ref callback. Virtual windows and overlay portals still
   // need their synchronous measurements, as do hosts without an observer.
-  const observeViewport = observeViewportBeforePaint && readOnly
+  const renderAllTicks = observeViewportBeforePaint && readOnly
     && !runtime?.timelineOverlaysEnabled && !laneDataForDisplay?.dataLanes.length
-    && maxScaleCount * Math.max(1, scaleSplitCount) <= MAX_EMBEDDED_RULER_INTERVALS
-    && typeof ResizeObserver !== 'undefined';
+    && maxScaleCount * Math.max(1, scaleSplitCount) <= MAX_EMBEDDED_RULER_INTERVALS;
+  const observeViewport = renderAllTicks && typeof ResizeObserver !== 'undefined';
 
   const setScrollContainer = useCallback((node: HTMLDivElement | null) => {
     scrollContainerRef.current = node;
@@ -1411,7 +1411,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         unusedTrackCount={unusedTrackCount}
         onClearUnusedTracks={isTouch ? undefined : onClearUnusedTracks}
         compactLabels={isTouch}
-        renderAllTicks={observeViewport}
+        renderAllTicks={renderAllTicks}
         gutterAction={canFollowPlayhead && (
           <button
             type="button"

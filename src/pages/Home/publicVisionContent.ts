@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { conservePublicData } from './publicAstridNetwork';
 import { latestPublishedRelease, verifiedRelease } from './publicVisionHighlights';
 
 // CI publishes this static file from reviewed Astrid Dev main commits.
@@ -245,23 +246,28 @@ const bundled = embeddedVision();
 let fresh: PublicVisionContent | null = bundled;
 let pending: Promise<PublicVisionContent> | null = null;
 let cacheRead = false;
-let cached: PublicVisionContent | null = null;
+// Retain the exact source alongside its validated value. A repeat response
+// (e.g. opening Vision after Home warmed it) can reuse the React tree without
+// parsing every project, writing storage or assuming a revision is unique.
+let cached: { raw: string; content: PublicVisionContent } | null = null;
 
 function readCachedVision(): PublicVisionContent | null {
-  if (cacheRead) return cached;
+  if (cacheRead) return cached?.content ?? null;
   cacheRead = true;
   try {
     const raw = window.localStorage.getItem(CACHE_KEY);
-    return cached = raw ? parsePublicVisionContent(JSON.parse(raw)) : null;
+    if (!raw) return null;
+    cached = { raw, content: parsePublicVisionContent(JSON.parse(raw)) };
+    return cached.content;
   } catch {
     // A missing, unreadable or outdated snapshot simply warms nothing.
-    return cached = null;
+    return null;
   }
 }
 
-function writeCachedVision(content: PublicVisionContent) {
+function writeCachedVision(raw: string) {
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify(content));
+    window.localStorage.setItem(CACHE_KEY, raw);
   } catch {
     // Storage may be unavailable or full; the session copy still stands.
   }
@@ -292,10 +298,16 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
     signal: controller.signal, credentials: 'same-origin', mode: 'cors', cache: 'default',
   }).then(async response => {
     if (!response.ok) throw new Error('Vision feed unavailable');
-    return parsePublicVisionContent(await response.json());
-  }).then(next => {
+    const raw = await response.text();
+    if (cached?.raw === raw) {
+      fresh = cached.content;
+      return fresh;
+    }
+    const next = parsePublicVisionContent(JSON.parse(raw));
     fresh = next;
-    writeCachedVision(next);
+    cached = { raw, content: next };
+    cacheRead = true;
+    writeCachedVision(raw);
     for (const listener of versionListeners) listener();
     return next;
   }).finally(() => {
@@ -308,6 +320,9 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
 /** Warm the same bounded request the Vision page will join. */
 export function preloadPublicVisionContent() {
   if (fresh || typeof fetch !== 'function') return;
+  // On metered or very slow connections, leave the bandwidth for Home.
+  // The wordmark can use the cached release until Vision is actually opened.
+  if (conservePublicData()) return;
   void requestPublicVisionContent().catch(() => {});
 }
 

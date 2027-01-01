@@ -59,6 +59,22 @@ describe('shared public vision loading', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { saveData: true, effectiveType: '4g' },
+    { saveData: false, effectiveType: '2g' },
+    { saveData: false, effectiveType: 'slow-2g' },
+  ])('defers speculative data on $effectiveType with saveData=$saveData until Vision opens', async connection => {
+    vi.stubGlobal('navigator', { connection });
+    const fetch = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetch);
+    const module = await import('./publicVisionContent');
+    module.preloadPublicVisionContent();
+    expect(fetch).not.toHaveBeenCalled();
+    const hook = renderHook(module.usePublicVisionContent);
+    await waitFor(() => expect(hook.result.current.content?.vision.title).toBe(visionFixture().vision.title));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('joins a pending Home preload instead of making a second request', async () => {
     const request = deferredResponse();
     const fetch = vi.fn(() => request.promise); vi.stubGlobal('fetch', fetch);
@@ -99,6 +115,31 @@ describe('shared public vision loading', () => {
     await act(async () => { refresh.resolve(new Response('', { status: 503 })); });
     await waitFor(() => expect(second.result.current.error).toBe(true));
     expect(second.result.current.content).toBe(saved);
+  });
+
+  it('revalidates cached copy without rebuilding it, and accepts changed text at the same revision', async () => {
+    const source = visionFixture();
+    const raw = JSON.stringify(source, null, 2);
+    localStorage.setItem('astrid-public-vision', raw);
+    const writes = vi.spyOn(Storage.prototype, 'setItem');
+    const first = deferredResponse();
+    const second = deferredResponse();
+    const fetch = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    vi.stubGlobal('fetch', fetch);
+    const module = await import('./publicVisionContent');
+    const hook = renderHook(module.usePublicVisionContent);
+    const cached = hook.result.current.content;
+    expect(cached).not.toBeNull();
+    await act(async () => { first.resolve(new Response(raw)); });
+    expect(hook.result.current.content).toBe(cached);
+    expect(writes).not.toHaveBeenCalled();
+    hook.unmount();
+    const next = renderHook(module.usePublicVisionContent);
+    source.vision.title = 'Updated vision';
+    await act(async () => { second.resolve(new Response(JSON.stringify(source))); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(next.result.current.content?.vision.title).toBe('Updated vision');
+    expect(writes).toHaveBeenCalledOnce();
   });
 
   it('clears a failed request so a deliberate retry can succeed', async () => {

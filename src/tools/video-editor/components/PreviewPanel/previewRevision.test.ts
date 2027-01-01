@@ -254,7 +254,7 @@ describe('in-flight removal of a preview producer on one unchanged revision', ()
 describe('TH-5 installed demo record — manual preview and inventory states', () => {
   const ref = {
     id: 'python-card', kind: 'effect' as const,
-    packId: TH5_CANDIDATE.installedBuild.packId, revision: 'v1',
+    packId: TH5_CANDIDATE.pack.packId, revision: 'v1',
   };
   const host = (preview: (typeof TH5_INVENTORY_STATES)[number]['preview']): AstridElementHost => ({
     descriptors: [{ ...ref, componentPath: 'component.py', renderability: { preview } }],
@@ -277,13 +277,16 @@ describe('TH-5 installed demo record — manual preview and inventory states', (
   };
 
   it('pins one candidate and one preview quality over the delivery canvas', () => {
-    expect(TH5_CANDIDATE.branch).toBe('release/19/plan-145');
+    // The candidate's identity is the installation's own build IDs, never a branch name.
+    expect(TH5_CANDIDATE.installed.manifest.path).toBe('public/install-manifest.json');
+    expect(JSON.stringify(TH5_CANDIDATE)).not.toContain('release/');
     expect(TH5_MANUAL_PREVIEW.quality).toBe('preview');
     expect(TH5_MANUAL_PREVIEW.canvas.width * 2).toBe(TH5_MANUAL_PREVIEW.delivery.width);
     expect(TH5_MANUAL_PREVIEW.canvas.height * 2).toBe(TH5_MANUAL_PREVIEW.delivery.height);
     // The demo's manual-preview step is the one this file exercises, and the automatic path is
-    // recorded as unverified rather than claimed.
-    expect(TH5_DEMO.steps).toContain('render the Python overlay clip as a manual preview');
+    // recorded as unverified rather than claimed. No step of the demo ran on an installation.
+    expect(TH5_DEMO.steps.map(step => step.step)).toContain('render the Python overlay clip as a manual preview');
+    expect(TH5_DEMO.steps.every(step => step.status === 'unverified' && step.observation.length > 0)).toBe(true);
     expect(TH5_AUTO.status).toBe('unverified');
   });
 

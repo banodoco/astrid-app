@@ -64,9 +64,11 @@ import {
   TH1_WORLD_PACKAGE,
 } from '@/tools/video-editor/compositions/fixtures/deliveryReference.ts';
 import {
+  TH5_AUTO,
   TH5_CANDIDATE,
+  TH5_DEMO,
   TH5_EXPORT,
-  TH5_GUIDE,
+  TH5_JOINED_SUPPORT,
   TH5_MANUAL_PREVIEW,
   TH5_PACK_ONLY_ADDITION,
   TH5_RECEIPT,
@@ -3406,39 +3408,126 @@ describe('TH-5 installed demo record — pack-only addition and delivery export'
   const readRepoJson = (relative: string): Record<string, unknown> =>
     JSON.parse(readFileSync(resolve(repoRoot, relative), 'utf8')) as Record<string, unknown>;
 
-  it('pins one candidate whose installed build identity is the vendored pack', () => {
-    const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance);
+  it('pins one candidate whose identity is the installation\'s joined binaries, not a branch or the pin', () => {
+    const manifest = readRepoJson(TH5_CANDIDATE.installed.manifest.path) as {
+      release: number;
+      app: { sha: string };
+      agent: { sha: string };
+      runtime: { sha: string; schema_digest: string };
+      source: { sha: string };
+    };
+    const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance) as {
+      astrid_commit: string;
+      astrid_tree: string;
+    };
+
     expect(TH5_CANDIDATE.repository).toBe('banodoco/astrid-app');
-    expect(TH5_CANDIDATE.branch).toBe('release/19/plan-145');
-    expect(TH5_CANDIDATE.installedBuild.astridCommit).toBe(provenance.astrid_commit);
-    expect(TH5_CANDIDATE.installedBuild.astridTree).toBe(provenance.astrid_tree);
-    expect(TH5_RECEIPT.provenance).toBe(TH5_PACK_ONLY_ADDITION.provenance);
+    // The installed identity is the installation's own build IDs, read from the manifest — and no
+    // branch name appears anywhere in the candidate it names.
+    expect(JSON.stringify(TH5_CANDIDATE)).not.toContain('release/');
+    expect(TH5_CANDIDATE.installed.manifest.release).toBe(manifest.release);
+    expect(TH5_CANDIDATE.installed.manifest.app).toBe(manifest.app.sha);
+    expect(TH5_CANDIDATE.installed.manifest.agent).toBe(manifest.agent.sha);
+    expect(TH5_CANDIDATE.installed.manifest.runtime).toBe(manifest.runtime.sha);
+    expect(TH5_CANDIDATE.installed.manifest.runtimeSchema).toBe(manifest.runtime.schema_digest);
+    expect(TH5_CANDIDATE.installed.manifest.source).toBe(manifest.source.sha);
+    // The staged pack tree is measured here, at the rule every pin on this host uses.
+    expect(TH5_CANDIDATE.installed.stagedPackTree.rule).toBe('pack-tree-v1');
+    expect(TH5_CANDIDATE.installed.stagedPackTree.files).toBeGreaterThan(0);
+    expect(TH5_CANDIDATE.installed.stagedPackTree.digest).toMatch(/^[0-9a-f]{64}$/);
+
+    // The vendored pin is the staging claim, stated beside the installed one and never as it.
+    expect(TH5_CANDIDATE.staged.provenance).toBe(TH5_PACK_ONLY_ADDITION.provenance);
+    expect(TH5_CANDIDATE.staged.commit).toBe(provenance.astrid_commit);
+    expect(TH5_CANDIDATE.staged.tree).toBe(provenance.astrid_tree);
+    expect(TH5_CANDIDATE.staged.measured.matchesStagedBytes).toBe(true);
+    expect(TH5_CANDIDATE.staged.measured.pinnedFiles).toBeGreaterThan(0);
+
     // The receipt names the focused proof, and each selector is a file this repo holds.
     expect(TH5_RECEIPT.proof).toEqual([
       'src/tools/video-editor/runtime/exportGuard.test.ts',
       'src/tools/video-editor/components/PreviewPanel/previewRevision.test.ts',
     ]);
     expect(TH5_RECEIPT.proof.every(file => existsSync(resolve(repoRoot, file)))).toBe(true);
-    expect(TH5_GUIDE).toBe('astrid/packs/rendering/docs/references/worlds-authoring.md');
+    // The receipt carries the identity and the artifacts this record measured, not restated strings.
+    expect(TH5_RECEIPT.installed).toBe(TH5_CANDIDATE.installed);
+    expect(TH5_RECEIPT.artifacts).toBe(TH5_DEMO.artifacts);
+    expect(TH5_RECEIPT.fixtures.every(file => existsSync(resolve(repoRoot, file)))).toBe(true);
+  });
+
+  it('verifies the demo\'s artifacts against their own bytes and records why the rest are unverified', () => {
+    const artifacts = Object.values(TH5_DEMO.artifacts);
+    expect(artifacts).toHaveLength(3);
+    for (const artifact of artifacts) {
+      // Existence is re-derived here, so a vanished path can never stay claimed as present.
+      expect(artifact.exists).toBe(artifact.path !== null && existsSync(resolve(repoRoot, artifact.path)));
+      expect(artifact.observation.length).toBeGreaterThan(0);
+      if (artifact.status === 'verified') {
+        expect(artifact.gap).toBeNull();
+        expect(artifact.digest).not.toBeNull();
+        // The bytes are read here and they carry what the file that records them says they carry.
+        expect(artifact.digest).toBe(createHash('sha256')
+          .update(readFileSync(resolve(repoRoot, artifact.path!)))
+          .digest('hex'));
+        expect(artifact.digest).toBe(artifact.recorded!.digest);
+      } else {
+        // An unverified artifact says what is missing and why; it is never a bare constant.
+        expect(artifact.gap).not.toBeNull();
+        expect(artifact.digest).toBeNull();
+      }
+    }
+
+    // The verified one is the example project, and its path and digest are the release manifest's own
+    // values rather than authored here.
+    const project = TH5_DEMO.artifacts.project;
+    expect(project.status).toBe('verified');
+    const release = readRepoJson(project.recorded!.path) as {
+      assets: { world: { filename: string; sha256: string } };
+    };
+    expect(release.assets.world.sha256).toBe(project.recorded!.digest);
+    expect(project.path).toBe(`public/astrid/onboarding/lantern-valley-14s-v1/${release.assets.world.filename}`);
+
+    // The demo's recording was never captured and the pack guide is not staged on this candidate:
+    // both say so with what would close them, instead of pointing at a plausible-looking file.
+    expect(TH5_DEMO.artifacts.recording).toMatchObject({ path: null, exists: false, status: 'unverified' });
+    expect(TH5_DEMO.artifacts.guide).toMatchObject({ status: 'unverified' });
+    expect(TH5_DEMO.artifacts.guide.gap).toContain('astrid/packs/threejs_worlds/docs/references/worlds-authoring.md');
+  });
+
+  it('marks every creator step, and keeps the joined halves apart from the missing runtime half', () => {
+    expect(TH5_DEMO.steps.length).toBeGreaterThan(0);
+    expect(TH5_DEMO.steps.every(step => step.observation.length > 0)).toBe(true);
+    // No step claims a run this record did not make: no installed app ran for it.
+    expect(TH5_DEMO.steps.every(step => step.status === 'unverified')).toBe(true);
+
+    // The halves that landed are halves of their own branches, and the runtime half is the one the
+    // installation does not carry — a half is never presented as the joined proof.
+    expect(TH5_JOINED_SUPPORT.app.state).toBe('half');
+    expect(TH5_JOINED_SUPPORT.agent.state).toBe('half');
+    expect(TH5_JOINED_SUPPORT.runtime.state).toBe('missing');
+    expect(TH5_JOINED_SUPPORT.runtime.installed).toBe(TH5_CANDIDATE.installed.manifest.runtime);
+    expect(TH5_JOINED_SUPPORT.runtime.installed).not.toBe(TH5_JOINED_SUPPORT.runtime.commit);
+    expect(TH5_JOINED_SUPPORT.joined).toMatchObject({ status: 'unverified', missingHalf: 'runtime' });
+    expect(TH5_AUTO).toMatchObject({ status: 'unverified', missing: 'runtime' });
   });
 
   it('records the pack-only addition: declared vendor files, generated catalog, no handwritten host edit', () => {
     const declared = readRepoJson(TH5_PACK_ONLY_ADDITION.declaredFiles) as {
       directories: { path: string }[];
     };
-    expect(declared.directories.map(entry => entry.path)).toContain(TH5_CANDIDATE.installedBuild.packRoot);
+    expect(declared.directories.map(entry => entry.path)).toContain(TH5_CANDIDATE.pack.packRoot);
 
     // Every vendored pack file sits under the declared pack root, so the addition is the pack alone.
     const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance) as { files: Record<string, string> };
     const packFiles = Object.keys(provenance.files).filter(file => file.startsWith('astrid/packs/threejs_worlds/'));
     expect(packFiles.length).toBeGreaterThan(0);
-    expect(packFiles.every(file => file.startsWith(`${TH5_CANDIDATE.installedBuild.packRoot}/`))).toBe(true);
+    expect(packFiles.every(file => file.startsWith(`${TH5_CANDIDATE.pack.packRoot}/`))).toBe(true);
 
     // The host reads the pack through the generated catalog entry, never through a handwritten edit.
     const catalog = readFileSync(resolve(repoRoot, TH5_PACK_ONLY_ADDITION.catalog), 'utf8');
     expect(catalog).toContain('DO NOT EDIT — generated');
-    expect(catalog).toContain(`packId: '${TH5_CANDIDATE.installedBuild.packId}'`);
-    expect(catalog).toContain(`entryPath: '${TH5_CANDIDATE.installedBuild.catalogEntryPath}'`);
+    expect(catalog).toContain(`packId: '${TH5_CANDIDATE.pack.packId}'`);
+    expect(catalog).toContain(`entryPath: '${TH5_CANDIDATE.pack.catalogEntryPath}'`);
     expect(TH5_PACK_ONLY_ADDITION.handwrittenHostEdits).toEqual([]);
   });
 
@@ -3463,7 +3552,7 @@ describe('TH-5 installed demo record — pack-only addition and delivery export'
       // the graphic is the project element its pack installs: neither an `am-callout` catalog clip
       // nor an invented world effect ref.
       const worldClipType = ASTRID_EDITOR_EXTENSION_CATALOG
-        .find(entry => entry.entryPath === TH5_CANDIDATE.installedBuild.catalogEntryPath)
+        .find(entry => entry.entryPath === TH5_CANDIDATE.pack.catalogEntryPath)
         ?.extension.manifest.contributions
         ?.flatMap(contribution => (
           contribution.kind === 'clipType' && typeof contribution.clipTypeId === 'string' ? [contribution.clipTypeId] : []

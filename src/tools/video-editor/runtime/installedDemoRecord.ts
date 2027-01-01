@@ -2,11 +2,15 @@
  * TH-5's record of the installed demo.
  *
  * TH-5 joins the delivery evidence (TH-2a/TH-2b) and the lifecycle evidence (TH-4a/TH-4b) on one
- * pinned candidate: the `release/19/plan-145` App branch that carries TH-3's vendored Three.js
- * Worlds pack. The host is identified by the build IDs its installation carries — the release, the
- * app/agent/runtime commits and runtime schema digest of `public/install-manifest.json`, the
- * vendored source commit and tree, and the measured identity of the staged pack tree — never by a
- * branch name and never by provenance alone.
+ * pinned candidate. The candidate is identified by the build IDs its installation carries — the
+ * release and the app/agent/runtime/source builds and runtime schema digest of
+ * `public/install-manifest.json`, beside the measured identity of the staged pack tree — never by a
+ * branch name, and never by the vendored pin, which says only what was staged.
+ *
+ * The two proofs are kept apart on purpose. The installation manifest is the installed claim: the
+ * joined binaries a host runs. `vendor/astrid-browser/provenance.json` is the staging claim: the
+ * Agent commit and tree the transaction staged, and every staged file digest. This record measures
+ * both and names which one each statement rests on; neither is presented as the other.
  *
  * The post-TH-3 addition is pack-only: the pack arrives as declared vendor files plus the generated
  * editor catalog entry, with no handwritten host edit. That diff, the two owners it stages and every
@@ -21,6 +25,12 @@
  * Runtime's inventory enables its pack — the world through the generated catalog's bundle selection
  * (`admitByInstalledPacks`), the example through its own installed pack — and a withheld owner is
  * refused with the line the editor shows (`missingPackHint`) instead of resolving anyway.
+ *
+ * Every creator step and every delivered artifact carries its own status: `verified` only where this
+ * record read the file or ran the path, `unverified` with the reason it was not run otherwise, and
+ * every value read here rather than restated. The demo was run in-process by the focused proof, never
+ * on a running installation, so the installed claims stay unverified; `TH5_JOINED_SUPPORT` records
+ * which EA-2g/h half is missing and `TH5_AUTO` why the automatic path is not joined.
  *
  * Both focused proof files read this one copy of the candidate, the pack-only addition, the two
  * owners, the four inventory states, the manual preview and the export instead of restating them.
@@ -47,7 +57,7 @@ function nodeBuiltin<T>(id: string): T {
 }
 
 const { createHash } = nodeBuiltin<typeof import('node:crypto')>('node:crypto');
-const { lstatSync, readFileSync, readdirSync } = nodeBuiltin<typeof import('node:fs')>('node:fs');
+const { existsSync, lstatSync, readFileSync, readdirSync } = nodeBuiltin<typeof import('node:fs')>('node:fs');
 const path = nodeBuiltin<typeof import('node:path')>('node:path');
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..', '..');
@@ -161,6 +171,9 @@ const worldPin = packFilesBelow(pin, WORLD_PACK_ID);
 const withoutWorld = new Map([...staged].filter(([name]) => !name.startsWith(`${WORLD_PACK_ID}/`)));
 const bundledAfterWorld = packIds.filter((packId) => packId !== WORLD_PACK_ID);
 const worldMatchesPin = [...worldPin].every(([name, digest]) => worldPack.get(name) === digest);
+/** Measured: whether the pin's own bytes are the staged ones, and every staged file the pin lacks. */
+const pinMatchesStaged = [...pin].every(([name, digest]) => staged.get(name) === digest);
+const stagedNotPinned = [...staged.keys()].filter((name) => !pin.has(name)).sort(byPath);
 
 // The generated catalog is the whole of the host edit a pack-owned extension gets: one generated
 // entry, imported from the pack's own declared path, with no handwritten import beside it.
@@ -170,36 +183,69 @@ const catalogEntryPath = catalogRow.match(/entryPath: '([^']+)'/)?.[1] ?? '';
 const catalogImport = catalogSource.split('\n')
   .find((row) => row.startsWith('import') && row.includes(` ${catalogBinding} from `)) ?? '';
 
-/** The frozen host: the build the demo ran on, named by the IDs its installation and staging carry. */
-export const TH5_HOST_BUILD = {
+/**
+ * The installed host: the joined binaries this installation carries, read from its own manifest, and
+ * the pack tree it runs, measured from disk here. This is the installed identity — never a branch
+ * name, and never the vendored pin, which says only what was staged.
+ */
+export const TH5_INSTALLED_HOST = {
   distribution: 'astrid-browser',
   root: DISTRIBUTION_ROOT,
   packsRoot: DISTRIBUTION_PACKS_ROOT,
-  release: manifest.release,
-  builds: {
+  /** `public/install-manifest.json`, read here: the release and the builds this installation carries. */
+  manifest: {
+    path: INSTALL_MANIFEST,
+    release: manifest.release,
     app: manifest.app.sha,
     agent: manifest.agent.sha,
     runtime: manifest.runtime.sha,
     runtimeSchema: manifest.runtime.schema_digest,
     source: manifest.source.sha,
   },
-  source: { commit: provenance.astrid_commit, tree: provenance.astrid_tree, refreshedBy: provenance.refresh_command },
-  files: staged.size,
-  /** The staged pack tree's `pack-tree-v1` digest, and the identity of its whole digest map. */
-  digest: packTreeDigest(staged),
-  identity: createHash('sha256')
-    .update(JSON.stringify(Object.fromEntries([...staged].sort(([a], [b]) => byPath(a, b)))))
-    .digest('hex'),
+  /** Measured from the staged tree below the manifest's distribution root: `pack-tree-v1` and its digest map. */
+  stagedPackTree: {
+    rule: 'pack-tree-v1',
+    files: staged.size,
+    digest: packTreeDigest(staged),
+    identity: createHash('sha256')
+      .update(JSON.stringify(Object.fromEntries([...staged].sort(([a], [b]) => byPath(a, b)))))
+      .digest('hex'),
+  },
   bundledPacks: packIds,
 } as const;
 
-/** The one candidate TH-5 records the demo on, and the installed build it runs. */
+/**
+ * What was staged for that host: the vendored pin's own Agent commit and tree, the declared file set
+ * that selected it, and the staged tree measured against the pin's digests. This is package
+ * provenance — it says what the transaction staged, never that a host installed it. The installed
+ * claim above needs the manifest's own build IDs, and the two are stated apart on purpose.
+ */
+export const TH5_STAGED_SOURCE = {
+  provenance: VENDOR_PROVENANCE,
+  declaredFiles: DECLARED_FILES,
+  commit: provenance.astrid_commit,
+  tree: provenance.astrid_tree,
+  refreshCommand: provenance.refresh_command,
+  packsRoot: DISTRIBUTION_PACKS_ROOT,
+  /** Measured: the files the pin records, the files on disk, and whether the pin's bytes are the staged ones. */
+  measured: {
+    pinnedFiles: pin.size,
+    stagedFiles: staged.size,
+    matchesStagedBytes: pinMatchesStaged,
+    notPinned: stagedNotPinned,
+  },
+} as const;
+
+/**
+ * The one candidate TH-5 records the demo on: the installation it ran, the staging it ran from, and
+ * the vendored pack the generated catalog binds. Both halves of its identity are named and measured
+ * separately — the installed claim is the manifest, the staging claim is the pin.
+ */
 export const TH5_CANDIDATE = {
   repository: 'banodoco/astrid-app',
-  branch: 'release/19/plan-145',
-  installedBuild: {
-    astridCommit: provenance.astrid_commit,
-    astridTree: provenance.astrid_tree,
+  installed: TH5_INSTALLED_HOST,
+  staged: TH5_STAGED_SOURCE,
+  pack: {
     packId: WORLD_PACK_ID,
     packRoot: 'astrid/packs/threejs_worlds/ui',
     editorExtensionId: 'haus.astrid.threejs-live-editor',
@@ -208,7 +254,7 @@ export const TH5_CANDIDATE = {
 } as const;
 
 /** The App's own admission binding for that extension: the pack the generated catalog hands it to. */
-const worldBundlePack = devLocalAddonPacks.get(TH5_CANDIDATE.installedBuild.editorExtensionId) ?? null;
+const worldBundlePack = devLocalAddonPacks.get(TH5_CANDIDATE.pack.editorExtensionId) ?? null;
 
 /** The post-TH-3 addition: declared vendor files plus the generated catalog, no handwritten host edit. */
 export const TH5_PACK_ONLY_ADDITION = {
@@ -237,7 +283,7 @@ export const TH5_PACK_ONLY_ADDITION = {
    * Measured: the staged pack files the pin does not carry — what a handwritten host edit would leave
    * behind. The pin records every file the transaction staged, so this is empty by measurement.
    */
-  handwrittenHostEdits: [...staged.keys()].filter((name) => !pin.has(name)).sort(byPath),
+  handwrittenHostEdits: stagedNotPinned,
 } as const;
 
 /** The two roots one selection decides over: the distribution the App runs, and the collection it installs into. */
@@ -280,9 +326,9 @@ export const TH5_OWNERS = {
     declaredBy: DECLARED_FILES,
     /** Measured from the declaration: this pack's directory may be absent from the Agent commit. */
     optional: declared.directories.some(
-      (directory) => directory.optional === true && TH5_CANDIDATE.installedBuild.packRoot.startsWith(directory.path),
+      (directory) => directory.optional === true && TH5_CANDIDATE.pack.packRoot.startsWith(directory.path),
     ),
-    extensionId: TH5_CANDIDATE.installedBuild.editorExtensionId,
+    extensionId: TH5_CANDIDATE.pack.editorExtensionId,
     /** Measured: the App's own bundle selection binds that extension to this pack, from the generated catalog. */
     bundlePack: worldBundlePack,
     /** Measured: withholding the bundled default is what takes it out of the host build. */
@@ -446,37 +492,213 @@ export const TH5_EXPORT = {
   routes: ['browser-export', 'worker-export'],
 } as const;
 
-/** The demo the record was taken from: the creator's steps and the artifacts delivered with it. */
+// ---------------------------------------------------------------------------
+// The delivered artifacts: measured here, or marked with why they are not
+// ---------------------------------------------------------------------------
+
+/** The portable Lantern Valley release this candidate ships, and the manifest that records its digests. */
+const ONBOARDING_RELEASE = 'public/astrid/onboarding/lantern-valley-14s-v1';
+const ONBOARDING_MANIFEST = `${ONBOARDING_RELEASE}/manifest.json`;
+/**
+ * The pack guide's staged home after TH-3 moved the worlds pack — the same file the App's own
+ * live-scene context names (`astrid/packs/threejs_worlds/docs/references/worlds-authoring.md` on
+ * astrid-agent). `config/astrid-vendor-files.json` stages `.ts`/`.tsx`/`.yaml` below the pack's `ui`
+ * directory only, so nothing stages the guide here: this record checks for it instead of assuming it.
+ */
+const PACK_GUIDE = `${DISTRIBUTION_ROOT}/astrid/packs/threejs_worlds/docs/references/worlds-authoring.md`;
+
+interface OnboardingManifest {
+  assets?: Record<string, { filename?: string; sha256?: string }>;
+}
+
+const onboarding = existsSync(path.join(REPO_ROOT, ONBOARDING_MANIFEST))
+  ? readRepoJson<OnboardingManifest>(ONBOARDING_MANIFEST)
+  : null;
+/** Read from the release manifest, so the world package's path is the release's own, not authored. */
+const onboardingWorld = onboarding?.assets?.world?.filename
+  ? `${ONBOARDING_RELEASE}/${onboarding.assets.world.filename}`
+  : null;
+const onboardingWorldDigest = onboarding?.assets?.world?.sha256 ?? null;
+
+/**
+ * One artifact the demo delivered, as this record measured it. `verified` means the file is here and
+ * its own bytes carry the digest another file on this candidate records for it; everything else is
+ * `unverified` with the reason and what would close the gap — never a plausible-looking constant.
+ */
+export interface TH5Artifact {
+  /** The path on this candidate, or null when this candidate carries no such artifact. */
+  readonly path: string | null;
+  readonly exists: boolean;
+  /** The file's sha256 as read here, or null when there is no file on this candidate. */
+  readonly digest: string | null;
+  /** The file on this candidate that records this artifact's digest, and the value it carries. */
+  readonly recorded: { readonly path: string; readonly digest: string } | null;
+  readonly status: 'verified' | 'unverified';
+  /** The raw observation behind the status, or the reason the artifact could not be measured. */
+  readonly observation: string;
+  /** What is missing and what would close it; null when the artifact is verified. */
+  readonly gap: string | null;
+}
+
+function measureArtifact(spec: {
+  readonly path: string | null;
+  readonly recorded: { readonly path: string; readonly digest: string } | null;
+  readonly gap: string;
+}): TH5Artifact {
+  const exists = spec.path !== null && existsSync(path.join(REPO_ROOT, spec.path));
+  const digest = exists && spec.path !== null
+    ? createHash('sha256').update(readFileSync(path.join(REPO_ROOT, spec.path))).digest('hex')
+    : null;
+  const verified = digest !== null && spec.recorded !== null && digest === spec.recorded.digest;
+  return {
+    path: spec.path,
+    exists,
+    digest,
+    recorded: spec.recorded,
+    status: verified ? 'verified' : 'unverified',
+    observation: digest === null
+      ? `no file on this candidate at ${spec.path ?? 'any path this record names'}`
+      : `sha256 ${digest} read from ${spec.path}`
+        + (spec.recorded === null
+          ? '; no file on this candidate records a digest for it'
+          : `; ${spec.recorded.path} records ${spec.recorded.digest}`),
+    gap: verified ? null : spec.gap,
+  };
+}
+
+/**
+ * The demo the record was taken from: the creator's steps and the artifacts delivered with it. No
+ * step below ran on a running installation — this record is the in-process focused proof — so every
+ * step is unverified with the reason it was not run, and no artifact is claimed beyond what was read.
+ */
 export const TH5_DEMO = {
   steps: [
-    'restore Three.js Worlds in Settings',
-    'open Lantern Valley',
-    'move the camera and trim the shot',
-    'add a text title',
-    'render the Python overlay clip as a manual preview',
-    'export the mixed film',
+    {
+      step: 'restore Three.js Worlds in Settings',
+      status: 'unverified',
+      observation: 'Not run: no installed app, Settings surface or Runtime daemon was started for this record. The App-side inventory path is exercised in-process by previewRevision.test.ts.',
+    },
+    {
+      step: 'open Lantern Valley',
+      status: 'unverified',
+      observation: 'Not run: no project was opened in an app. The Lantern Valley example this candidate ships is measured as artifacts.project.',
+    },
+    {
+      step: 'move the camera and trim the shot',
+      status: 'unverified',
+      observation: 'Not run: no world was opened or edited by hand. The proof replays the trimmed world window from TH-1\'s delivery reference fixture, not from a session.',
+    },
+    {
+      step: 'add a text title',
+      status: 'unverified',
+      observation: 'Not run: no timeline was edited by hand. The title the export composes is the delivery reference fixture\'s own.',
+    },
+    {
+      step: 'render the Python overlay clip as a manual preview',
+      status: 'unverified',
+      observation: 'Not run on an installed candidate. previewRevision.test.ts presses Render clip for the saved hello-square and drives one copy job to a decoded preview, in-process on this checkout.',
+    },
+    {
+      step: 'export the mixed film',
+      status: 'unverified',
+      observation: 'Not run on an installed candidate. exportGuard.test.ts runs the App\'s own Render journey over the pinned reference values, in-process on this checkout.',
+    },
   ],
   artifacts: {
-    project: 'the saved example project',
-    recording: 'the short recording',
-    guide: 'astrid/packs/rendering/docs/references/worlds-authoring.md',
+    /** The Lantern Valley example project this candidate ships: the world package the release manifest names. */
+    project: measureArtifact({
+      path: onboardingWorld,
+      recorded: onboardingWorld === null || onboardingWorldDigest === null
+        ? null
+        : { path: ONBOARDING_MANIFEST, digest: onboardingWorldDigest },
+      gap: 'This candidate ships no Lantern Valley world package: the portable onboarding release or its manifest is missing, so the demo\'s project cannot be resolved here.',
+    }),
+    /** The demo's own recording. It was never captured, and this candidate holds no wrap of it. */
+    recording: measureArtifact({
+      path: null,
+      recorded: null,
+      gap: 'No recording of the TH-5 run was captured, so none is committed here. The videos this candidate does ship are the example project\'s own media (the 14-second motion guide under public/astrid/onboarding/lantern-valley-14s-v1/), which is not a recording of the demo.',
+    }),
+    /** The guide that identifies what the pack contributes, at the home TH-3 moved it to. */
+    guide: measureArtifact({
+      path: PACK_GUIDE,
+      recorded: null,
+      gap: 'The pack guide is not staged on this candidate: config/astrid-vendor-files.json stages .ts/.tsx/.yaml below the pack\'s ui directory only. Its home is astrid-agent astrid/packs/threejs_worlds/docs/references/worlds-authoring.md, which TH-3 moved it to and R1.5 kept usable. Declaring the pack\'s docs and re-vendoring would make this path resolve.',
+    }),
   },
 } as const;
 
-/** The guide that identifies what the pack contributes. */
-export const TH5_GUIDE = TH5_DEMO.artifacts.guide;
-
-/** The receipt: the focused proof, and the vendored build identity it was recorded against. */
+/**
+ * The receipt: the focused proof, the installed identity it was recorded against, the artifacts as
+ * this record measured them, the fixtures the proof replays the demo through, and the limits. The
+ * artifacts are the measured objects rather than restated strings, so a reader compares the files
+ * themselves.
+ */
 export const TH5_RECEIPT = {
   proof: [
     'src/tools/video-editor/runtime/exportGuard.test.ts',
     'src/tools/video-editor/components/PreviewPanel/previewRevision.test.ts',
   ],
-  provenance: TH5_PACK_ONLY_ADDITION.provenance,
+  installed: TH5_CANDIDATE.installed,
+  staged: TH5_CANDIDATE.staged,
+  artifacts: TH5_DEMO.artifacts,
+  fixtures: [
+    'src/tools/video-editor/compositions/fixtures/deliveryReference.ts',
+    'src/tools/video-editor/compositions/fixtures/clipCopy.ts',
+  ],
+  limits: [
+    'No installed app, Settings surface, Runtime daemon or browser ran for this record: every demo step is unverified. The pack-only addition, the four inventory states, the manual preview and the export were repeated in-process by the two proof files above.',
+    'The demo was never captured: artifacts.recording is unverified, and the videos this candidate ships are the example project\'s own media.',
+    'The pack guide is not part of the declared vendored file set, so artifacts.guide is unverified on this candidate.',
+    'The Runtime half of EA-2g is not the runtime this installation pins, so the automatic preview path is unverified (TH5_AUTO, TH5_JOINED_SUPPORT).',
+    'The staged pack-tree digest is this checkout\'s own measurement of the staging; it is not the installed identity, which is the manifest\'s build IDs.',
+  ],
 } as const;
 
-/** The automatic path (EA-2g/h) is unverified on this candidate. */
+/** The automatic preview path (EA-2g/h) is unverified on this candidate, and this is the half it lacks. */
 export const TH5_AUTO = {
   status: 'unverified',
-  reason: 'EA-2g/h are not available on this candidate, so the automatic preview path was not exercised.',
+  /** The missing half — not the halves that landed, which are ancestors of their own branches. */
+  missing: 'runtime',
+  reason: 'The Runtime half of EA-2g (astrid-runtime ee3a40ae: the scheduler that enqueues automatic previews) is not the runtime this installation pins, so no runtime here schedules an automatic preview and the path was not exercised.',
+} as const;
+
+/**
+ * What the installed claims would need, half by half, as this session observed them. A landed half is
+ * a half, not the joined proof: the Agent entry (EA-2g) and the App side (EA-2h) are ancestors of
+ * their branches — and not of the builds `public/install-manifest.json` pins — while the Runtime
+ * scheduling they join with is not the runtime this installation carries at all. The automatic path
+ * therefore stays unverified until one manifest carries all three and the demo is re-recorded on it.
+ */
+export const TH5_JOINED_SUPPORT = {
+  agent: {
+    task: 'EA-2g',
+    repository: 'banodoco/astrid-agent',
+    commit: '2327d82a087588e8b166fb390b70a1834d043fd2',
+    subject: '125 EA-2g: expose the preview clip host entry beside the browser clip entry',
+    state: 'half',
+    observation: 'git merge-base --is-ancestor 2327d82a08 release/19/plan-125 → exit 0, so the half is on the branch; the same test against the agent build this installation pins (cc577808, the manifest value above) exits 1, so it is not in the installed build.',
+  },
+  app: {
+    task: 'EA-2h',
+    repository: 'banodoco/astrid-app',
+    commit: 'ab1b0f8910f8a85a3dcc95a8cdadc49fb65566c9',
+    subject: "feat(video-editor): show a clip's preview copy while it re-renders (125 EA-2h)",
+    state: 'half',
+    observation: 'git merge-base --is-ancestor ab1b0f891 <candidate head> → exit 0, so the half is on the branch; the same test against the app build this installation pins (b46360c7, the manifest value above) exits 1.',
+  },
+  runtime: {
+    task: 'EA-2g',
+    repository: 'banodoco/astrid-runtime',
+    commit: 'ee3a40ae',
+    state: 'missing',
+    installed: manifest.runtime.sha,
+    observation: `The installation pins runtime ${manifest.runtime.sha}; the automatic-preview scheduler is pinned at astrid-runtime ee3a40ae (Plan 125's release-branch head), which is not that commit. No Runtime checkout is present where this record was taken, so its ancestry cannot be tested at all here — only that the pin is not the installed runtime.`,
+    needed: 'One manifest whose runtime build carries EA-2g\'s scheduling, with the Agent and App halves in the same build, re-vendored and the demo re-recorded on it; the automatic path can then be recorded instead of marked unverified.',
+  },
+  joined: {
+    status: 'unverified',
+    missingHalf: 'runtime',
+    reason: 'No single build here carries all three halves: the scheduling EA-2g needs is not in the runtime this installation pins, so the automatic preview path is not joined and was not exercised.',
+  },
 } as const;

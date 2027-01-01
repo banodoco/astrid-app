@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/integrations/runtime/generated.ts';
 import type { CanonicalDocument } from '@/integrations/runtime/generated.ts';
+import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
+import { decodeCommitOutcome, TIMELINE_BODY_BYTES } from '@/integrations/runtime/client.ts';
 import { environment, h0, scope } from './__tests__/localSaveSessionEnvironment.ts';
-import { type OutboxRecord } from './commitOutbox.ts';
+import { requestBodyBytes, toOutboxJson, type OutboxRecord } from './commitOutbox.ts';
+import type { LocalSave } from './localSaveSession.ts';
+import { buildIncidentDeletePayload, buildIncidentFlightRequest, buildIncidentScene } from './__fixtures__/incidentRegressionFixture.ts';
 
 // A second, independent edit on top of the canonical head (label only).
 function laterDocument(base: CanonicalDocument, label: string): CanonicalDocument {
@@ -140,5 +144,94 @@ describe('local save permanent rejections', () => {
     await expect(session.flush()).rejects.toThrow('remain unacknowledged');
     expect(session.getState().status).toBe('retry');
     expect(env.send).toHaveBeenCalledTimes(1);
+  });
+  it('refuses the incident 1.90 MB delete where it is created: zero requests, nothing stored', async () => {
+    const env = environment();
+    const session = await env.mount();
+    try {
+      const before = session.getDocument();
+      const incident = buildIncidentDeletePayload(buildIncidentScene()) as {
+        commands: NonNullable<LocalSave['commands']>;
+        steps: [{ patch: NonNullable<CommitRequest['steps']>[number]['patch'] }];
+      };
+      const save: LocalSave = { before, after: before, label: 'Delete the parent clip',
+        commands: incident.commands,
+        steps: [{ id: 'incident-delete-step', label: 'Delete the parent clip', intent: 'Delete the parent clip',
+          tags: [], command_ordinals: [0], patch: incident.steps[0].patch }] };
+      await expect(session.append(save)).rejects.toThrow('too large');
+      expect(env.send).not.toHaveBeenCalled();
+      expect((await env.outboxes.list(scope)).flatMap((row) => row.intents)).toEqual([]);
+      expect(session.getState()).toMatchObject({ status: 'error',
+        error: { kind: 'too_large', code: 'too_large',
+          message: expect.stringContaining(`The limit is ${TIMELINE_BODY_BYTES} bytes.`) } });
+      const details = (session.getState().error as { details?: { size_bytes?: number } }).details;
+      expect(details?.size_bytes).toBeGreaterThan(1_800_000);
+      // One way out: the refusal cannot be sent again, so the saved timeline is what reloads.
+      await expect(session.discharge('keep')).rejects.toThrow('Reload the saved timeline');
+      expect(env.send).not.toHaveBeenCalled();
+      await session.discharge('latest');
+      expect(session.getState().status).toBe('saved');
+    } finally { await session.dispose(); }
+  });
+
+  it('refuses an already-stored oversize flight when it is loaded across a reload, instead of retrying it', async () => {
+    const env = environment();
+    const first = await env.mount();
+    let stored!: OutboxRecord;
+    try {
+      await env.append(first);
+      [stored] = await env.outboxes.list(scope);
+    } finally { await first.dispose(); }
+    // The row an older build left behind: the same intent carrying the incident's 949 KB row twice,
+    // with a stored request that was never settled.
+    const flight: OutboxRecord = { ...stored,
+      intents: [{ ...stored.intents[0],
+        payload: toOutboxJson({ ...stored.intents[0].payload as Record<string, never>,
+          ...buildIncidentDeletePayload(buildIncidentScene()) as Record<string, never> }) }],
+      pending: { intentId: stored.intents[0].id, request: buildIncidentFlightRequest() } };
+    expect(requestBodyBytes(flight.pending!.request.body)).toBeGreaterThan(TIMELINE_BODY_BYTES);
+    await env.putRow(flight);
+    const reopened = await env.mount();
+    try {
+      expect(reopened.getState().recoverableOwners).toContain(flight.ownerId);
+      await reopened.recover(flight.ownerId);
+      expect(env.send).not.toHaveBeenCalled();
+      expect(reopened.getState()).toMatchObject({ status: 'error',
+        error: { kind: 'too_large', message: expect.stringContaining('This change is too large to save.') } });
+      const [settled] = await env.outboxes.list(scope);
+      expect(settled.intents).toHaveLength(1);
+      expect(settled.pending).toMatchObject({ intentId: stored.intents[0].id,
+        outcome: { kind: 'rejected', error: { kind: 'too_large' } } });
+    } finally { await reopened.dispose(); }
+  });
+
+  it('keeps an unknown flight unavailable through its automatic retries, and never refuses it by expiry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const env = environment();
+      const session = await env.mount();
+      try {
+        await env.append(session);
+        // The incident's transport: the request left, its reply never came back.
+        const lost = new TypeError('Failed to fetch');
+        expect(decodeCommitOutcome(lost)).toBe('unavailable');
+        env.send.mockRejectedValue(lost);
+        await expect(session.flush()).rejects.toThrow('remain unacknowledged');
+        expect(session.getState().status).toBe('retry');
+        // Far past every automatic wait: the retries stop and the flight is still unknown.
+        for (let round = 0; round < 12; round += 1) await vi.advanceTimersByTimeAsync(120_000);
+        expect(env.send).toHaveBeenCalledTimes(6);
+        expect(session.getState()).toMatchObject({ status: 'retry',
+          error: { kind: 'unknown', message: 'Failed to fetch' } });
+        const [retained] = await env.outboxes.list(scope);
+        expect(retained.pending!.outcome).toMatchObject({ kind: 'retry' });
+        expect(retained.intents).toHaveLength(1);
+        // Only the person's own resume sends this exact request again, with a fresh budget.
+        env.send.mockResolvedValue(env.accepted(env.pair.after, { revisionId: 'r1', publicationId: 'p1' }));
+        await session.discharge('keep');
+        expect(env.send).toHaveBeenCalledTimes(7);
+        expect(session.getState().status).toBe('saved');
+      } finally { await session.dispose(); }
+    } finally { vi.useRealTimers(); }
   });
 });

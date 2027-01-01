@@ -1,14 +1,16 @@
 import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
-import { classifyRuntimeCommitFailure, decodeCommitOutcome, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
+import { classifyRuntimeCommitFailure, decodeCommitOutcome, publishedTimelineBodyBytes, TIMELINE_BODY_BYTES, timelineBodyTooLargeMessage, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
 import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
 import { documentPatchIntent } from './documentPatchIntent.ts';
 import {
   createCommitOutbox,
+  requestBodyBytes,
   toOutboxJson,
   type ClaimedOutbox,
+  type OutboxHead,
   type OutboxJson,
   type OutboxIntent,
   type OutboxRecord,
@@ -106,12 +108,7 @@ export function isPermanentLocalSaveRejection(state: LocalSaveState | null | und
 
 /** User-facing reason for a permanent rejection; undefined keeps the raw error message. */
 function permanentRejectionMessage(kind: RuntimeCommitFailureKind, error: unknown): string | undefined {
-  if (kind === 'too_large') {
-    const details = error instanceof ApiError ? error.details : undefined;
-    const limit = typeof details?.max_bytes === 'number' ? ` The limit is ${details.max_bytes} bytes.`
-      : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
-    return `This change is too large to save.${limit} Your changes are kept here but have not been saved.`;
-  }
+  if (kind === 'too_large') return timelineBodyTooLargeMessage(publishedTimelineBodyBytes(error));
   if (kind === 'unsupported_route') return 'This version of Astrid does not support this save. Your changes are kept but not saved until Astrid is updated.';
   if (kind === 'rejected_request' || kind === 'refused') return `${errorMessage(error)}. Your changes are kept but not saved.`;
   if (kind === 'validation') return `The Runtime rejected this change as invalid: ${errorMessage(error)}. Your changes are kept here but have not been saved.`;
@@ -165,6 +162,8 @@ export async function createLocalSaveSession(options: Options) {
   let rejectedDisplayReady = false;
   let recoveryError: unknown;
   let writeError: unknown;
+  // A creation refusal the person has not answered yet: it keeps its own bar until they discharge it.
+  let oversizeRefusal: OutboxJson | undefined;
   let state: LocalSaveState = { status: 'saved', recoverableOwners: [] };
   // An unavailable Runtime is retried on its own, doubling the wait up to 30 s; Try again retries at once.
   const RETRY_FIRST_MS = 1000;
@@ -180,7 +179,14 @@ export async function createLocalSaveSession(options: Options) {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
   }
+  // An unknown outcome is bounded: a few automatic attempts, then only the person's explicit resume
+  // (`discharge('keep')`, the editor's Try again) sends this exact request again. An exhausted budget
+  // never turns an unknown flight into a refusal.
+  const UNKNOWN_AUTO_RETRIES = 5;
+  let autoRetries = 0;
   function scheduleRetry() {
+    if (autoRetries >= UNKNOWN_AUTO_RETRIES) return;
+    autoRetries += 1;
     clearRetry();
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
@@ -294,6 +300,32 @@ export async function createLocalSaveSession(options: Options) {
     return true;
   }
 
+  /** The one wire request for a stored intent: original operands, steps and IDs; only the base advances. */
+  function buildRequest(intent: OutboxIntent, head: OutboxHead): { method: string; path: string; body: OutboxJson } {
+    const original = saveOf(intent.payload);
+    const patch = original.documentIntent as Record<string, OutboxJson> | undefined;
+    const commands: CommitRequest['commands'] = original.commands ?? [{ schema_version: 1,
+      op: 'doc.patch', version: '1', select: null, created: patch!.created as string[], args: { changes: patch!.changes } }];
+    const metadata = patch ? { steps: [{ ...patch.step as Record<string, OutboxJson>,
+      command_ordinals: [0], patch: patch.changes }],
+      merge: patch.merge ?? (patch.reads === undefined ? 'atomic' : 'fields'),
+      ...(patch.reads === undefined ? {} : { reads: patch.reads }) }
+      : { steps: original.steps ?? [{ id: intent.id, label: original.label, intent: original.label, tags: [],
+        command_ordinals: commands.map((_, index) => index), patch: [] }], merge: 'fields',
+        ...(original.reads === undefined ? {} : { reads: original.reads }) };
+    const request: CommitRequest = { api_version: 1, project_id: options.scope.projectId, timeline_id: options.scope.timelineId,
+      base_revision_id: head.revisionId, base_publication_id: head.publicationId,
+      commands, source: { via: 'app' } };
+    Object.assign(request, { label: original.label, dry_run: false });
+    if (original.rationale !== undefined) request.rationale = original.rationale;
+    if (original.group_id !== undefined) request.group_id = original.group_id;
+    // Activate only with the normal official full-v2 generated contract.
+    if (supportsFullV2Commit()) Object.assign(request, metadata);
+    return { method: 'POST',
+      path: `/v1/projects/${encodeURIComponent(options.scope.projectId)}/timelines/${encodeURIComponent(options.scope.timelineId)}/commit`,
+      body: toOutboxJson(request) };
+  }
+
   async function pump() {
     if (sending) return sending;
     if (discarding || changingOwner) return;
@@ -334,31 +366,7 @@ export async function createLocalSaveSession(options: Options) {
         if (epoch !== discardEpoch) return;
         publish('saving');
         const acceptedId = record.accepted?.intentId;
-        record = await box.dispatch((intent, head) => {
-          const original = saveOf(intent.payload);
-          const patch = original.documentIntent as Record<string, OutboxJson> | undefined;
-          const commands: CommitRequest['commands'] = original.commands ?? [{ schema_version: 1,
-            op: 'doc.patch', version: '1', select: null, created: patch!.created as string[], args: { changes: patch!.changes } }];
-          // Only the base pair advances. Original operands, reads, step IDs and
-          // allocated entity IDs come directly from the persisted intent.
-          const metadata = patch ? { steps: [{ ...patch.step as Record<string, OutboxJson>,
-            command_ordinals: [0], patch: patch.changes }],
-            merge: patch.merge ?? (patch.reads === undefined ? 'atomic' : 'fields'),
-            ...(patch.reads === undefined ? {} : { reads: patch.reads }) }
-            : { steps: original.steps ?? [{ id: intent.id, label: original.label, intent: original.label, tags: [],
-              command_ordinals: commands.map((_, index) => index), patch: [] }], merge: 'fields',
-              ...(original.reads === undefined ? {} : { reads: original.reads }) };
-          const request: CommitRequest = { api_version: 1, project_id: options.scope.projectId, timeline_id: options.scope.timelineId,
-            base_revision_id: head.revisionId, base_publication_id: head.publicationId,
-            commands, source: { via: 'app' } };
-          Object.assign(request, { label: original.label, dry_run: false });
-          if (original.rationale !== undefined) request.rationale = original.rationale;
-          if (original.group_id !== undefined) request.group_id = original.group_id;
-          if (fullV2) Object.assign(request, metadata);
-          return { method: 'POST',
-            path: `/v1/projects/${encodeURIComponent(options.scope.projectId)}/timelines/${encodeURIComponent(options.scope.timelineId)}/commit`,
-            body: toOutboxJson(request) };
-        }, async (request) => {
+        record = await box.dispatch(buildRequest, async (request) => {
           if (closed) return { kind: 'retry', error: { message: 'Editor closed; exact request retained' } };
           try {
             const result = await options.send(JSON.parse(request.body) as CommitRequest, request.key);
@@ -390,6 +398,7 @@ export async function createLocalSaveSession(options: Options) {
           return;
         }
         retryDelay = RETRY_FIRST_MS;
+        autoRetries = 0;
       }
     })().catch((error) => {
       publish('error', { message: errorMessage(error) });
@@ -470,11 +479,24 @@ export async function createLocalSaveSession(options: Options) {
     if (!retaining) publish('dirty');
     const write = writes.then(async () => {
       if (writeError) throw writeError;
+      if (oversizeRefusal) throw new Error(rejectionMessage(oversizeRefusal));
       record = await box!.read();
       const predecessor = record.intents[record.intents.length - 1]?.id ?? record.accepted?.intentId;
       const authoredBasis = predecessor ? { after: predecessor } : { head: basis.head };
       if (save.documentIntent) {
         save.documentIntent = toOutboxJson({ ...save.documentIntent as Record<string, OutboxJson>, basis: authoredBasis });
+      }
+      // Measured before the record is durable. The intent identity is one fresh uuid — the same 36
+      // characters the outbox stores — and the base is the one this queue is on, so these are the
+      // bytes the record would carry; the outbox re-measures the exact stored request before sending.
+      const built = buildRequest({ id: crypto.randomUUID(), basis: authoredBasis, payload: toOutboxJson(save) }, basis.head);
+      const bytes = requestBodyBytes(JSON.stringify(built.body));
+      if (bytes > TIMELINE_BODY_BYTES) {
+        oversizeRefusal = toOutboxJson({ kind: 'too_large', code: 'too_large',
+          message: timelineBodyTooLargeMessage(TIMELINE_BODY_BYTES),
+          details: { limit_bytes: TIMELINE_BODY_BYTES, size_bytes: bytes } });
+        publish('error', oversizeRefusal);
+        throw new Error(rejectionMessage(oversizeRefusal));
       }
       // No read-back here: it re-transfers the whole record (every queued document) once per edit, and pump reads
       // the record itself before anything is sent.
@@ -482,7 +504,8 @@ export async function createLocalSaveSession(options: Options) {
     });
     writes = write.catch((error) => {
       writeError = error;
-      publish('error', { message: `Local edit could not be persisted: ${errorMessage(error)}` });
+      // A creation refusal published its own bar; keep it until the person discharges it.
+      if (!oversizeRefusal) publish('error', { message: `Local edit could not be persisted: ${errorMessage(error)}` });
     });
     return write;
   }
@@ -539,6 +562,9 @@ export async function createLocalSaveSession(options: Options) {
         await writes;
         assertOpen();
         record = await box!.read();
+        if (oversizeRefusal) {
+          throw new Error('This change is too large to save, so it was never sent. Reload the saved timeline to continue.');
+        }
         if (permanentRejection(record)) {
           throw new Error('This save was permanently rejected. Copy my change out, or explicitly discard and reload.');
         }
@@ -553,6 +579,8 @@ export async function createLocalSaveSession(options: Options) {
           await rebaseOntoLatest();
           publish('dirty');
         }
+        // Try again is the person's own resume of an unknown flight: restart the automatic budget.
+        autoRetries = 0;
         // A transport retry keeps the exact pending request and idempotency key.
         await pump();
         return;
@@ -601,11 +629,13 @@ export async function createLocalSaveSession(options: Options) {
         document = canonicalDocument;
         if (stillCurrent()) prepared.adopt();
         writeError = undefined;
+        oversizeRefusal = undefined;
         recoveryError = undefined;
         rejectedDisplayReady = false;
         replaying = false;
         adoptedAcceptance = undefined;
         retryDelay = RETRY_FIRST_MS;
+        autoRetries = 0;
         state.recoverableOwners = siblings;
         // Future edits belong to a fresh owner. The discarded claim never
         // recreates the old row, even if its former snapshot is retried.

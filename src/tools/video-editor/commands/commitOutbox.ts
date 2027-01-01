@@ -1,4 +1,8 @@
 // Local persistence only. The Runtime adapter owns wire DTOs and response decoding.
+
+// The one Runtime fact this local store reads: the published request ceiling. A body over it can
+// never be accepted, so the outbox refuses it here rather than storing or sending it.
+import { TIMELINE_BODY_BYTES, timelineBodyTooLargeMessage } from '@/integrations/runtime/client.ts';
 export type OutboxJson = null | boolean | number | string | OutboxJson[] | { [key: string]: OutboxJson };
 
 export interface OutboxScope {
@@ -173,6 +177,24 @@ function placementRequest(input: OutboxRequest): OutboxRequest {
 
 function sameRequest(a: OutboxRequest, b: OutboxRequest): boolean {
   return a.method === b.method && a.path === b.path && a.body === b.body && a.key === b.key;
+}
+
+/** Serialized UTF-8 size of a request body: the number the Runtime's published ceiling measures. */
+export function requestBodyBytes(body: string): number {
+  return new TextEncoder().encode(body).length;
+}
+
+/**
+ * The refusal recorded where an over-ceiling request is found. The Runtime refuses such a body as
+ * `too_large`; recording the same refusal here keeps one flight state and one user-visible reason
+ * whether the Runtime answered or the App measured first.
+ */
+function oversizedOutcome(bytes: number): OutboxOutcome {
+  return { kind: 'rejected', error: {
+    kind: 'too_large', code: 'too_large',
+    message: timelineBodyTooLargeMessage(TIMELINE_BODY_BYTES),
+    details: { limit_bytes: TIMELINE_BODY_BYTES, size_bytes: bytes },
+  } };
 }
 
 function placementFor(record: OutboxRecord, id: string): OutboxPlacementContinuation {
@@ -553,9 +575,19 @@ export function createCommitOutbox(options: {
           if (dispatching) throw new Error('Outbox request is already being transmitted');
           dispatching = true;
           try {
-            const pending = await access('readwrite', (record) => {
+            const reservation = await access<{
+              pending: NonNullable<OutboxRecord['pending']>;
+              refused?: OutboxRecord;
+            }>('readwrite', (record) => {
               assertCurrent?.();
               if (record.pending) {
+                const stored = requestBodyBytes(record.pending.request.body);
+                // A flight whose stored bytes exceed the published ceiling is refused here, when it
+                // is loaded, rather than retried however it came to be stored.
+                if (stored > TIMELINE_BODY_BYTES) {
+                  if (record.pending.outcome?.kind !== 'rejected') record.pending.outcome = oversizedOutcome(stored);
+                  return { pending: detached(record.pending), refused: detached(record) };
+                }
                 if (record.pending.outcome?.kind === 'rejected') {
                   const error = record.pending.outcome.error;
                   if (!error || typeof error !== 'object' || Array.isArray(error) || error.kind !== 'authorization'
@@ -569,7 +601,7 @@ export function createCommitOutbox(options: {
                   // body and key); never rebuild or rebase an uncertain save.
                   record.pending.outcome = { kind: 'retry', error };
                 }
-                return detached(record.pending);
+                return { pending: detached(record.pending) };
               }
               const intent = record.intents[0];
               if (!intent) throw new Error('Outbox is empty');
@@ -577,12 +609,20 @@ export function createCommitOutbox(options: {
               const built = detached(build(detached(intent), detached(intent.readyBase)));
               const expectedPath = `/v1/projects/${encodeURIComponent(scope.projectId)}/timelines/${encodeURIComponent(scope.timelineId)}/commit`;
               if (built.method !== 'POST' || built.path !== expectedPath) throw new Error('Noncanonical commit route');
-              record.pending = {
-                intentId: intent.id,
-                request: { method: built.method, path: built.path, body: JSON.stringify(built.body), key: crypto.randomUUID() },
-              };
-              return detached(record.pending);
+              // The exact bytes are measured before the reservation is durable and long before they
+              // are sent: the Runtime refuses a body over its published ceiling whatever the
+              // connection then does, so the App never spends a request discovering it.
+              const request = { method: built.method, path: built.path, body: JSON.stringify(built.body), key: crypto.randomUUID() };
+              const bytes = requestBodyBytes(request.body);
+              record.pending = bytes > TIMELINE_BODY_BYTES
+                ? { intentId: intent.id, request, outcome: oversizedOutcome(bytes) }
+                : { intentId: intent.id, request };
+              return bytes > TIMELINE_BODY_BYTES
+                ? { pending: detached(record.pending), refused: detached(record) }
+                : { pending: detached(record.pending) };
             });
+            if (reservation.refused) return reservation.refused;
+            const pending = reservation.pending;
             // The reservation's transaction has completed before any network callback.
             assertActive();
             assertCurrent?.();

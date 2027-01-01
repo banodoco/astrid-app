@@ -1,9 +1,12 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ApiError } from '@/integrations/runtime/generated.ts';
 import { toOutboxJson, type OutboxRecord } from './commitOutbox.ts';
-import { createLocalSaveSession, type LocalSaveSession } from './localSaveSession.ts';
+import { createLocalSaveSession, type LocalSave, type LocalSaveSession } from './localSaveSession.ts';
+import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import { environment, scope } from './__tests__/localSaveSessionEnvironment.ts';
+import { classifyRuntimeCommitFailure, decodeCommitOutcome, TIMELINE_BODY_BYTES } from '@/integrations/runtime/client.ts';
+import { buildIncidentDeletePayload, buildIncidentScene } from './__fixtures__/incidentRegressionFixture.ts';
 
 // A script gives each authored edit a distinct label and command operand. The
 // Runtime double returns an authoritative document for each accepted request.
@@ -454,4 +457,69 @@ describe('local save scripted model', () => {
     } finally { await session.dispose(); }
   });
 
+  // P63-CC19-CEILING: the incident's 1.90 MB delete is measured before anything durable or on the wire.
+  test('refuses the incident 1.90 MB delete at creation: nothing queued, nothing sent, no false save', async () => {
+    const env = environment();
+    const session = await env.mount();
+    try {
+      const before = session.getDocument();
+      const incident = buildIncidentDeletePayload(buildIncidentScene()) as {
+        commands: NonNullable<LocalSave['commands']>;
+        steps: [{ patch: NonNullable<CommitRequest['steps']>[number]['patch'] }];
+      };
+      await expect(session.append({ before, after: before, label: 'Delete the parent clip',
+        commands: incident.commands,
+        steps: [{ id: 'incident-delete-step', label: 'Delete the parent clip', intent: 'Delete the parent clip',
+          tags: [], command_ordinals: [0], patch: incident.steps[0].patch }] })).rejects.toThrow('too large');
+      expect(env.send).not.toHaveBeenCalled();
+      const [row] = await env.outboxes.list(scope);
+      expect(row.intents).toEqual([]);
+      expect(row.accepted).toBeUndefined();
+      expect(session.getState()).toMatchObject({ status: 'error',
+        error: { kind: 'too_large', details: { limit_bytes: TIMELINE_BODY_BYTES } } });
+      // The one way out is the person's own discard, and nothing was queued behind the refusal.
+      await expect(session.discharge('keep')).rejects.toThrow('Reload the saved timeline');
+      await session.discharge('latest');
+      expect(session.getState().status).toBe('saved');
+      expect(env.send).not.toHaveBeenCalled();
+    } finally { await session.dispose(); }
+  });
+
+  test('reads a published refusal out of a proxy reply, and leaves every other failure unknown', () => {
+    // The Runtime's own ceiling, as CC-21's two hops must carry it through unchanged.
+    expect(decodeCommitOutcome({ http_status: 413, code: 'too_large', message: 'This change is too large to save.',
+      details: { reason: 'too_large', limit_bytes: TIMELINE_BODY_BYTES } })).toBe('refused');
+    expect(classifyRuntimeCommitFailure(new ApiError(413, 'http_error', 'HTTP 413'))).toBe('too_large');
+    // A 413 the transport mangled into a 500 (the incident's EPIPE in the Vite proxy) publishes no
+    // outcome, and a lost reply publishes nothing at all: both stay unavailable, never refused.
+    expect(decodeCommitOutcome(new ApiError(500, 'proxy_error', 'EPIPE'))).toBe('unavailable');
+    expect(decodeCommitOutcome(new TypeError('Failed to fetch'))).toBe('unavailable');
+    expect(classifyRuntimeCommitFailure(new ApiError(500, 'proxy_error', 'EPIPE'))).toBe('unknown');
+  });
+
+  test('bounds an unknown flight\'s automatic retries and resumes it only on the person\'s own resume', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const env = environment();
+      const session = await env.mount();
+      try {
+        const first = await edit(session, 1);
+        const second = await edit(session, 2);
+        env.send.mockRejectedValue(unavailable());
+        await session.flush().catch(() => {});
+        // Twelve virtual hours: the automatic budget is spent and the flight is still unknown.
+        for (let round = 0; round < 12; round += 1) await vi.advanceTimersByTimeAsync(3_600_000);
+        expect(env.send).toHaveBeenCalledTimes(6);
+        expect(session.getState().status).toBe('retry');
+        await assertModel(env, session, [], ['edit-1', 'edit-2']);
+        // Only the person's own resume sends these exact requests again.
+        env.send.mockResolvedValueOnce(env.accepted(first, { revisionId: 'r1', publicationId: 'p1' }))
+          .mockResolvedValueOnce(env.accepted(second, { revisionId: 'r2', publicationId: 'p2' }));
+        await session.discharge('keep');
+        expect(env.send).toHaveBeenCalledTimes(8);
+        expect(session.getState().status).toBe('saved');
+        await assertModel(env, session, ['edit-1', 'edit-2'], []);
+      } finally { await session.dispose(); }
+    } finally { vi.useRealTimers(); }
+  });
 });

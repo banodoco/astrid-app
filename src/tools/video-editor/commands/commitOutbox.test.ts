@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeIndexedDB } from 'fake-indexeddb';
 import {
   createCommitOutbox,
+  requestBodyBytes,
   type ClaimedOutbox,
   type OutboxExclusiveLock,
   type OutboxHead,
@@ -9,6 +10,9 @@ import {
   type OutboxOutcome,
   type OutboxRequest,
 } from './commitOutbox.ts';
+import { TIMELINE_BODY_BYTES } from '@/integrations/runtime/client.ts';
+import { buildIncidentCommitRequest, buildIncidentDeletePayload, buildIncidentOutboxRecord,
+  buildIncidentScene, INCIDENT_FLIGHT_INTENT_ID, INCIDENT_OWNER_ID } from './__fixtures__/incidentRegressionFixture.ts';
 
 const scope = { realmId: 'realm', actorId: 'actor', projectId: 'project', timelineId: 'timeline' };
 const h0 = { revisionId: 'R0', publicationId: 'P0' };
@@ -847,4 +851,88 @@ describe('durable command outbox', () => {
       expect((await box.read()).pending).toBeUndefined();
     });
   });
+
+/** Writes an owner row directly, as an older build left it. */
+function seedRow(factory: IDBFactory, row: { ownerId: string }): Promise<void> {
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  const request = factory.open('astrid.command-outbox', 1);
+  request.addEventListener('upgradeneeded', () => { if (!request.result.objectStoreNames.contains('owners')) request.result.createObjectStore('owners'); });
+  request.addEventListener('error', () => reject(request.error));
+  request.addEventListener('success', () => {
+    const tx = request.result.transaction('owners', 'readwrite');
+    tx.objectStore('owners').put(row, JSON.stringify([scope.realmId, scope.actorId, scope.projectId, scope.timelineId, row.ownerId]));
+    tx.addEventListener('complete', () => { request.result.close(); resolve(); });
+    tx.addEventListener('error', () => reject(tx.error));
+  });
+  return promise;
+}
+
+describe('the Runtime\'s published request ceiling', () => {
+  it('refuses the incident 1.90 MB delete before it is stored or sent: zero requests', async () => {
+    const env = environment();
+    const payload = buildIncidentDeletePayload(buildIncidentScene());
+    const transmit = vi.fn(async () => accepted());
+    const record = await env.open().create(scope, async (box) => {
+      await box.append(payload, { head: h0 });
+      expect(requestBodyBytes(JSON.stringify(payload))).toBeGreaterThan(1_800_000);
+      return box.dispatch(build, transmit);
+    });
+    expect(transmit).not.toHaveBeenCalled();
+    expect(requestBodyBytes(record.pending!.request.body)).toBeGreaterThan(TIMELINE_BODY_BYTES);
+    expect(record.pending!.outcome).toMatchObject({ kind: 'rejected', error: { kind: 'too_large',
+      code: 'too_large', details: { limit_bytes: TIMELINE_BODY_BYTES } } });
+  });
+
+  it('refuses an over-ceiling flight an older build stored, when the record is loaded', async () => {
+    const env = environment();
+    // The stranded unknown flight as the fixture stores it, under this test's scope key.
+    await seedRow(env.factory, { ...buildIncidentOutboxRecord(), scope });
+    const transmit = vi.fn(async () => accepted());
+    const record = await env.open().recover(scope, INCIDENT_OWNER_ID, (box) => box.dispatch(buildIncidentCommitRequest, transmit));
+    expect(transmit).not.toHaveBeenCalled();
+    expect(record.pending).toMatchObject({ intentId: INCIDENT_FLIGHT_INTENT_ID,
+      outcome: { kind: 'rejected', error: { kind: 'too_large' } } });
+    expect(requestBodyBytes(record.pending!.request.body)).toBeGreaterThan(TIMELINE_BODY_BYTES);
+  });
+
+  it('measures UTF-8 bytes: a request exactly at the ceiling is sent, and one byte more is not', async () => {
+    const env = environment();
+    const pad = (count: number) => ({ commands: [{ schema_version: 1, op: 'clip.move', version: '1', args: { pad: 'x'.repeat(count) } }] });
+    const size = (count: number) => requestBodyBytes(JSON.stringify(build({ id: 'probe', basis: { head: h0 }, payload: pad(count) }, h0).body));
+    const exact = TIMELINE_BODY_BYTES - size(0);
+    expect(size(exact)).toBe(TIMELINE_BODY_BYTES);
+    const transmit = vi.fn(async (_request: OutboxRequest) => accepted());
+    await env.open().create(scope, async (box) => {
+      await box.append(pad(exact), { head: h0 });
+      await box.dispatch(build, transmit);
+    });
+    expect(transmit).toHaveBeenCalledTimes(1);
+    expect(requestBodyBytes(transmit.mock.calls[0][0].body)).toBe(TIMELINE_BODY_BYTES);
+    const over = vi.fn(async () => accepted());
+    await env.open().create(scope, async (box) => {
+      await box.append(pad(exact + 1), { head: h0 });
+      const record = await box.dispatch(build, over);
+      expect(record.pending!.outcome).toMatchObject({ kind: 'rejected', error: { kind: 'too_large',
+        details: { size_bytes: TIMELINE_BODY_BYTES + 1 } } });
+    });
+    expect(over).not.toHaveBeenCalled();
+  });
+
+  it('counts a multi-byte body by its UTF-8 bytes, not its string length', async () => {
+    const env = environment();
+    // Two bytes per character in UTF-8, one in UTF-16: the ceiling for this body is 1024 characters.
+    const payload = { commands: [{ op: 'list.remove', before: 'é'.repeat(TIMELINE_BODY_BYTES / 2 + 512) }] };
+    expect(JSON.stringify(build({ id: 'probe', basis: { head: h0 }, payload }, h0).body).length).toBeLessThan(TIMELINE_BODY_BYTES);
+    const transmit = vi.fn(async () => accepted());
+    const record = await env.open().create(scope, async (box) => {
+      await box.append(payload, { head: h0 });
+      return box.dispatch(build, transmit);
+    });
+    expect(transmit).not.toHaveBeenCalled();
+    expect(record.pending!.outcome).toMatchObject({ kind: 'rejected', error: { kind: 'too_large',
+      details: { size_bytes: expect.any(Number) } } });
+    expect((record.pending!.outcome as { error: { details: { size_bytes: number } } }).error.details.size_bytes)
+      .toBeGreaterThan(TIMELINE_BODY_BYTES);
+  });
+});
 });

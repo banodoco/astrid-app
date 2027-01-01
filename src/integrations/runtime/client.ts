@@ -332,6 +332,32 @@ export function isRuntimeConflict(error: unknown): error is ApiError {
   return details.reason === 'stale_head' || (typeof details.expected === 'number' && typeof details.actual === 'number');
 }
 
+/**
+ * The Runtime's published commit-request ceiling: `runtime_protocol/server.py` declares
+ * `TIMELINE_BODY_BYTES = 1024 * 1024` and reports the same number as `limit_bytes` on every
+ * `too_large` refusal. This is the App's only copy of that published value; the command outbox
+ * measures a request against it before storing one, so no other module restates it.
+ */
+export const TIMELINE_BODY_BYTES = 1024 * 1024;
+
+/** The user-facing reason for a body the published ceiling refuses; the outbox and the save session share it. */
+export function timelineBodyTooLargeMessage(limitBytes: number | undefined): string {
+  return `This change is too large to save.${limitBytes === undefined ? '' : ` The limit is ${limitBytes} bytes.`} Your changes are kept here but have not been saved.`;
+}
+
+/** The ceiling the Runtime published in a reply, when the reply carried one. */
+export function publishedTimelineBodyBytes(replyOrError: unknown): number | undefined {
+  const envelope = replyOrError instanceof ApiError
+    ? { details: replyOrError.details }
+    : commitOutcomeRecord(replyOrError);
+  const details = commitOutcomeRecord(envelope?.details);
+  if (!details) return undefined;
+  for (const value of [details.limit_bytes, details.max_bytes, details.limit]) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  }
+  return undefined;
+}
+
 export type RuntimeCommitFailureKind =
   | 'conflict'
   | 'refused'
@@ -349,6 +375,11 @@ export type RuntimeCommitFailureKind =
 /** Classify commit failures from the typed Runtime status/reason fields. */
 export function classifyRuntimeCommitFailure(error: unknown): RuntimeCommitFailureKind {
   if (!(error instanceof ApiError)) return 'unknown';
+  // The Runtime's own publication wins over the transport status: the incident's proxy rewrote a
+  // 413 into an unclassifiable 500, and a body the Runtime already refused by size can never be
+  // accepted, however the connection reported it.
+  if (error.code === 'too_large' || error.details?.reason === 'too_large'
+    || publishedTimelineBodyBytes(error) !== undefined) return 'too_large';
   // These typed refusals leave the exact request retryable, including 409
   // head contention. Keep them in the session's unknown-outcome retry lane.
   if (error.details?.reason === 'head_busy' || error.details?.reason === 'runtime_unavailable') return 'unknown';
@@ -410,6 +441,10 @@ export function decodeCommitOutcome(replyOrError: unknown): CommitOutcome {
     : typeof envelope.status === 'number' ? envelope.status : undefined;
   const code = typeof envelope.code === 'string' ? envelope.code : '';
   const reason = typeof details?.reason === 'string' ? details.reason : '';
+  // A reply that publishes the Runtime's own `too_large` is that refusal whatever status the
+  // transport reported; a transport failure that published nothing stays unknown instead.
+  if (code === 'too_large' || reason === 'too_large'
+    || publishedTimelineBodyBytes(replyOrError) !== undefined) return 'refused';
 
   if (status === 401 || status === 403 || status === 408 || status === 429 || (status !== undefined && status >= 500)
       || COMMIT_TRANSIENT_CODES.has(code) || COMMIT_TRANSIENT_CODES.has(reason)) {

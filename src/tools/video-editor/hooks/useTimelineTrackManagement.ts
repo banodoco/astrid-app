@@ -2,7 +2,8 @@ import type { DataLaneView } from '@/tools/video-editor/data/typed/envelope.ts';
 import type { TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
 import { reorderTimelineRows } from '@/tools/video-editor/lib/timeline-row-layout.ts';
 import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
+import { useUnusedTrackCount } from './useUnusedTrackCount';
 import { arrayMove } from '@dnd-kit/sortable';
 import { addTrack, getTrackIndex } from '@/tools/video-editor/lib/editor-utils.ts';
 import { DEFAULT_VIDEO_TRACKS } from '@/tools/video-editor/lib/defaults.ts';
@@ -919,7 +920,7 @@ export function useTimelineTrackManagement({
       ? structuredClone({ kind: 'track-label' as const, trackId, label: patch.label!, config: current.config, registry: current.registry })
       : undefined;
     applyEdit({ type: 'config', resolvedConfig: nextConfig }, { selectedTrackId: trackId, ...(gestureBasis ? { gestureBasis } : {}) });
-  }, [applyEdit, resolvedConfig]);
+  }, [applyEdit, dataRef, resolvedConfig]);
 
   const handleMoveTrack = useCallback((activeId: string, overId: string, lanes?: readonly DataLaneView[]) => {
     if (editability?.checkTimeline?.().allowed === false || editability?.check({ clipId: '__row-reorder__', sourceTrackId: null, targetTrackId: null }).allowed === false) return;
@@ -974,47 +975,7 @@ export function useTimelineTrackManagement({
     applyEdit({ type: 'config', resolvedConfig: nextConfig }, { selectedTrackId: null, semantic: true });
   }, [applyEdit, protectedTrackIds, resolvedConfig]);
 
-  const unusedTrackCount = useMemo(() => {
-    if (!resolvedConfig) {
-      return 0;
-    }
-
-    const tracksWithClips = new Set(resolvedConfig.clips.map((clip) => clip.track));
-    for (const trackId of protectedTrackIds) tracksWithClips.add(trackId);
-    const defaultTrackIds = new Set(DEFAULT_VIDEO_TRACKS.map((track) => track.id));
-
-    // Count how many tracks would actually be removed (matching handleClearUnusedTracks logic).
-    // We always keep at least one track per kind, even if it's empty.
-    let keptEmptyVisual = false;
-    let keptEmptyAudio = false;
-    let removable = 0;
-
-    for (const track of resolvedConfig.tracks) {
-      if (defaultTrackIds.has(track.id) || tracksWithClips.has(track.id)) {
-        continue;
-      }
-
-      if (track.kind === 'visual' && !keptEmptyVisual) {
-        const hasVisualWithClips = resolvedConfig.tracks.some((t) => t.kind === 'visual' && tracksWithClips.has(t.id));
-        if (!hasVisualWithClips) {
-          keptEmptyVisual = true;
-          continue;
-        }
-      }
-
-      if (track.kind === 'audio' && !keptEmptyAudio) {
-        const hasAudioWithClips = resolvedConfig.tracks.some((t) => t.kind === 'audio' && tracksWithClips.has(t.id));
-        if (!hasAudioWithClips) {
-          keptEmptyAudio = true;
-          continue;
-        }
-      }
-
-      removable++;
-    }
-
-    return removable;
-  }, [protectedTrackIds, resolvedConfig]);
+  const unusedTrackCount = useUnusedTrackCount(resolvedConfig, protectedTrackIds);
 
   const handleClearUnusedTracks = useCallback(() => {
     if (!resolvedConfig || unusedTrackCount === 0) {

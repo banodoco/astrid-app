@@ -22,13 +22,13 @@ import { createInteractionState, type InteractionStateRef } from '@/tools/video-
 import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { ROW_HEIGHT, getTimelineLabelWidth } from '@/tools/video-editor/lib/coordinate-utils.ts';
 import type { UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
-import { useAssetOperations } from '@/tools/video-editor/hooks/useAssetOperations.ts';
-import { useClipEditing } from '@/tools/video-editor/hooks/useClipEditing.ts';
-import { useClipResize } from '@/tools/video-editor/hooks/useClipResize.ts';
+import type { useAssetOperations } from '@/tools/video-editor/hooks/useAssetOperations.ts';
+import type { useClipEditing } from '@/tools/video-editor/hooks/useClipEditing.ts';
+import type { useClipResize } from '@/tools/video-editor/hooks/useClipResize.ts';
 import { useDerivedTimeline } from '@/tools/video-editor/hooks/useDerivedTimeline.ts';
 import { useDragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinator.ts';
 import { useEditorPreferences } from '@/tools/video-editor/hooks/useEditorPreferences.ts';
-import { useExternalDrop } from '@/tools/video-editor/hooks/useExternalDrop.ts';
+import type { useExternalDrop } from '@/tools/video-editor/hooks/useExternalDrop.ts';
 import { useTimelinePlayback } from '@/tools/video-editor/hooks/useTimelinePlayback.ts';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
 import type { useRenderState } from '@/tools/video-editor/hooks/useRenderState.ts';
@@ -64,7 +64,7 @@ import {
 } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
 import { buildTimelineData, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
-import { useTimelineTrackManagement } from '@/tools/video-editor/hooks/useTimelineTrackManagement.ts';
+import type { useTimelineTrackManagement } from '@/tools/video-editor/hooks/useTimelineTrackManagement.ts';
 import { useTimelineOps } from '@/tools/video-editor/hooks/useTimelineOps';
 import type { TimelineHostServiceHooks } from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
 
@@ -760,7 +760,7 @@ export function useTimelineState(
     persistVisualSeamConfig,
     canPersistVisualSeamConfig,
   );
-  const assetOperations = useAssetOperations(
+  const assetOperations = authoring.useAssetOperations(
     runtime.provider,
     runtime.timelineId,
     runtime.userId,
@@ -954,13 +954,13 @@ export function useTimelineState(
     resolveAssetUrl,
   });
 
-  const clipResize = useClipResize({
+  const clipResize = authoring.useClipResize({
     dataRef,
     applyEdit,
     editability: timelineEditability,
   });
 
-  const clipEditing = useClipEditing({
+  const clipEditing = authoring.useClipEditing({
     dataRef,
     resolvedConfig: selection.resolvedConfig,
     selectedClipId: selection.primaryClipId,
@@ -971,7 +971,7 @@ export function useTimelineState(
     applyEdit,
   });
 
-  const externalDrop = useExternalDrop({
+  const externalDrop = authoring.useExternalDrop({
     store,
     dataRef,
     pendingOpsRef,
@@ -1011,7 +1011,7 @@ export function useTimelineState(
   // The tracks the clear-unused count protects arrive with the canonical shots. Until
   // they have, the count would offer tracks that are about to hold shots.
   const shotTracksSettling = areShotsSettling(runtime.shots);
-  const trackManagement = useTimelineTrackManagement({
+  const trackManagement = authoring.useTimelineTrackManagement({
     dataRef,
     resolvedConfig: selection.resolvedConfig,
     selectedClipId: selection.primaryClipId,

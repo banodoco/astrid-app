@@ -2,6 +2,12 @@ import { useCallback, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { timelineQueryKey } from '../hooks/useTimeline';
 import { useVideoEditorRuntime } from '../contexts/VideoEditorRuntimeContext';
+import type { useAssetOperations } from '../hooks/useAssetOperations';
+import type { useClipEditing } from '../hooks/useClipEditing';
+import type { useClipResize } from '../hooks/useClipResize';
+import type { useExternalDrop } from '../hooks/useExternalDrop';
+import type { useTimelineTrackManagement } from '../hooks/useTimelineTrackManagement';
+import { useUnusedTrackCount } from '../hooks/useUnusedTrackCount';
 import { usePollSync } from '../hooks/usePollSync';
 import type { useProjectTranscriptHost } from '../hooks/useProjectTranscriptHost';
 import type { useRenderState } from '../hooks/useRenderState';
@@ -15,6 +21,11 @@ type Render = ReturnType<typeof useRenderState>;
 /** Chosen by the runtime root for its entire lifetime, independently of
  * media upload services. An installed demo can edit without uploading. */
 export interface TimelineAuthoringHooks {
+  useAssetOperations: typeof useAssetOperations;
+  useClipEditing: typeof useClipEditing;
+  useClipResize: typeof useClipResize;
+  useExternalDrop: typeof useExternalDrop;
+  useTimelineTrackManagement: typeof useTimelineTrackManagement;
   useTimelineSave: (...args: Parameters<typeof useTimelineSave>) =>
     Omit<Save, 'registrationOwner' | 'elementTimelineRoutes'> &
     Partial<Pick<Save, 'registrationOwner' | 'elementTimelineRoutes'>>;
@@ -109,7 +120,54 @@ const useReadOnlyTimeline: TimelineAuthoringHooks['useTimelineSave'] = (
   };
 };
 
+// The public timeline still displays track state, but never mounts editing
+// controls or accepts drops. Keep callback identities stable across frames.
 export const PUBLIC_TIMELINE_AUTHORING: TimelineAuthoringHooks = {
+  useAssetOperations: () => ({
+    uploadAsset: unavailable,
+    prepareAssetUpload: unavailable,
+    registerAsset: unavailable,
+    invalidateAssetRegistry: noopAsync,
+  }),
+  useClipEditing: () => ({
+    onOverlayChange: noop,
+    handleUpdateClips: noop,
+    handleUpdateClipsDeep: noop,
+    handleDeleteClips: noop,
+    handleDeleteClip: noop,
+    handleSelectedClipChange: noop,
+    handleResetClipPosition: noop,
+    handleResetClipsPosition: noop,
+    handleSplitSelectedClip: noop,
+    handleSplitClipAtTime: noop,
+    handleSplitClipsAtPlayhead: noop,
+    handleToggleMuteClips: noop,
+    handleToggleMute: noop,
+    handleDetachAudioClip: noop,
+  }),
+  useClipResize: () => ({
+    onActionResizeStart: noop,
+    onClipEdgeResizeEnd: noop,
+  }),
+  useExternalDrop: () => useMemo(() => ({
+    onTimelineDragOver: noop,
+    onTimelineDragLeave: noop,
+    onTimelineDrop: noopAsync,
+    parkedDrops: [],
+  }), []),
+  useTimelineTrackManagement: ({ resolvedConfig, protectedTrackIds }) => ({
+    unusedTrackCount: useUnusedTrackCount(resolvedConfig, protectedTrackIds),
+    handleAddTrack: noop,
+    handleTrackPopoverChange: noop,
+    handleMoveTrack: noop,
+    handleRemoveTrack: noop,
+    handleClearUnusedTracks: noop,
+    applyResolvedClipMove: noop,
+    moveClipToRow: noop,
+    createTrackAndMoveClip: noop,
+    moveSelectedClipToTrack: noop,
+    moveSelectedClipsToTrack: noop,
+  }),
   useTimelineSave: useReadOnlyTimeline,
   useProjectTranscriptHost: () => undefined,
   // This is the export queue. The preview still renders through the player.

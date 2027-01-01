@@ -43,6 +43,22 @@ test('the first hero layout has its opening fonts before the editor loads', asyn
   if ('Bosch Intro' in fonts) expect(fonts['Bosch Intro']).toBe('loaded');
 });
 
+test('a stalled hosted headline font cannot block the Home controls', async ({ page }) => {
+  await page.addInitScript(() => {
+    const load = document.fonts.load.bind(document.fonts);
+    document.fonts.load = (font, text) => {
+      if (!font.includes('Bosch Intro')) return load(font, text);
+      document.documentElement.dataset.headlinePending = 'true';
+      return new Promise<FontFace[]>(() => {});
+    };
+  });
+  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('html')).toHaveAttribute('data-headline-pending', 'true');
+  await expect(page.locator('.astrid-hero-subtitle')).toBeVisible();
+  await page.locator('.astrid-audience-switch').getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', 'agent');
+});
+
 test('the hero ignores retired comparison links and keeps the selected presentation', async ({ page }) => {
   await open(page, '/home?experience=app&hero=experiments&mix=&type=compare');
   await page.keyboard.press('h');

@@ -5,6 +5,24 @@ import { VISION_PATH } from '@/pages/Home/publicAstridLinks';
 import { chapterIds } from '@/pages/Home/journey/journeyMotion';
 import '@/index.css';
 
+// Keep the initial layout stable when the intro faces are available. An
+// optional hosted face must not hold the entire site on a stalled connection.
+async function waitForIntroFonts() {
+  let deadline: number | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled([
+        document.fonts.load('60px "Bosch Intro"'),
+        document.fonts.load('18px "Inter Intro"'),
+        document.fonts.load('13px "Departure Mono Cue"'),
+      ]),
+      new Promise<void>(resolve => { deadline = window.setTimeout(resolve, 600); }),
+    ]);
+  } finally {
+    window.clearTimeout(deadline);
+  }
+}
+
 export async function renderPublicEntry(rootElement: HTMLElement): Promise<void> {
   followIntoInstalledApp();
   // A chapter link stays in the URL after free scrolling. On reload it
@@ -23,14 +41,8 @@ export async function renderPublicEntry(rootElement: HTMLElement): Promise<void>
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
-  // Decode only the inline faces before the first layout. Bosch Intro
-  // is supplied by the hosted theme. With no theme it matches no faces.
-  if (location.pathname !== VISION_PATH && document.fonts?.load) {
-    await Promise.allSettled([
-      document.fonts.load('60px "Bosch Intro"'),
-      document.fonts.load('18px "Inter Intro"'),
-      document.fonts.load('13px "Departure Mono Cue"'),
-    ]);
+  if (location.pathname !== VISION_PATH && typeof document.fonts?.load === 'function') {
+    await waitForIntroFonts();
   }
   createRoot(rootElement).render(<PublicAstridSite />);
 }

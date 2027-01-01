@@ -603,6 +603,14 @@
   height: auto;
   pointer-events: none;
 }
+@keyframes astrid-film-buffering {
+  to { rotate: 1turn; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-astrid-mink-circle][data-spin] {
+    animation: astrid-film-buffering 3s steps(60) infinite;
+  }
+}
 /* The preview has already painted. Safari may wait for Play before
    its native video advances past metadata. Retire the loader now. */
 .astrid-editor-stage[data-revealed='true']

@@ -921,29 +921,33 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               onChunkFailure={onEditorChunkFailure}
               fallback={openingFrame}
             >
-              <Suspense fallback={openingFrame}>
-                <LazyPublicAstridMountedEditor
-                  audience={state.audience}
-                  timelineRowHeight={timelineRowHeight}
-                  filmLoader={filmLoader}
-                  attempt={editorAttempt}
-                  active={visualActive}
-                  transportOutlet={transportOutlet}
-                  onTransportOutletChange={setTransportOutlet}
-                  playerRef={playerRef}
-                  inspectorRef={inspectorRef}
-                  timelineRef={timelineRef}
-                  chatRef={chatRef}
-                  transportRef={transportRef}
-                  onConversationReady={onConversationReady}
-                  onInspectorReady={onEditorInspectorReady}
-                  onTimelineReady={onEditorTimelineReady}
-                  onOpenVerifiedResult={openVerifiedResult}
-                  preloadConversation={editorRevealed}
-                  conversationActive={visualActive && atHero && agentView && editorRevealed}
-                />
-                <EditorChunkReady attempt={editorAttempt} active={visualActive} onReady={onEditorChunkReady} />
-              </Suspense>
+              {/* A late import while reading Vision must not mount the video
+                  decoder. Once mounted, keep the same editor across visits. */}
+              {visualActive || readiness.moduleReady ? (
+                <Suspense fallback={openingFrame}>
+                  <LazyPublicAstridMountedEditor
+                    audience={state.audience}
+                    timelineRowHeight={timelineRowHeight}
+                    filmLoader={filmLoader}
+                    attempt={editorAttempt}
+                    active={visualActive}
+                    transportOutlet={transportOutlet}
+                    onTransportOutletChange={setTransportOutlet}
+                    playerRef={playerRef}
+                    inspectorRef={inspectorRef}
+                    timelineRef={timelineRef}
+                    chatRef={chatRef}
+                    transportRef={transportRef}
+                    onConversationReady={onConversationReady}
+                    onInspectorReady={onEditorInspectorReady}
+                    onTimelineReady={onEditorTimelineReady}
+                    onOpenVerifiedResult={openVerifiedResult}
+                    preloadConversation={editorRevealed}
+                    conversationActive={visualActive && atHero && agentView && editorRevealed}
+                  />
+                  <EditorChunkReady attempt={editorAttempt} active={visualActive} onReady={onEditorChunkReady} />
+                </Suspense>
+              ) : openingFrame}
             </EditorChunkBoundary>
 
             {(editorLoadStatus === 'loading' || editorLoadStatus === 'failed') && (

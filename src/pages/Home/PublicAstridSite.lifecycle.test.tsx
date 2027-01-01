@@ -7,6 +7,7 @@ import { PublicAstridSite } from './PublicAstridSite';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 
 const previewLoad = vi.hoisted(() => ({ decoded: true, controls: true }));
+const editorLoad = vi.hoisted(() => ({ pending: null as Promise<void> | null }));
 const conversationLoad = vi.hoisted(() => ({ defer: false, ready: null as null | (() => void) }));
 
 vi.mock('./PublicAstridSky.tsx', async (original) => ({
@@ -15,7 +16,10 @@ vi.mock('./PublicAstridSky.tsx', async (original) => ({
 }));
 vi.mock('./publicAstridExampleSelection.ts', async (original) => ({
   ...await original<typeof import('./publicAstridExampleSelection')>(),
-  loadActivePublicAstridExample: async () => ({}),
+  loadActivePublicAstridExample: async () => {
+    if (editorLoad.pending) await editorLoad.pending;
+    return {};
+  },
 }));
 vi.mock('./PublicAstridMountedEditor.tsx', async () => {
   const React = await import('react');
@@ -161,6 +165,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  editorLoad.pending = null;
   previewLoad.decoded = true;
   previewLoad.controls = true;
   conversationLoad.defer = false;
@@ -175,6 +180,25 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
+  it('defers a late editor mount in a hidden tab and keeps it mounted after returning', async () => {
+    let finish!: () => void;
+    editorLoad.pending = new Promise<void>(resolve => { finish = resolve; });
+    render(<PublicAstridSite />);
+    expect(screen.queryByTestId('editor')).toBeNull();
+    changeVisibility(true);
+    await act(async () => { finish(); await editorLoad.pending; });
+    expect(screen.queryByTestId('editor')).toBeNull();
+    changeVisibility(false);
+    await vi.waitFor(async () => {
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByTestId('editor')).toHaveAttribute('data-active', 'true');
+    });
+    const mounted = screen.getByTestId('editor');
+    changeVisibility(true);
+    expect(screen.getByTestId('editor')).toBe(mounted);
+    expect(mounted).toHaveAttribute('data-active', 'false');
+  });
+
   it('shows the homepage without holding startup for the poster or video', async () => {
     const BrowserImage = window.Image;
     vi.stubGlobal('Image', function Image() {

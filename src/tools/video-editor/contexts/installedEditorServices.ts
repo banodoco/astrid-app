@@ -21,6 +21,7 @@ export { createClipTypeRegistrationService } from '../runtime/clipTypeRegistrati
 export { createCommandRegistry } from '../runtime/commandRegistry';
 export { createDataKindRegistrationService } from '../runtime/dataKindRegistrationService';
 export { createEffectRegistrationService } from '../runtime/effectRegistrationService';
+export { normalizeExtensionRuntime } from '../runtime/extensionSurface';
 export { createExtensionContext } from '../runtime/extensionContextFactory';
 export { createExtensionUiService } from '../runtime/extensionRenderSurface';
 export { createLiveDataRegistry } from '../runtime/liveDataRegistry';

@@ -62,12 +62,12 @@ import { PUBLIC_TIMELINE_SERVICE_HOOKS, type TimelineHostServiceHooks } from '@/
 import type { UseTimelineStateResult } from '@/tools/video-editor/hooks/useTimelineState.types.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { useVideoEditorRuntime, VideoEditorRuntimeProvider } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import {
-  normalizeExtensionRuntime,
-  type ExtensionRuntime,
-  type PackageStateInventoryEntry,
-  type VideoEditorExtensionRuntimeConfig,
+import type {
+  ExtensionRuntime,
+  PackageStateInventoryEntry,
+  VideoEditorExtensionRuntimeConfig,
 } from '@/tools/video-editor/runtime/extensionSurface.ts';
+import { EMPTY_EXTENSION_RUNTIME } from '../runtime/extensionView';
 import {
   createExtensionDiagnosticsService,
   createExtensionLifecycleHost,
@@ -312,11 +312,10 @@ export function useEditorRuntimeAssembly({
 
   // ---- extension normalization ---------------------------------------------
   const extensionRuntime = useMemo<ExtensionRuntime>(
-    () => normalizeExtensionRuntime(
-      enableMutationServices ? extensions ?? [] : [],
-      enableMutationServices ? packageStateEntries : undefined,
-    ),
-    [enableMutationServices, extensions, packageStateEntries],
+    () => installed && enableMutationServices
+      ? installed.normalizeExtensionRuntime(extensions ?? [], packageStateEntries)
+      : EMPTY_EXTENSION_RUNTIME,
+    [installed, enableMutationServices, extensions, packageStateEntries],
   );
 
   // ---- live data registry (one per provider mount; embed host only) ----

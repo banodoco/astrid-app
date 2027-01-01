@@ -11,7 +11,7 @@ import {
   getInspectorContributions,
   findContributionOwnerId,
   type InspectorSelectionSnapshot,
-} from '@/tools/video-editor/runtime/extensionSurface.ts';
+} from '@/tools/video-editor/runtime/extensionView.ts';
 import {
   HostContributionErrorBoundary,
   type ContributionErrorInfo,

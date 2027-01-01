@@ -66,9 +66,9 @@ vi.mock('@/tools/video-editor/shaders/registry/ShaderEffectRegistryContext.tsx',
 }));
 
 // Mock getInspectorContributions so the test controls what sections appear
-vi.mock('@/tools/video-editor/runtime/extensionSurface', async () => {
-  const actual = await vi.importActual<typeof import('@/tools/video-editor/runtime/extensionSurface')>(
-    '@/tools/video-editor/runtime/extensionSurface',
+vi.mock('@/tools/video-editor/runtime/extensionView', async () => {
+  const actual = await vi.importActual<typeof import('@/tools/video-editor/runtime/extensionView')>(
+    '@/tools/video-editor/runtime/extensionView',
   );
   return {
     ...actual,

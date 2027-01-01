@@ -13,7 +13,7 @@ import type {
   VideoEditorRenderContext,
   VideoEditorRuntimeSlices,
 } from '@/tools/video-editor/runtime/extensionSurface.ts';
-import { resolveVideoEditorPanelRegistry } from '@/tools/video-editor/runtime/extensionSurface.ts';
+import { resolveVideoEditorPanelRegistry } from './extensionView.ts';
 
 export function buildVideoEditorRenderContext(
   runtime: ReturnType<typeof useVideoEditorRuntime>,

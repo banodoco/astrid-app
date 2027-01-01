@@ -23,6 +23,7 @@ vi.mock('@/shared/contexts/AgentChatContext.tsx', async importOriginal => ({
 }));
 
 let realStoreSelectionTest = false;
+const inspectPlayback = vi.fn((select: (playback: { currentTime: number }) => unknown) => select({ currentTime: 0 }));
 const useTimelineEditorDataMock = vi.fn();
 const useTimelineEditorOpsMock = vi.fn();
 const handleAddTrackMock = vi.fn();
@@ -47,6 +48,7 @@ vi.mock('@/tools/video-editor/hooks/timelineStore', async (importOriginal) => {
     useTimelineStoreApiSafe: () => realStoreSelectionTest ? actual.useTimelineStoreApiSafe() : null,
     useTimelineEditorOps: () => realStoreSelectionTest ? actual.useTimelineEditorOps() : useTimelineEditorOpsMock(),
     useTimelinePlaybackContext: () => ({ currentTime: 0 }),
+    useTimelinePlaybackSelector: (select: (playback: { currentTime: number }) => unknown) => inspectPlayback(select),
     useTimelineChromeContext: () => ({ handleAddTrack: handleAddTrackMock }),
   };
 });
@@ -63,6 +65,7 @@ vi.mock('@/tools/video-editor/runtime/useVideoEditorRenderContext', () => ({
 
 vi.mock('@/tools/video-editor/shaders/registry/ShaderEffectRegistryContext.tsx', () => ({
   useShaderEffectRegistrySnapshot: () => useShaderEffectRegistrySnapshotMock(),
+  useOptionalShaderEffectRegistryContext: () => null,
 }));
 
 // Mock getInspectorContributions so the test controls what sections appear
@@ -459,10 +462,30 @@ describe('PropertiesPanel registry surfaces', () => {
     expect(editorOps.setInspectorTarget).toHaveBeenCalledWith({ kind: 'clip', clipId: 'clip-1' });
   });
 
+  it.each([false, true])('does not subscribe a read-only media inspector to the playback clock (compact %s)', compactReadOnly => {
+    const data = createBaseEditorData();
+    useTimelineEditorDataMock.mockReturnValue({
+      ...data, selectedClip: { ...data.selectedClip, clipType: 'media' },
+    });
+    useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      timelineEditability: { checkTimeline: () => ({ allowed: false }) },
+    });
+    try {
+      inspectPlayback.mockClear();
+      render(<PropertiesPanelBody hostObservations={{staleAssetKeys: new Set(), dismissedAssetKeys: new Set()} as never} effectResources={{entrance: [], exit: [], continuous: [], effects: []} as never} compactReadOnly={compactReadOnly} />);
+      expect(inspectPlayback).toHaveBeenCalled();
+      const select = inspectPlayback.mock.calls[0][0];
+      expect(select({ currentTime: 17 })).toBe(select({ currentTime: 1 }));
+    } finally {
+      useOptionalVideoEditorRuntimeMock.mockReturnValue(null);
+    }
+  });
+
   it('keeps the public editor Inspector selected when its Extensions surface is unavailable', () => {
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
       timelineEditability: { checkTimeline: () => ({ allowed: false }) },
     });
+    inspectPlayback.mockClear();
     const BodyInspector = () => <div data-testid="mock-public-editor-inspector" />;
     const hostObservations = {
       staleAssetKeys: new Set<string>(),
@@ -486,6 +509,7 @@ describe('PropertiesPanel registry surfaces', () => {
     expect(screen.queryByRole('tab', { name: 'Extensions' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Inspector' })).toBeInTheDocument();
     expect(screen.getByTestId('mock-public-editor-inspector')).toBeInTheDocument();
+    expect(inspectPlayback.mock.calls[0][0]({ currentTime: 17 })).toBe(17);
     expect(screen.queryByTestId('timeline-outline-panel')).not.toBeInTheDocument();
   });
 

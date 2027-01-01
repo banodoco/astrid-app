@@ -21,6 +21,7 @@ interface TimelineRulerAndGridProps {
   onClearUnusedTracks?: () => void;
   /** See `TimeRulerProps.compactLabels`. */
   compactLabels?: boolean;
+  renderAllTicks?: boolean;
   gutterAction?: ReactNode;
 }
 
@@ -52,6 +53,7 @@ export function TimelineRulerAndGrid({
   unusedTrackCount,
   onClearUnusedTracks,
   compactLabels,
+  renderAllTicks,
   gutterAction,
 }: TimelineRulerAndGridProps) {
   const canClearUnused = (unusedTrackCount ?? 0) > 0 && onClearUnusedTracks;
@@ -69,6 +71,7 @@ export function TimelineRulerAndGrid({
       setGestureOwner={setGestureOwner}
       setInputModalityFromPointerType={setInputModalityFromPointerType}
       compactLabels={compactLabels}
+      renderAllTicks={renderAllTicks}
       gutterActions={gutterAction || canClearUnused ? (
         <>
           {gutterAction}

@@ -156,6 +156,7 @@ export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, 
       rowHeight={rowHeight}
       readOnlyTrackHeights={trackHeights}
       gestureZoom={false}
+      observeViewportBeforePaint
     />
   );
 });

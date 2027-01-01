@@ -265,6 +265,8 @@ export interface TimelineEditorCoreProps {
 export interface TimelineEditorCoreBodyProps extends TimelineEditorCoreProps {
   hostObservations: TimelineCoreHostObservations;
   VariantPicker?: EditorVariantPicker;
+  /** Short read-only embeds can paint their complete ruler without a synchronous viewport read. */
+  observeViewportBeforePaint?: boolean;
 }
 
 function TimelineEditorCoreComponent({
@@ -305,6 +307,7 @@ function TimelineEditorCoreComponent({
   rowHeight = ROW_HEIGHT,
   readOnlyTrackHeights,
   gestureZoom = true,
+  observeViewportBeforePaint,
 }: TimelineEditorCoreBodyProps) {
   useRenderDiagnostic('TimelineEditorCore');
   const readOnly = useOptionalVideoEditorRuntime()?.timelineEditability?.checkTimeline?.().allowed === false;
@@ -936,6 +939,7 @@ function TimelineEditorCoreComponent({
           maxScaleCount={timelineExtent.scaleCount}
           selectedTrackId={selectedTrackId}
           readOnly={readOnly}
+          observeViewportBeforePaint={observeViewportBeforePaint}
           getActionRender={getActionRender}
           shouldStackOverlappingActions={shouldStackOverlappingActions}
           onOpenExtensionManager={onOpenExtensionManager}

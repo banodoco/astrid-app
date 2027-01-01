@@ -7,6 +7,7 @@ import { RenderedClipSequence } from '../compositions/VisualClip';
 
 // Public entry points must initialize on their own. Installed services can
 // still be loaded later by an installed provider or an explicit export.
+vi.mock('@/integrations/runtime/client', () => { throw new Error('Preview loaded the Runtime client'); });
 vi.mock('./installedEditorServices', () => { throw new Error('Preview loaded installed authoring services'); });
 vi.mock('../runtime/processes/ProcessManager', () => { throw new Error('Preview loaded process management'); });
 vi.mock('../runtime/liveDataRegistry', () => { throw new Error('Preview loaded live data services'); });

@@ -1,5 +1,5 @@
 import { getEffectiveClipVolume } from '@/tools/video-editor/lib/clip-volume.ts';
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
 import { AbsoluteFill, Sequence, Video, useCurrentFrame, useDelayRender, useRemotionEnvironment, useVideoConfig } from 'remotion';
 import { ReadinessImage } from '@astrid/packs/rendering/shared/readiness-image';
 import { ReadinessVideo } from './ReadinessVideo.tsx';
@@ -37,11 +37,10 @@ import {
   clipCopyFailure,
   clipCopyPlayback,
   clipCopyRequestKey,
-  createClipCopyClient,
   type ClipCopyClient,
   type ClipCopyResult,
   type ClipCopySelection,
-} from '../lib/clipCopyClient.ts';
+} from '../lib/clipCopyPreview.ts';
 
 export const ClipCopyClientContext = createContext<ClipCopyClient | null>(null);
 
@@ -63,7 +62,7 @@ export const RenderedClipSequence: FC<{
   enabled: boolean;
 }> = ({ clip, fps, selection, timeline = null, enabled }) => {
   const suppliedClient = useContext(ClipCopyClientContext);
-  const client = useMemo(() => suppliedClient ?? createClipCopyClient(), [suppliedClient]);
+  const defaultClient = useRef<ClipCopyClient | null>(null);
   const environment = useRemotionEnvironment();
   const selectionKey = selection ? JSON.stringify(selection) : '';
   const allowed = enabled && !!selectionKey && !environment.isRendering && !environment.isClientSideRendering;
@@ -101,7 +100,16 @@ export const RenderedClipSequence: FC<{
       busy = true;
       setView({ selectionKey, result: previous, busy: true, rendering: operation.kind === 'render', error: null, retrySameRequest: false });
       try {
-        const result = await client[operation.kind](selected, operation.key, requestController.signal);
+        // Only a saved clip can request a copy. Ordinary footage and the
+        // read-only editor never need the installed Runtime API client.
+        let requestClient = suppliedClient ?? defaultClient.current;
+        if (!requestClient) {
+          const { createClipCopyClient } = await import('../lib/clipCopyClient.ts');
+          if (!active || requestController.signal.aborted) return;
+          requestClient = createClipCopyClient();
+          defaultClient.current = requestClient;
+        }
+        const result = await requestClient[operation.kind](selected, operation.key, requestController.signal);
         if (!active || requestController.signal.aborted) return;
         const failure = clipCopyFailure(result);
         // A failed newer attempt must not erase the last usable copy.
@@ -128,13 +136,14 @@ export const RenderedClipSequence: FC<{
     };
     void run();
     return () => { active = false; controller?.abort(); clearTimeout(timer); action.current = null; };
-  }, [client, selectionKey, allowed, scope]);
+  }, [suppliedClient, selectionKey, allowed, scope]);
 
   // Never paint another project's, timeline's or clip's response during the effect turn; the same
   // clip's last verified copy stays, marked out of date, while a new revision is checked.
   const current = view.selectionKey === selectionKey ? view : empty();
   const copy = allowed ? current.result?.copy : null;
-  const hasCopy = !!copy && !mediaFailed;
+  const client = suppliedClient ?? defaultClient.current;
+  const hasCopy = !!copy && !!client && !mediaFailed;
   // The Release 19 ruling locks the proxy format per browser: VP9-alpha WebM where CR-5 proved
   // the decoder, HEVC-alpha MOV in Safari where EA-3b proved it, and CR-5's middle still for
   // every copy that declares neither locked format or meets a browser it was not proved in.

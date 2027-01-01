@@ -56,7 +56,7 @@ function client(initial = result()) {
     objectUrl: (id: string) => `/objects/${id}`,
   };
 }
-function tree(fake: ClipCopyClient, timeline = config(), elementHost = host(), runtimeOverrides = {}) {
+function tree(fake: ClipCopyClient | null, timeline = config(), elementHost = host(), runtimeOverrides = {}) {
   const runtime = { project: { projectId: 'project' }, shots: {}, provider: { persistenceEnabled: true }, timelineId: 'timeline',
     astridElementHost: elementHost, ...runtimeOverrides } as VideoEditorRuntimeContextValue;
   return <VideoEditorRuntimeContext.Provider value={runtime}><ClipCopyClientContext.Provider value={fake}>
@@ -67,6 +67,22 @@ beforeEach(() => { state.frame = 0; state.exporting = false; state.records = [];
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('CR-5 per-clip preview dispatch and states', () => {
+  it('loads one default client for eligible saved copies and cancels abandoned loads', async () => {
+    const fake = client();
+    const factory = vi.spyOn(await import('../lib/clipCopyClient.ts'), 'createClipCopyClient').mockReturnValue(fake);
+    const view = render(tree(null, config(), host('supported')));
+    expect(factory).not.toHaveBeenCalled();
+    view.rerender(tree(null));
+    view.rerender(tree(null, config(), host('supported')));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(factory).not.toHaveBeenCalled();
+    view.rerender(tree(null));
+    expect(await screen.findByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy.webm');
+    view.rerender(tree(null, config('revision-2')));
+    await waitFor(() => expect(fake.lookup).toHaveBeenCalledTimes(2));
+    expect(factory).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a live element live without asking for a rendered copy', () => {
     const fake = client(); render(tree(fake, config(), host('supported')));
     expect(screen.getByTestId('live-element')).toBeInTheDocument();

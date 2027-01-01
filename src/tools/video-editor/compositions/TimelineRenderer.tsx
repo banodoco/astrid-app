@@ -25,7 +25,7 @@ import { wrapWithClipEffects } from '@/tools/video-editor/effects/index.tsx';
 import { useOptionalEffectRegistryContext } from '@/tools/video-editor/effects/registry/index.ts';
 import { AudioReactiveColourSequence } from '@/tools/video-editor/compositions/AudioReactiveColour.tsx';
 import { RenderedClipSequence, VisualClip, VisualClipSequence } from '@/tools/video-editor/compositions/VisualClip.tsx';
-import { clipCopySelection } from '@/tools/video-editor/lib/clipCopyClient.ts';
+import { clipCopySelection } from '@/tools/video-editor/lib/clipCopyPreview.ts';
 import { ClipTransition, clipSequenceTiming } from '@/tools/video-editor/compositions/ClipTransition.tsx';
 import { UnknownClipPlaceholderSequence } from '@/tools/video-editor/compositions/UnknownClipPlaceholder.tsx';
 import { resolveTimelineRenderTheme } from '@/tools/video-editor/compositions/installed-themes.ts';

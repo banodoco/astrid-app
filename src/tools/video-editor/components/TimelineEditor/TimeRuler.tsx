@@ -142,12 +142,18 @@ export function TimeRuler({
   }, [contentWidth, minorStepWidth, safeSplitCount, startLeft, visibleRange.firstMinorIndex, visibleRange.lastMinorIndex]);
 
   const clientXToTime = (clientX: number): number => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) {
+    const ruler = containerRef.current;
+    if (!ruler) {
       return 0;
     }
 
-    const relativeX = clientX - rect.left + scrollLeft;
+    // The host can scale the editor. Convert the pointer to layout pixels
+    // before adding the scroll offset. offsetWidth rounds to the nearest pixel.
+    const rect = ruler.getBoundingClientRect();
+    const width = ruler.offsetWidth;
+    const toLayout = width > 0 && rect.width > 0 && Math.abs(width - rect.width) > 0.5
+      ? width / rect.width : 1;
+    const relativeX = (clientX - rect.left) * toLayout + scrollLeft;
     return clamp(pixelToTime(relativeX), 0, maxTime);
   };
 

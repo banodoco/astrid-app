@@ -1,3 +1,28 @@
+/* These public-page faces follow the full Inter declarations in index.css.
+   The same glyphs and metrics cover the opening copy. Any other character
+   in the live feed can still use the original face for that weight. */
+@font-face {
+  font-family: Inter;
+  src: url('./hero-fonts/Inter-Regular-Public.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
+}
+@font-face {
+  font-family: Inter;
+  src: url('./hero-fonts/Inter-Medium-Public.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
+}
+@font-face {
+  font-family: Inter;
+  src: url('./hero-fonts/Inter-Bold-Public.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
+}
+
 /* The pixel sky sits behind the whole landing grid and never takes input. Its three layers are drawn a
    little larger than the window so their parallax shift never reveals an edge. */
 .astrid-sky {
@@ -99,6 +124,12 @@
   font-family: "Departure Mono";
   src: url("/fonts/departure-mono/DepartureMono-Regular.woff2") format("woff2");
   font-display: swap;
+}
+@font-face {
+  font-family: "Departure Mono";
+  src: url("./hero-fonts/DepartureMono-Cue.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
 }
 .astrid-public-site[data-pixel-mono] .astrid-install-command code {
   font-family: "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace;

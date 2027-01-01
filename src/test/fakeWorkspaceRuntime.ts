@@ -1,4 +1,7 @@
 import type { RequestBody, Transport } from '@/integrations/runtime/generated.ts';
+import type { EditCommand } from '@/integrations/runtime/timeline-commit-types.ts';
+import { authoringBundleFromDocument } from '@/tools/video-editor/commands/authoringBundle.ts';
+import { executeClipMove } from '@/tools/video-editor/commands/clipMoveCapture.ts';
 import { RUNTIME_CLIENT_SCOPES } from '@/integrations/runtime/client.ts';
 import {
   RUNTIME_SCHEMA_DIGEST,
@@ -94,6 +97,88 @@ export function withoutExpectedAuthority(path: string): string {
   return params.length ? `${path.slice(0, separator)}?${params.join('&')}` : path.slice(0, separator);
 }
 
+/**
+ * A command this fixture's writer cannot execute faithfully. The commit route answers it with the
+ * Runtime's own typed refusal, never with a 2xx for a change the fixture did not actually make.
+ */
+export class FixtureWriteRefusal extends Error {}
+
+/** Walk a Runtime token path (`id:<value>` selects the row carrying that id) into a payload. */
+function atTokenPath(root: unknown, path: readonly string[]): unknown {
+  let current = root;
+  for (const segment of path) {
+    if (Array.isArray(current)) {
+      const wanted = segment.startsWith('id:') ? segment.slice('id:'.length) : segment;
+      current = current.find((row) => row !== null && typeof row === 'object' && (row as Record<string, unknown>).id === wanted);
+    } else if (current !== null && typeof current === 'object') {
+      current = (current as Record<string, unknown>)[segment];
+    } else return undefined;
+  }
+  return current;
+}
+
+/** The index of the list row an id names, or -1 when the list holds no such row. */
+const rowIndex = (list: readonly unknown[], id: unknown) => list.findIndex((row) =>
+  row !== null && typeof row === 'object' && (row as Record<string, unknown>).id === id);
+
+/**
+ * Apply one `doc.patch` change to the authoritative parent payload. Paths are the Runtime's own token
+ * paths: `id:<value>` selects the row carrying that id, a list op addresses the list itself, and
+ * `set`/`remove` address the field inside the container their path names.
+ */
+function applyDocPatchChange(payload: FixtureParentComposition, change: Record<string, unknown>): void {
+  if (change.ref !== 'parent') throw new FixtureWriteRefusal(`doc.patch ref ${String(change.ref)} is outside the parent composition`);
+  const path = (change.path ?? []) as string[];
+  if (change.op === 'set' || change.op === 'remove') {
+    const holder = atTokenPath(payload, path.slice(0, -1));
+    if (holder === null || typeof holder !== 'object' || Array.isArray(holder)) {
+      throw new FixtureWriteRefusal(`doc.patch path ${path.join('.')} has no container to change`);
+    }
+    if (change.op === 'set') (holder as Record<string, unknown>)[path[path.length - 1]!] = structuredClone(change.value);
+    else delete (holder as Record<string, unknown>)[path[path.length - 1]!];
+    return;
+  }
+  const list = atTokenPath(payload, path);
+  if (!Array.isArray(list)) throw new FixtureWriteRefusal(`doc.patch ${String(change.op)} path ${path.join('.')} is not a list`);
+  if (change.op === 'list.remove') {
+    const index = rowIndex(list, change.id);
+    if (index < 0) throw new FixtureWriteRefusal(`doc.patch removes unknown row ${String(change.id)}`);
+    list.splice(index, 1);
+    return;
+  }
+  if (change.op === 'list.insert') {
+    list.splice(rowIndex(list, change.after_id) + 1, 0, structuredClone(change.value));
+    return;
+  }
+  if (change.op === 'list.move') {
+    const index = rowIndex(list, change.id);
+    if (index < 0) throw new FixtureWriteRefusal(`doc.patch moves unknown row ${String(change.id)}`);
+    const [row] = list.splice(index, 1);
+    list.splice(rowIndex(list, change.after_id) + 1, 0, row);
+    return;
+  }
+  throw new FixtureWriteRefusal(`doc.patch op ${String(change.op)} is not a parent composition change`);
+}
+
+/**
+ * Publish one coherent parent image. The fixture's own seed carries the clip list twice — the
+ * authored `clips` and the display projection `config.clips` — and the App writes one while it reads
+ * the other (`documentPatchIntent` addresses `['clips']`; the editor's data is built from
+ * `payload.config`). A Runtime that published the two out of step would answer an accepted move with
+ * the position it had before it, so the authored list wins, exactly as the App's own compile step
+ * mirrors it (`clipMovePrimitives.ts`: `parent.clips` → `config.clips`).
+ */
+function mirrorClipProjections(payload: FixtureParentComposition): void {
+  const config = payload.config;
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) return;
+  const authored = Array.isArray(payload.clips) ? payload.clips : null;
+  const projected = Array.isArray(config.clips) ? config.clips : null;
+  if (!authored || !projected) return;
+  const clips = structuredClone(authored.length ? authored : projected);
+  payload.clips = clips;
+  config.clips = structuredClone(clips);
+}
+
 // Parent payloads are deliberately partial or malformed in tests; the fixture stores them verbatim.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type FixtureParentComposition = Record<string, any>;
@@ -149,6 +234,8 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
   const documentVersion = 1;
   const receipts = new Map<string, { request: string; body: Uint8Array }>();
   let headRevisionId = options.headRevisionId ?? 'parent-r1';
+  /** The publication the head revision was accepted by; a commit advances it with its revision. */
+  let headPublicationId = 'publication-current';
   const initialConfig = createDefaultTimelineConfig();
   let config = {
     ...initialConfig,
@@ -193,6 +280,83 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
     headers: {},
     body: json({ code: 'conflict', message: 'parent composition head is stale', request_id: 'req-stale', details: { reason: 'stale_head', expected_head: expected, actual_head: headRevisionId } }),
   });
+  const staleCommit = (base: { base_revision_id?: string; base_publication_id?: string }) => ({
+    status: 409,
+    headers: {},
+    body: json({ code: 'conflict', message: 'timeline commit base is stale', request_id: 'req-stale',
+      details: { status: 'conflict', reason: 'stale_head',
+        expected: { revision_id: base.base_revision_id ?? null, publication_id: base.base_publication_id ?? null },
+        current: { revision_id: headRevisionId, publication_id: headPublicationId } } }),
+  });
+  /**
+   * The accepted commit history, oldest first, exactly as the App's own durability reads it back: one
+   * entry per publication, each naming the publication it follows and the publications its commands
+   * invert (`undo_of`). `historyTargets` (`timelineLocalSaveHandoff.ts`) derives Undo/Redo targets
+   * from this chain, so it has to be the writer's own record rather than an empty page. The seeded
+   * head is the chain's root — a `bootstrap` publication with no predecessor, which is a barrier the
+   * App's own target walk understands.
+   */
+  const commits: Array<{ publicationId: string; revisionId: string; previous: { revision_id: string; publication_id: string } | null;
+    intent: 'bootstrap' | 'recorded'; commands: Array<Record<string, unknown>>; undoOf: string[]; createdAt: string }> = [
+    { publicationId: 'publication-current', revisionId: headRevisionId, previous: null, intent: 'bootstrap',
+      commands: [], undoOf: [], createdAt: FIXTURE_CREATED_AT },
+  ];
+  /** The parent image each accepted publication published before and after its own effect. */
+  const publicationImages = new Map<string, { before: FixtureParentComposition; after: FixtureParentComposition }>();
+  let commitSequence = 0;
+
+  /** The digest the Runtime signs a parent image with. Only its shape is contractual to the App. */
+  const digestOf = async (value: unknown) => sha256Digest(new TextEncoder().encode(JSON.stringify(value)));
+
+  /**
+   * The canonical closure the Runtime publishes for a parent image: this fixture's timelines have no
+   * child shots or internal timelines, so the dependency manifest is present and empty.
+   */
+  async function canonicalDocumentFor(revisionId: string, payload: FixtureParentComposition) {
+    return {
+      schema_version: 1 as const,
+      project_id: projectId,
+      timeline_id: timelineId,
+      parent_revision: { revision_id: revisionId, content_digest: await digestOf(payload), payload },
+      shot_revisions: [],
+      internal_timeline_revisions: [],
+      dependency_manifest: { shots: [], internal_timelines: [], media: [], documents: [] },
+    };
+  }
+
+  /**
+   * Execute one command batch against the authoritative parent image, through the App's own executors
+   * for the ops they own (`clipMoveCapture.ts` for `clip.move`, the Runtime's token paths for
+   * `doc.patch`) and the before-images themselves for `timeline.inverse`. An op this fixture cannot
+   * execute faithfully is refused — never accepted and ignored.
+   */
+  async function executeCommitCommands(commands: Array<Record<string, unknown>>, before: FixtureParentComposition) {
+    let payload = structuredClone(before);
+    for (const command of commands) {
+      const args = (command.args ?? {}) as Record<string, unknown>;
+      if (command.op === 'doc.patch') {
+        for (const change of (args.changes ?? []) as Array<Record<string, unknown>>) applyDocPatchChange(payload, change);
+        continue;
+      }
+      if (command.op === 'clip.move') {
+        const bundle = await authoringBundleFromDocument(await canonicalDocumentFor(headRevisionId, payload));
+        const moved = executeClipMove(bundle, command as unknown as EditCommand);
+        payload = { ...moved.bundle.parent, occurrences: payload.occurrences ?? [] };
+        continue;
+      }
+      if (command.op === 'timeline.inverse') {
+        for (const publication of (args.publications ?? []) as string[]) {
+          const image = publicationImages.get(publication);
+          if (!image) throw new FixtureWriteRefusal(`timeline.inverse names publication ${publication}, which this fixture never accepted`);
+          payload = structuredClone(image.before);
+        }
+        continue;
+      }
+      throw new FixtureWriteRefusal(`this fixture's writer does not execute ${String(command.op)}`);
+    }
+    mirrorClipProjections(payload);
+    return payload;
+  }
 
   const transport = async (
     method: string,
@@ -246,7 +410,7 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
     const project = () => ({ project_id: projectId, realm_id: FAKE_RUNTIME_REALM_ID, slug: projectId,
       name: 'Fresh project', metadata: projectMetadata, version: projectVersion, created_at: FIXTURE_CREATED_AT, updated_at: FIXTURE_CREATED_AT });
     const timeline = () => ({ project_id: projectId, timeline_id: timelineId, version: 1, name: timelineName,
-      archived: false, shots: [], references: [], head_revision_id: headRevisionId, head_publication_id: 'publication-current' });
+      archived: false, shots: [], references: [], head_revision_id: headRevisionId, head_publication_id: headPublicationId });
     // The vendored client binds project reads with `?expected_authority=...`; route on the path alone.
     if (route === `/v1/projects/${projectId}`) {
       if (method === 'PATCH') {
@@ -271,6 +435,9 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
       timelineName = (parsedBody!.name as string | undefined) ?? timelineId;
       timelineExists = true;
       headRevisionId = `bootstrap-${timelineId}`;
+      headPublicationId = 'publication-current';
+      commits.length = 0;
+      publicationImages.clear();
       revisions.clear();
       revisionOrder.length = 0;
       config = { ...createDefaultTimelineConfig(), clips: [], tracks: [] };
@@ -457,6 +624,113 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
         }),
       };
     }
+    /**
+     * The App's own timeline write route (`generated.ts`: `commitTimeline`). The fixture is the
+     * venue's Runtime here, so it owns the contract rather than refusing it: a well-formed commit is
+     * accepted, its commands are executed against the authoritative parent image, its revision and
+     * publication become the new head, and the acceptance is what every later read — and a later
+     * `timeline.inverse` — is served from. A base other than the current head is the real conflict
+     * the App's outbox resolves, and an op this fixture cannot execute is refused rather than
+     * accepted and ignored.
+     */
+    if (method === 'POST' && path === `${timelinePath}/commit`) {
+      const key = headers['Idempotency-Key'];
+      const requestText = JSON.stringify(parsedBody ?? null);
+      const replayed = key ? receipts.get(key) : undefined;
+      // An outbox retry repeats the exact request; the same key with different bytes is a conflict.
+      if (replayed) return replayed.request === requestText
+        ? { status: 200, headers: {}, body: replayed.body }
+        : { status: 409, headers: {}, body: fixtureError('conflict', 'idempotency payload mismatch') };
+      const request = parsedBody as { base_revision_id?: string; base_publication_id?: string; dry_run?: boolean;
+        commands?: Array<Record<string, unknown>> } | undefined;
+      if (request?.base_revision_id !== headRevisionId || request?.base_publication_id !== headPublicationId) {
+        return staleCommit(request ?? {});
+      }
+      const commands = request.commands ?? [];
+      const before = structuredClone(revisions.get(headRevisionId)!.payload) as FixtureParentComposition;
+      let payload: FixtureParentComposition;
+      try {
+        payload = await executeCommitCommands(commands, before);
+      } catch (error) {
+        if (!(error instanceof FixtureWriteRefusal)) throw error;
+        return { status: 409, headers: {}, body: json({ code: 'refused', message: error.message, request_id: 'req-refused',
+          details: { status: 'refused', reason: 'unsupported_command' } }) };
+      }
+      if (request.dry_run === true) {
+        // A preview answers what an acceptance would be and changes nothing: no revision, no
+        // publication, no history entry. It is the venue's own answer to "would you take this
+        // commit", which is what a capability probe asks; a probe that committed would advance the
+        // very history the measurement is read back from.
+        const preview = await canonicalDocumentFor(headRevisionId, payload);
+        return { status: 200, headers: {}, body: json({ data: { status: 'preview', would_status: 'accepted',
+          base_revision_id: request.base_revision_id, base_publication_id: request.base_publication_id,
+          evaluated_head: { revision_id: headRevisionId, publication_id: headPublicationId },
+          canonical_document: preview, document_digest: preview.parent_revision.content_digest,
+          commands, id_map: {}, provider_version: 'provider-fixture', compiler_version: 'compiler-fixture' }, receipt: null }) };
+      }
+      commitSequence += 1;
+      const revisionId = `commit-r${commitSequence}`;
+      const publicationId = `publication-r${commitSequence}`;
+      const previous = { revision_id: headRevisionId, publication_id: headPublicationId };
+      const document = await canonicalDocumentFor(revisionId, payload);
+      addRevision(revisionId, { payload, createdAt: nextCreatedAt(), contentDigest: document.parent_revision.content_digest });
+      publicationImages.set(publicationId, { before, after: structuredClone(payload) });
+      commits.push({ publicationId, revisionId, previous, intent: 'recorded', commands,
+        undoOf: commands.filter((command) => command.op === 'timeline.inverse')
+          .flatMap((command) => ((command.args ?? {}) as { publications?: string[] }).publications ?? []),
+        createdAt: nextCreatedAt() });
+      headRevisionId = revisionId;
+      headPublicationId = publicationId;
+      const data = { status: 'accepted', base_revision_id: previous.revision_id, base_publication_id: previous.publication_id,
+        previous_revision_id: previous.revision_id, previous_publication_id: previous.publication_id,
+        accepted_revision_id: revisionId, rebased_onto: null, canonical_document: document, document_digest: await digestOf(document),
+        commands, id_map: {}, provider_version: 'provider-fixture', compiler_version: 'compiler-fixture', publisher: FAKE_RUNTIME_ACTOR_ID,
+        ...(parsedBody?.label !== undefined ? { label: parsedBody.label } : {}),
+        ...(parsedBody?.merge !== undefined ? { merge_mode: parsedBody.merge } : {}),
+        ...(parsedBody?.steps !== undefined ? { steps: parsedBody.steps } : {}) };
+      const responseBody = json({ data, receipt: { receipt_id: publicationId, command_kind: 'timeline.commit', idempotency_key: key,
+        request_hash: 'fixture-request', project_id: projectId, project_seq: [commitSequence, commitSequence], event_ids: [],
+        result: data, created_at: FIXTURE_CREATED_AT } });
+      if (key) receipts.set(key, { request: requestText, body: responseBody });
+      return { status: 200, headers: {}, body: responseBody };
+    }
+    /**
+     * The App's own durability read (`generated.ts`: `listTimelineCommits`): the history the write
+     * route above recorded, newest first, with the live head. This is what the App's undo targets are
+     * derived from, so it is served from the writer's own record.
+     */
+    if (method === 'GET' && (path === `${timelinePath}/commits` || path.startsWith(`${timelinePath}/commits?`))) {
+      const query = new URLSearchParams(path.includes('?') ? path.slice(path.indexOf('?') + 1) : '');
+      const limit = Math.max(1, Number(query.get('limit') ?? 50) || 50);
+      const offset = Math.max(0, Number(query.get('cursor') ?? 0) || 0);
+      const newestFirst = [...commits].reverse();
+      const page = newestFirst.slice(offset, offset + limit);
+      return {
+        status: 200,
+        headers: {},
+        body: json({
+          items: page.map((commit) => ({
+            publication_id: commit.publicationId,
+            revision_id: commit.revisionId,
+            previous: commit.previous,
+            receipt: { receipt_id: commit.publicationId, command_kind: 'timeline.commit', idempotency_key: `key-${commit.publicationId}`,
+              request_hash: 'fixture-request', project_id: projectId, project_seq: [1, 1], event_ids: [], result: null,
+              created_at: commit.createdAt },
+            intent: commit.intent,
+            records: commit.intent === 'recorded'
+              ? { schema_version: 1, commands: commit.commands.map((command, ordinal) => ({ ordinal, command, writes: [], reads: [],
+                selections: [], bindings: [], created: [], dependencies: [], derived_writes: [] })),
+                undo_of: commit.undoOf, restored_from: null }
+              : null,
+            publisher: commit.intent === 'recorded' ? FAKE_RUNTIME_ACTOR_ID : null,
+            provider_version: 'provider-fixture',
+            compiler_version: 'compiler-fixture',
+          })),
+          next_cursor: offset + page.length < newestFirst.length ? String(offset + page.length) : null,
+          head: { revision_id: headRevisionId, publication_id: headPublicationId },
+        }),
+      };
+    }
     const revisionPath = `${timelinePath}/composition-revisions/`;
     const requestedRevision = method === 'GET' && path.startsWith(revisionPath) && !path.includes('?')
       ? decodeURIComponent(path.slice(revisionPath.length))
@@ -559,7 +833,7 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
           shots: [],
           references: [],
           head_revision_id: headRevisionId,
-          head_publication_id: 'publication-current',
+          head_publication_id: headPublicationId,
         }),
       };
     }
@@ -579,3 +853,6 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
     read: () => ({ config, registry, documentVersion, headRevisionId, parentComposition: revisions.get(headRevisionId)!.payload as FixtureParentComposition }),
   };
 }
+
+/** The live fixture instance: its transport, its request log and its reset/setHead seams. */
+export type RuntimeFixture = ReturnType<typeof runtimeFixture>;

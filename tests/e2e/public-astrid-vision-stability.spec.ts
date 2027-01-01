@@ -617,8 +617,17 @@ test('bottom mink sparks animate in view without an entrance and pause when hidd
   await visual.scrollIntoViewIfNeeded();
   await expect(sparks).toHaveCSS('animation-name', 'astrid-vision-sparks');
   await expect(sparks).toHaveCSS('animation-play-state', 'running');
-  const first = await sparks.evaluate(node => getComputedStyle(node).backgroundPositionX);
-  await expect.poll(() => sparks.evaluate(node => getComputedStyle(node).backgroundPositionX)).not.toBe(first);
+  const sample = () => sparks.evaluate(node => {
+    const crop = node.parentElement!;
+    const width = node.getBoundingClientRect().width;
+    const frame = -new DOMMatrix(getComputedStyle(node).transform).m41 / width * 44;
+    return { frame, cropWidth: crop.getBoundingClientRect().width, width, overflow: getComputedStyle(crop).overflowX };
+  });
+  const first = await sample();
+  expect(first.overflow).toBe('hidden');
+  expect(first.width / 44).toBeCloseTo(first.cropWidth, 1);
+  expect(first.frame).toBeCloseTo(Math.round(first.frame), 2);
+  await expect.poll(async () => Math.round((await sample()).frame)).not.toBe(Math.round(first.frame));
   expect(await visual.evaluate(node => {
     for (let element: Element | null = node; element; element = element.parentElement) {
       if (element.hasAttribute('data-reveal') || getComputedStyle(element).opacity !== '1') return false;

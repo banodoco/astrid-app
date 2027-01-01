@@ -7,6 +7,8 @@ import { PublicAstridVision } from './PublicAstridVision';
 import { usePublicVisionContent } from './publicVisionContent';
 import { VisionRoadmap } from './VisionRoadmap';
 import { VisionRoadmapSigil } from './VisionRoadmapSigil';
+import { VisionMarkdown } from './VisionMarkdown';
+import { VisionPrincipleSigil } from './VisionPrincipleSigil';
 
 vi.mock('./PublicAstridSky.tsx', async original => ({
   ...await original<typeof import('./PublicAstridSky')>(),
@@ -21,6 +23,9 @@ vi.mock('react-markdown', async original => ({
 }));
 vi.mock('./VisionRoadmapSigil', async original => ({
   VisionRoadmapSigil: vi.fn((await original<typeof import('./VisionRoadmapSigil')>()).VisionRoadmapSigil),
+}));
+vi.mock('./VisionPrincipleSigil', async original => ({
+  VisionPrincipleSigil: vi.fn((await original<typeof import('./VisionPrincipleSigil')>()).VisionPrincipleSigil),
 }));
 
 const originalObserver = window.ResizeObserver;
@@ -70,6 +75,35 @@ function openCatalog(kind: 'projects' | 'gaps') {
   return view;
 }
 
+it('reveals each catalog once without rewriting an inherited style on every frame', () => {
+  for (const kind of ['projects', 'gaps'] as const) {
+    const view = openCatalog(kind);
+    const dialog = view.container.querySelector('dialog')!;
+    expect(dialog.style.getPropertyValue('--vision-open-progress')).toBe('0');
+    const set = vi.spyOn(dialog.style, 'setProperty');
+    act(() => vi.advanceTimersByTime(450));
+    expect(dialog.dataset.ready).toBe('true');
+    expect(set.mock.calls.filter(([name]) => name === '--vision-open-progress')).toEqual([['--vision-open-progress', '1']]);
+    view.unmount();
+  }
+});
+
+it('skips parsing ordinary project punctuation while preserving formatted Markdown', async () => {
+  const plain = 'Keep revisions (including draft/final): "A" — $2.50; check after editing.';
+  vi.mocked(ReactMarkdown).mockClear();
+  const view = render(<VisionMarkdown>{plain}</VisionMarkdown>);
+  await act(async () => vi.dynamicImportSettled());
+  expect(view.container.querySelector('p')).toHaveTextContent(plain);
+  expect(ReactMarkdown).not.toHaveBeenCalled();
+  view.rerender(<VisionMarkdown>{'Use **emphasis**, `code`, &amp; [a link](/).\n\n- Item'}</VisionMarkdown>);
+  await act(async () => vi.dynamicImportSettled());
+  expect(view.container.querySelector('code')).toHaveTextContent('code');
+  expect(view.container.querySelector('strong')).toHaveTextContent('emphasis');
+  expect(view.container.querySelector('a')).toHaveAttribute('href', '/');
+  expect(view.container.querySelector('li')).toHaveTextContent('Item');
+  expect(view.container.querySelector('p')).toHaveTextContent('Use emphasis, code, & a link.');
+});
+
 it('holds the header while the dialog locks the body and skips offscreen phone card measurements', () => {
   const content = visionFixture();
   vi.mocked(usePublicVisionContent).mockReturnValue({ content, error: false, retry: vi.fn() });
@@ -85,8 +119,10 @@ it('holds the header while the dialog locks the body and skips offscreen phone c
     act(() => vi.advanceTimersByTime(35));
   };
   try {
+    vi.mocked(VisionPrincipleSigil).mockClear();
     scroll(900);
     expect(header).toHaveAttribute('data-condensed');
+    expect(VisionPrincipleSigil).not.toHaveBeenCalled();
     expect(bounds).toHaveBeenCalled();
     expect(measure).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('See all gaps'));
@@ -100,6 +136,36 @@ it('holds the header while the dialog locks the body and skips offscreen phone c
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('keeps tap and scroll playback independent without rendering other cards', () => {
+  const content = visionFixture();
+  vi.mocked(usePublicVisionContent).mockReturnValue({ content, error: false, retry: vi.fn() });
+  const environment = { visible: true, reducedMotion: false, phone: true };
+  const host = vi.fn();
+  const { container, rerender } = render(<PublicAstridVision environment={environment} planetHostRef={host} />);
+  const list = container.querySelector<HTMLElement>('.astrid-vision-principles')!;
+  const cards = [...list.children] as HTMLElement[];
+  for (const [i, card] of cards.entries()) {
+    vi.spyOn(card, 'offsetTop', 'get').mockReturnValue(Math.floor(i / 2) * 400);
+    vi.spyOn(card, 'offsetHeight', 'get').mockReturnValue(390);
+  }
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 390, 790));
+  vi.mocked(VisionPrincipleSigil).mockClear();
+  fireEvent.scroll(window);
+  act(() => vi.advanceTimersByTime(35));
+  expect(cards[0]).toHaveAttribute('data-play', 'true');
+  fireEvent.click(cards[1]);
+  expect(cards[1]).toHaveAttribute('data-play', 'true');
+  act(() => vi.advanceTimersByTime(3000));
+  expect(cards[0]).toHaveAttribute('data-play', 'true');
+  expect(cards[1]).not.toHaveAttribute('data-play');
+  fireEvent.click(cards[0]);
+  act(() => vi.advanceTimersByTime(3000));
+  expect(cards[0]).toHaveAttribute('data-play', 'true');
+  expect(VisionPrincipleSigil).not.toHaveBeenCalled();
+  rerender(<PublicAstridVision environment={{ ...environment, reducedMotion: true }} planetHostRef={host} />);
+  expect(list.querySelector('[data-play]')).toBeNull();
 });
 
 it('keeps the disclosure targets and mounts only the expanded gap’s Markdown and current projects', async () => {
@@ -161,6 +227,21 @@ it('measures after the native dialog opens when ResizeObserver is unavailable', 
   bounds.mockReturnValue(new DOMRect(0, 0, 200, 20));
   fireEvent.resize(window);
   expect(goal).not.toHaveAttribute('data-clamped');
+});
+
+it('only tracks pointer motion on the page while a roadmap card is open', () => {
+  const { roadmap, projects } = roadmapVisionFixture();
+  const add = vi.spyOn(window, 'addEventListener');
+  const remove = vi.spyOn(window, 'removeEventListener');
+  const { container } = render(<VisionRoadmap milestones={roadmap!} projects={projects} />);
+  const moves = () => add.mock.calls.filter(([name]) => name === 'pointermove');
+  expect(moves()).toHaveLength(0);
+  fireEvent.click(container.querySelector('.astrid-roadmap-milestone')!);
+  expect(moves()).toHaveLength(1);
+  expect(screen.getByLabelText('Roadmap details')).toBeInTheDocument();
+  fireEvent.scroll(window);
+  expect(screen.queryByLabelText('Roadmap details')).not.toBeInTheDocument();
+  expect(remove).toHaveBeenCalledWith('pointermove', moves()[0][1]);
 });
 
 it('syncs the roadmap slider in both directions without rendering the milestones on each scroll', () => {

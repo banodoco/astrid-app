@@ -130,7 +130,13 @@ describe('compact planet frame scheduling', () => {
       const before = planet.frameCalls;
       const drawCount = planet.draws.length;
       let last = planet.time;
-      const expected = planet.advance(refreshRate).filter(now => {
+      // The software desktop holds its buffer between listening breaks.
+      // Exercise the same 120 ms cap with actual changes in camera pose.
+      const observed = Array.from({ length: refreshRate }, (_, i) => {
+        if (!animate && planet.draws.at(-1) === planet.time) planet.engine.tune(2.4 + (i + 1) / 1000, -2);
+        return planet.advance()[0];
+      });
+      const expected = observed.filter(now => {
         if (now - last < interval) return false;
         last = now;
         return true;
@@ -140,6 +146,29 @@ describe('compact planet frame scheduling', () => {
       planet.engine.dispose();
     },
   );
+
+  it('holds a static studio between breaks and still refreshes lighting, orientation and size', async () => {
+    const planet = await openPlanet(60, false, true, 0);
+    const { engine, draws, advance } = planet;
+    const start = draws.length;
+    advance(120);
+    expect(draws).toHaveLength(start);
+    engine.setTimeOfDay({ hours: 0, times: { sunrise: 7, sunset: 19 } });
+    advance(10);
+    engine.tune(2.6, 2);
+    advance(10);
+    planet.resizeTo(400);
+    advance(10);
+    expect(draws).toHaveLength(start + 3);
+    advance(60 * 15);
+    const afterBreak = draws.length;
+    expect(afterBreak).toBeGreaterThan(start + 150);
+    advance(60 * 15);
+    expect(draws).toHaveLength(afterBreak);
+    advance(60 * 4);
+    expect(draws.length).toBeGreaterThan(afterBreak);
+    engine.dispose();
+  });
 
   it('switches to the listening cadence and advances the reel', async () => {
     const planet = await openPlanet(120, false, true, 0);

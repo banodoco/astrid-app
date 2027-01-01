@@ -163,6 +163,9 @@
   animation: studio-note 2s infinite both;
 }
 .planet-studio-notes::after { content: '♪'; left: 10px; color: #b7eeff; animation-delay: .5s; }
+.astrid-vision-planet[data-paused] .planet-grain,
+.astrid-vision-planet[data-paused] .planet-studio-notes::before,
+.astrid-vision-planet[data-paused] .planet-studio-notes::after { animation-play-state: paused; }
 @keyframes studio-note {
   0% { opacity: 0; transform: translate(-45%, -20%) scale(.5); }
   13%, 34% { opacity: 1; }

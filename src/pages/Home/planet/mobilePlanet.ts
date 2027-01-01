@@ -135,6 +135,7 @@ function prepare(gl: WebGL2RenderingContext, program: WebGLProgram, { vertices, 
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([36,32,55,255]));
   return {
     screenReady: false,
+    lastPose: '',
     camera: gl.getUniformLocation(program, 'camera'),
     motion: gl.getUniformLocation(program, 'motion'),
     sun: gl.getUniformLocation(program, 'sun'),
@@ -296,6 +297,18 @@ export function initMobilePlanet(
     if (requestedWidth && canvas.width !== requestedWidth) {
       canvas.width = requestedWidth;
       canvas.height = Math.round(requestedWidth * 8 / 9);
+    }
+    if (!animate) {
+      // The software desktop holds the rest of the world still. Keep the
+      // studio clock ticking, but reuse the preserved buffer between poses.
+      // Capture the actual inputs, including the first decoded monitor frame.
+      const pose = [canvas.width, yaw, zoom, hours, times.sunrise, times.sunset, scene.screenReady, nod, cell].join('|');
+      const listening = playing && studioTime >= 3.6 && age < duration;
+      if (drawn && !listening && scene.lastPose === pose) {
+        if (playing) scheduleIdle(frameInterval());
+        return;
+      }
+      scene.lastPose = pose;
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

@@ -184,6 +184,7 @@ export const VisionRoadmap = memo(function VisionRoadmap({ milestones, projects,
   const primaryPlacement = useRef<{ side: 'left' | 'right'; topLimit: number; bottomLimit: number; childWidth: number } | null>(null);
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [secondary, setSecondary] = useState<OpenRelease | null>(null);
+  const showingDetails = open !== null;
 
   function cancelClose() {
     window.clearTimeout(closeTimer.current);
@@ -338,10 +339,12 @@ export const VisionRoadmap = memo(function VisionRoadmap({ milestones, projects,
       if (active.current) dismiss();
       return;
     }
+    // These global listeners only keep an open card positioned or dismiss
+    // it. Pointer type for the first activation is captured on the section.
+    if (!showingDetails) return;
     const contains = (element: HTMLElement | null | undefined, target: EventTarget | null) =>
       target instanceof Node && !!element?.contains(target);
     const outside = (event: globalThis.PointerEvent) => {
-      pointer.current = event.pointerType;
       const node = event.target;
       const marker = node instanceof Element && node.closest('.astrid-roadmap-milestone, .astrid-roadmap-release, .astrid-roadmap-group');
       if (!contains(popover.current, node) && !contains(releasePopover.current, node) &&
@@ -381,7 +384,7 @@ export const VisionRoadmap = memo(function VisionRoadmap({ milestones, projects,
     };
     // Event handlers operate on live refs, not render-time state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, showingDetails]);
 
   const bindings = (target: Target) => ({
     'aria-expanded': !!open && keyFor(open.target) === keyFor(target),
@@ -406,7 +409,9 @@ export const VisionRoadmap = memo(function VisionRoadmap({ milestones, projects,
   const nextMilestone = nextIndex < 0 ? undefined : milestones[nextIndex];
   const currentStage = nextIndex < 0 ? milestones.at(-1)?.version ?? '0.0' : nextIndex === 0 ? '0.0' : milestones[nextIndex - 1].version;
 
-  return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap" data-details-open={!!open || undefined} aria-labelledby="astrid-vision-roadmap-title">
+  return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap"
+    onPointerDownCapture={event => { pointer.current = event.pointerType; }}
+    data-details-open={showingDetails || undefined} aria-labelledby="astrid-vision-roadmap-title">
     <div className="astrid-vision-section-head" data-reveal>
       <p className="astrid-vision-eyebrow" data-index="03">Roadmap</p>
       <h2 id="astrid-vision-roadmap-title">Our path to 1.0</h2>

@@ -129,7 +129,7 @@ function Tinkerer({ active }: { active: boolean }) {
   return (
     <div className="astrid-vision-tinkerer" ref={ref} aria-hidden="true" data-animating={active && inView || undefined}>
       <img src="/astrid-mink-tinkering.png" alt="" />
-      <span className="astrid-vision-sparks" />
+      <span className="astrid-vision-spark-frame"><span className="astrid-vision-sparks" /></span>
     </div>
   );
 }
@@ -325,7 +325,7 @@ export function PublicAstridVision({
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>('current');
   const [showAllProjects, setShowAllProjects] = useState(false);
   const [showAllGaps, setShowAllGaps] = useState(false);
-  const [headerCondensed, setHeaderCondensed] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
   const [selectedSubject, setSelectedSubject] = useState<VisionSubject | null>(null);
   const [selectedCatalog, setSelectedCatalog] = useState<'gaps' | 'projects' | null>(null);
   const dialogOpen = Boolean(selectedSubject || selectedCatalog);
@@ -339,15 +339,17 @@ export function PublicAstridVision({
   useEffect(() => {
     // The modal fixes the body, which temporarily resets scrollY. Leave
     // the header in place until the dialog restores the page position.
-    if (!visible || dialogOpen) return;
-    let condensed = window.scrollY > 72;
-    setHeaderCondensed(condensed);
+    const header = headerRef.current;
+    if (!visible || dialogOpen || !header) return;
+    let condensed = header.hasAttribute('data-condensed');
     const update = () => {
       const next = window.scrollY > 72;
       if (next === condensed) return;
       condensed = next;
-      setHeaderCondensed(next);
+      if (next) header.dataset.condensed = 'true';
+      else delete header.dataset.condensed;
     };
+    update();
     window.addEventListener('scroll', update, { passive: true });
     return () => window.removeEventListener('scroll', update);
   }, [visible, dialogOpen]);
@@ -441,29 +443,37 @@ export function PublicAstridVision({
     if (!visible) return undefined;
     return skySession.registerPaletteTarget(pageRef.current, 'vision');
   }, [skySession, visible, pageRef]);
-  // A tap plays a card's mink once, for touch screens where there is no hover.
-  const [playing, setPlaying] = useState<number | null>(null);
+  // These are CSS playback switches only. Change just the outgoing and
+  // incoming cards when scrolling, without rendering the entire page.
+  const minks = useRef<Record<'tapped' | 'centred', HTMLElement | null>>({ tapped: null, centred: null });
+  const setMink = useCallback((kind: 'tapped' | 'centred', card: HTMLElement | null) => {
+    const active = minks.current;
+    const previous = active[kind];
+    if (previous === card) return;
+    active[kind] = card;
+    if (previous && previous !== active.tapped && previous !== active.centred) delete previous.dataset.play;
+    if (card) card.dataset.play = 'true';
+  }, []);
   const playTimer = useRef<number>();
-  const play = (index: number) => {
+  const play = (card: HTMLElement) => {
     if (!visible || reducedMotion) return;
     window.clearTimeout(playTimer.current);
-    setPlaying(index);
-    playTimer.current = window.setTimeout(() => setPlaying(null), 3000);
+    setMink('tapped', card);
+    playTimer.current = window.setTimeout(() => setMink('tapped', null), 3000);
   };
   useEffect(() => () => window.clearTimeout(playTimer.current), []);
   useEffect(() => {
     if (visible && !reducedMotion) return;
     window.clearTimeout(playTimer.current);
-    setPlaying(null);
-    setCentred(null);
-  }, [visible, reducedMotion]);
+    setMink('tapped', null);
+    setMink('centred', null);
+  }, [visible, reducedMotion, setMink]);
   // Two cards share each row: give them separate scroll milestones in DOM order.
   // Layout offsets (not reveal-transformed rectangles) keep the thresholds stable.
   const principlesRef = useRef<HTMLOListElement>(null);
-  const [centred, setCentred] = useState<number | null>(null);
   useEffect(() => {
     const list = principlesRef.current;
-    if (!visible || reducedMotion || !phone || !list) { setCentred(null); return; }
+    if (!visible || reducedMotion || !phone || !list) { setMink('centred', null); return; }
     if (dialogOpen) return;
     let frame = 0;
     const measure = () => {
@@ -473,7 +483,7 @@ export function PublicAstridVision({
       const bounds = list.getBoundingClientRect();
       const listTop = bounds.top - viewportTop;
       if (bounds.bottom <= viewportTop || listTop >= viewportHeight) {
-        setCentred(null);
+        setMink('centred', null);
         return;
       }
       const cards = Array.from(list.children) as HTMLElement[];
@@ -506,7 +516,7 @@ export function PublicAstridVision({
         const row = rows.find(row => row.indices.includes(selected!))!;
         if (row.top + row.height <= 0 || row.top >= viewportHeight) selected = null;
       }
-      setCentred(previous => previous === selected ? previous : selected);
+      setMink('centred', selected === null ? null : cards[selected]);
     };
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(measure); };
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
@@ -522,29 +532,34 @@ export function PublicAstridVision({
       window.removeEventListener('resize', schedule);
       window.visualViewport?.removeEventListener('resize', schedule);
     };
-  }, [phone, visible, reducedMotion, content?.source.revision, dialogOpen]);
+  }, [phone, visible, reducedMotion, content, dialogOpen, setMink]);
   // Mirror the pillar minks: each principle's pixel sigil animates as its
   // card crosses the center of the phone viewport, without requiring hover.
   const sigilsRef = useRef<HTMLOListElement>(null);
-  const [centeredSigil, setCenteredSigil] = useState<string | null>(null);
   useEffect(() => {
     const list = sigilsRef.current;
     if (!visible || reducedMotion || !phone || !list || typeof IntersectionObserver !== 'function') {
-      setCenteredSigil(null);
       return undefined;
     }
     const cards = [...list.querySelectorAll<HTMLElement>('[data-principle]')];
+    let active: HTMLElement | undefined;
     const observer = new IntersectionObserver(() => {
       const middle = window.innerHeight / 2;
       const match = cards.find(card => {
         const bounds = card.getBoundingClientRect();
         return bounds.top <= middle && bounds.bottom >= middle;
       });
-      setCenteredSigil(match?.dataset.principle ?? null);
+      if (active === match) return;
+      if (active) delete active.dataset.sigilActive;
+      active = match;
+      if (active) active.dataset.sigilActive = 'true';
     }, { rootMargin: '-45% 0px -45% 0px' });
     cards.forEach(card => observer.observe(card));
-    return () => observer.disconnect();
-  }, [phone, visible, reducedMotion, content?.source.revision]);
+    return () => {
+      observer.disconnect();
+      if (active) delete active.dataset.sigilActive;
+    };
+  }, [phone, visible, reducedMotion, content]);
   const currentProjects = useMemo(() => selectedCatalog && content
     ? content.projects.filter(project => project.status !== 'done' && project.status !== 'cancelled')
     : [], [content, selectedCatalog]);
@@ -578,12 +593,12 @@ export function PublicAstridVision({
         reducedMotion={reducedMotion}
         quietBehind={VISION_QUIET_TEXT}
       />}
-      <header className="astrid-vision-bar" data-condensed={headerCondensed || undefined}>
+      <header className="astrid-vision-bar" ref={headerRef}>
         <a className="astrid-vision-brand" href="/home" aria-label="Astrid home" {...homeLink}>
           <img src="/astrid-mink-provisional.webp" alt="" />
           <span className="astrid-vision-brand-name">Astrid</span>
         </a>
-        {content && <VisionSectionNav visible={visible} reducedMotion={reducedMotion}
+        {content && <VisionSectionNav visible={visible && !dialogOpen} reducedMotion={reducedMotion}
           includeHelp={true} includeRoadmap={!!content.roadmap} />}
       </header>
 
@@ -653,9 +668,8 @@ export function PublicAstridVision({
         <ol className="astrid-vision-principles" ref={principlesRef}>
           {PILLARS.map((pillar, index) => (
             <li key={pillar.id} data-ns-host data-reveal
-              data-play={playing === index || centred === index || undefined}
               style={{ '--reveal-delay': (index % 2) * 90 + 'ms' } as CSSProperties}
-              onClick={() => play(index)}>
+              onClick={event => play(event.currentTarget)}>
               <span className="astrid-vision-pillar-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
               <div className="astrid-vision-pillar-stage"><NorthStarMink art={pillar.art} /></div>
               <h3 data-pillar={pillar.id}><PillarTitle title={pillar.title} /></h3>
@@ -676,8 +690,7 @@ export function PublicAstridVision({
           </div>
           <ol className="astrid-vision-standards-list" ref={sigilsRef}>
             {content.principles.map(principle => (
-              <li key={principle.id} data-reveal data-principle={principle.id}
-                data-sigil-active={centeredSigil === principle.id || undefined}>
+              <li key={principle.id} data-reveal data-principle={principle.id}>
                 <VisionPrincipleSigil principleId={principle.id} />
                 <div>
                   <h3>{principle.title}</h3>
@@ -697,7 +710,7 @@ export function PublicAstridVision({
         </div>
       </section>
       </div>
-      {content.roadmap && <VisionRoadmap visible={visible} milestones={content.roadmap} projects={content.projects} />}
+      {content.roadmap && <VisionRoadmap visible={visible && !dialogOpen} milestones={content.roadmap} projects={content.projects} />}
 
       </>)}
       {content && selectedSubject && (

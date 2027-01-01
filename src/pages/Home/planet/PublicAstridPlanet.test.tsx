@@ -103,6 +103,23 @@ describe('Vision planet startup and recovery', () => {
     expect(fetch.mock.calls[1][1].signal?.aborted).toBe(false);
   });
 
+  it('pauses decorative motion when offscreen or behind a dialog while retaining the same preview', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    const active = await visit(true);
+    const field = document.querySelector('.astrid-vision-planet')!;
+    const grain = field.querySelector('.planet-grain')!;
+    expect(field).not.toHaveAttribute('data-paused');
+    act(() => intersect(false));
+    expect(field).toHaveAttribute('data-paused');
+    act(() => intersect(true));
+    expect(field).not.toHaveAttribute('data-paused');
+    active(false);
+    expect(field).toHaveAttribute('data-paused');
+    active(true);
+    expect(field).not.toHaveAttribute('data-paused');
+    expect(field.querySelector('.planet-grain')).toBe(grain);
+  });
+
   it('removes a stalled desktop iframe without requesting another illustration', async () => {
     await visit(false);
     const frame = document.querySelector('iframe')!;

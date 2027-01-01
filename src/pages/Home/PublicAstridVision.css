@@ -214,19 +214,28 @@
  * 44 frames of hand-placed pixel sparks (two bursts, then a rest) laid out in one strip, stepped through
  * like film. The strip's anchor pixel (18, 22) sits on the iron's tip at (21, 66).
  */
-.astrid-vision-sparks {
+.astrid-vision-spark-frame {
   position: absolute;
   left: calc(3 * var(--px));
   top: calc(44 * var(--px));
   width: calc(36 * var(--px));
   height: calc(26 * var(--px));
-  background: url("/astrid-mink-sparks.png") 0 0 / calc(36 * 44 * var(--px)) 100% no-repeat;
-  image-rendering: pixelated;
+  overflow: hidden;
   pointer-events: none;
 }
-.astrid-vision-sparks { animation: astrid-vision-sparks 3.1s steps(44) infinite; animation-play-state: paused; }
+/* Slide the entire strip under a one-frame crop. This keeps the stepped
+   motion on the compositor and avoids repainting the page for each spark. */
+.astrid-vision-sparks {
+  display: block;
+  width: calc(36 * 44 * var(--px));
+  height: 100%;
+  background: url("/astrid-mink-sparks.png") 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  animation: astrid-vision-sparks 3.1s steps(44) infinite;
+  animation-play-state: paused;
+}
 .astrid-vision-tinkerer[data-animating] .astrid-vision-sparks { animation-play-state: running; }
-@keyframes astrid-vision-sparks { to { background-position-x: calc(-36 * 44 * var(--px)); } }
+@keyframes astrid-vision-sparks { from { transform: translateX(0); } to { transform: translateX(-100%); } }
 @media (prefers-reduced-motion: reduce) {
   .astrid-vision-sparks { display: none; }
 }
@@ -621,6 +630,10 @@
 @keyframes astrid-vision-sigil-ring { 50% { transform: scale(1.07); opacity: .75; } }
 @keyframes astrid-vision-sigil-spark-rise { 50% { transform: translateY(-3px); } }
 @keyframes astrid-vision-sigil-spark-orbit { to { transform: rotate(24deg); } }
+/* The modal freezes the page in place. Keep each loop's current frame. */
+.astrid-vision[data-dialog-open] .astrid-vision-chapters :is(.astrid-vision-art-layer, .astrid-vision-sigil-art g, .astrid-vision-card-arrow) {
+  animation-play-state: paused !important;
+}
 @media (hover: hover) and (pointer: fine) {
   .astrid-vision-standards-list > li:is(:hover, :focus-within) .astrid-vision-sigil-orbit {
     animation: astrid-vision-sigil-orbit 1.25s ease-in-out infinite alternate;

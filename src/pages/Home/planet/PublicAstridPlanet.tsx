@@ -312,7 +312,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, [active, inView, engine, rendered, session]);
 
   return (
-    <div className="astrid-vision-planet" data-live={rendered || undefined}
+    <div className="astrid-vision-planet" data-live={rendered || undefined} data-paused={!visible || undefined}
       style={{
         '--tune-x': adjustments.x === undefined ? undefined : `${adjustments.x}px`,
         '--tune-y': adjustments.y === undefined ? undefined : `${adjustments.y}px`,

@@ -1,6 +1,7 @@
 import { planetAngle, planetCamera } from './planetTime';
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { conservePublicData } from '../publicAstridNetwork';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
@@ -9,6 +10,8 @@ import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
 const livingPlanetPoster = new URL('./living-planet-poster.png', import.meta.url).href;
+// Leave room for a cold mesh or embed download on a 2G connection.
+const firstDrawTimeoutMs = 120_000;
 const defaults = { zoom: planetCamera.zoom, x: 0, y: 0 };
 const sliders = [
   ['zoom', 'Zoom', .4, 3.6, .01],
@@ -74,10 +77,14 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const [inView, setInView] = useState(true);
   const [rendered, setRendered] = useState(false);
   const stackRef = useRef<HTMLDivElement>(null);
-  const [boot, setBoot] = useState(false);
+  const [boot, setBoot] = useState<'idle' | 'started' | 'stalled'>('idle');
   const [transitionLive, setTransitionLive] = useState(
     () => !!document.documentElement.dataset.astridPageTransition);
   const [finished, setFinished] = useState(false);
+  const visible = active && inView && !transitionLive;
+  // A stall keeps the local camera at full preview detail without fetching
+  // the fixed-angle poster reserved for unsupported or failed renderers.
+  const livePreview = canRender && boot !== 'stalled';
   const [adjustments, setAdjustments] = useState<Partial<typeof defaults & { angle: number }>>({});
   const tuning = { ...defaults, angle: planetAngle(session.getSnapshot().hours), ...adjustments };
   const [showTuner] = useState(() => {
@@ -121,7 +128,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         pen.putImageData(image, 0, 0);
         stack.dataset.armed = '';
       } else {
-        const step = reduced || !canRender ? previewSteps : previewFrame(progress.current).step;
+        const step = reduced || !livePreview ? previewSteps : previewFrame(progress.current).step;
         if (!paint(canvas, sky, step)) return;
         // Two tiny exposures of one pose. Only their mix changes while the
         // main thread is building the scene or waiting for the first draw.
@@ -148,13 +155,13 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       disposed = true;
       unsubscribe();
     };
-  }, [active, inView, canRender, finished, paint, reduced, rendered, session]);
+  }, [active, inView, canRender, livePreview, finished, paint, reduced, rendered, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
     const canvas = stack?.querySelector('canvas');
     const scene = stageRef.current?.querySelector<HTMLElement>('iframe, .planet-mobile');
-    if (!active || !inView || transitionLive || finished || !rendered || !engine || !stack || !scene || !canvas) return;
+    if (!visible || finished || !rendered || !engine || !stack || !scene || !canvas) return;
     const complete = () => {
       engine.finishDenoise();
       setFinished(true);
@@ -190,7 +197,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       stack.style.removeProperty('opacity');
       stack.style.removeProperty('--grain');
     };
-  }, [active, inView, transitionLive, finished, engine, rendered, reduced, session, paint]);
+  }, [visible, finished, engine, rendered, reduced, session, paint]);
 
   useLayoutEffect(() => {
     const field = stageRef.current?.parentElement;
@@ -215,23 +222,55 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, []);
 
   useEffect(() => {
-    if (boot || !canRender || !active || !inView || transitionLive) return;
+    if (boot !== 'idle' || !canRender || !visible) return;
     // Give the projected surface a paint before compiling the desktop world.
-    if (compact) { setBoot(true); return; }
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setBoot(true)); });
+    if (compact) { setBoot('started'); return; }
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setBoot('started')); });
     return () => cancelAnimationFrame(frame);
-  }, [active, inView, boot, canRender, transitionLive, compact]);
+  }, [visible, boot, canRender, compact]);
+
+  // Bound the entire wait, including the import, response body and GPU fence.
+  // A rendered globe has no timer. A lost context gets a fresh window to recover.
+  const remaining = useRef(firstDrawTimeoutMs);
+  useLayoutEffect(() => {
+    if (rendered || boot !== 'started' || !canRender) {
+      remaining.current = firstDrawTimeoutMs;
+      return;
+    }
+    if (!visible) return;
+    const start = performance.now();
+    const timer = window.setTimeout(() => setBoot('stalled'), remaining.current);
+    return () => {
+      window.clearTimeout(timer);
+      remaining.current = Math.max(0, remaining.current - (performance.now() - start));
+    };
+  }, [visible, boot, canRender, rendered]);
+
+  // Scrolling or switching rooms cannot restart a failed transfer.
+  useEffect(() => {
+    if (boot !== 'stalled') return;
+    const retry = () => setBoot('idle');
+    window.addEventListener('online', retry, { once: true });
+    return () => window.removeEventListener('online', retry);
+  }, [boot]);
 
   useEffect(() => {
     const stage = stageRef.current;
-    if (!canRender || !boot || !stage) return;
+    if (!canRender || boot !== 'started' || !stage) return;
     let mounted = true;
     let scene: PlanetEngineAPI | undefined;
-    const unavailable = () => { if (mounted) setUnavailable(true); };
+    const unavailable = () => {
+      if (!mounted) return;
+      // An offline fetch can't be fixed by downloading the larger poster.
+      // Keep the projected view and try the scene when connectivity returns.
+      if (navigator.onLine === false) setBoot('stalled');
+      else setUnavailable(true);
+    };
     const start = async () => {
       const callbacks: PlanetCallbacks = {
-        onReady: () => setRendered(true),
+        onReady: () => { if (mounted) setRendered(true); },
         onLost: () => {
+          if (!mounted) return;
           flushSync(() => {
             setFinished(false);
             setRendered(false);
@@ -261,8 +300,8 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, [boot, canRender, compact, mobile, reduced, session]);
 
   useLayoutEffect(() => {
-    engine?.setPaused(!active || !inView || transitionLive);
-  }, [active, inView, transitionLive, engine]);
+    engine?.setPaused(!visible);
+  }, [visible, engine]);
 
   useEffect(() => {
     if (!engine || !active || !inView) return;
@@ -279,10 +318,10 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       } as CSSProperties}>
       <div className="planet-stage" ref={stageRef}>
         {(!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true"
-          data-preview={canRender || undefined}>
+          data-preview={livePreview || undefined}>
             <canvas />
-            {canRender && !reduced && <div className="planet-grain-mix"><canvas className="planet-grain" /></div>}
-            {!poster && !canRender && <img src={livingPlanetPoster} decoding="async" alt="" />}
+            {livePreview && !reduced && <div className="planet-grain-mix"><canvas className="planet-grain" /></div>}
+            {!poster && !canRender && !conservePublicData() && <img src={livingPlanetPoster} decoding="async" alt="" />}
           </div>}
       </div>
       {showTuner && rendered && engine && <div className="planet-tuner">

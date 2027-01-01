@@ -72,6 +72,34 @@ describe('opening film transfer', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(['headers', 'body'])('releases playback on stalled %s even if the transfer ignores cancellation', async phase => {
+    vi.useFakeTimers();
+    try {
+      let resume!: () => void;
+      const stalled = new Promise<void>(resolve => { resume = resolve; });
+      const reply = response();
+      if (phase === 'headers') vi.mocked(fetch).mockReturnValueOnce(stalled.then(() => reply));
+      else {
+        const blob = reply.blob();
+        vi.spyOn(reply, 'blob').mockReturnValue(stalled.then(() => blob));
+        vi.mocked(fetch).mockResolvedValueOnce(reply);
+      }
+      const { result } = renderHook(() => useOpeningFilm(true, 0));
+      const opening = result.current(film);
+      const signal = vi.mocked(fetch).mock.calls[0][1]?.signal;
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+      await expect(opening?.ready).resolves.toBeNull();
+      resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('aborts on unmount and discards a late response even when fetch ignores cancellation', async () => {
     let finish!: (value: Response) => void;
     vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));

@@ -8,13 +8,21 @@ import { conservePublicData } from './publicAstridNetwork';
 function requestFilm(source: string) {
   const controller = new AbortController();
   let url: string | undefined;
-  const ready = fetch(source, { signal: controller.signal }).then(async response => {
-    if (response.status !== 200) return null;
+  // The decoder waits for the entire small opening. A connection can hang
+  // after headers as well as before them. Release the player's buffer hold
+  // and expose its usual retry even if a fetch wrapper ignores cancellation.
+  const timeout = window.setTimeout(() => controller.abort(), 20_000);
+  const cancelled = new Promise<null>(resolve => {
+    controller.signal.addEventListener('abort', () => resolve(null), { once: true });
+  });
+  const transfer = fetch(source, { signal: controller.signal }).then(async response => {
+    if (controller.signal.aborted || response.status !== 200) return null;
     const film = await response.blob();
     if (controller.signal.aborted || !film.size || film.type.split(';')[0] !== 'video/mp4') return null;
     url = URL.createObjectURL(film);
     return url;
   }).catch(() => null);
+  const ready = Promise.race([transfer, cancelled]).finally(() => window.clearTimeout(timeout));
   return {
     source,
     ready,

@@ -9,6 +9,7 @@ const originalObserver = window.ResizeObserver;
 
 afterEach(() => {
   window.ResizeObserver = originalObserver;
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -42,6 +43,18 @@ function observeSize() {
   };
   return () => measure();
 }
+
+it('lets the first resize delivery measure the opening strip without a synchronous layout on mount', () => {
+  const measure = observeSize();
+  const offsets = vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get');
+  const view = render(<Editor chapter={1} />);
+  const strip = view.container.querySelector('.astrid-timeline-surface')!;
+  expect(strip).toHaveAttribute('data-row', '52');
+  expect(offsets).not.toHaveBeenCalled();
+  act(() => measure());
+  expect(offsets).toHaveBeenCalled();
+  view.unmount();
+});
 
 it.each([
   { width: 1440, height: 620, video: [650, 366], tools: [220, 180] },

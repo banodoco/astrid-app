@@ -253,7 +253,10 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         lastStrip.current = stripBox(strip, section, relativeOffset(assembly, host), relativeOffset(frame, host));
         measureRows(frame.offsetWidth, frame.offsetHeight, strip.offsetWidth);
       };
-      measure();
+      // The first opening has fixed rows and no prior pose to preserve.
+      // Let the browser finish that layout before measuring the next stop.
+      // Keep synchronous measurements when returning from another chapter.
+      if (lastStrip.current) measure();
       const observer = new ResizeObserver(measure);
       observer.observe(frame);
       observer.observe(strip);

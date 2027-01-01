@@ -81,6 +81,18 @@
     clip-path: inset(calc(-1 * var(--j-offset)) -8px var(--j-offset));
     visibility: visible;
   }
+  @media (width < 540px) and (orientation: portrait) {
+    .astrid-public-site[data-journey]:not([data-reading]) .j-track[data-sheet-moving] {
+      /* Both panels travel by one chapter height. The taller opening
+         keeps its own clipping edge as the divider moves down. */
+      .j-sheet {
+        translate: 0 calc(-1 * var(--j-turn) * var(--j-note-height));
+      }
+      .astrid-landing-grid::after, .j-page-links {
+        transition: height var(--j-page-turn);
+      }
+    }
+  }
   /* The links tuck away first. On return let the brand lead the row,
      without holding the header offscreen through a quick reversal. */
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-note {

@@ -3368,7 +3368,7 @@ test('the five lake previews survive missing stills and recover on return', asyn
   await expect(shots.locator('img[src$="lake-02-wide.webp?retry=2"]')).toHaveCount(1);
 });
 
-test('one sheet and one next arrow stay in place as the opening changes both ways', async ({ page }) => {
+test('the divider follows the paper and the next arrow stays pinned through both turns', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=agent');
@@ -3383,7 +3383,8 @@ test('one sheet and one next arrow stay in place as the opening changes both way
     const rule = site.querySelector('.j-page-rule')!;
     const arrow = site.querySelector<HTMLAnchorElement>('.j-page-links a:last-child')!;
     const previous = site.querySelector<HTMLAnchorElement>('.j-page-links a:first-of-type')!;
-    const edge = rule.getBoundingClientRect().top;
+    const openingEdge = rule.getBoundingClientRect().top;
+    const chapterEdge = site.querySelector('#generate .j-note')!.getBoundingClientRect().top;
     const pin = arrow.getBoundingClientRect();
     let drift = 0,
       uncovered = 0,
@@ -3391,6 +3392,7 @@ test('one sheet and one next arrow stay in place as the opening changes both way
     const chapters = [];
     const sample = () => {
       const paper = getComputedStyle(grid, '::after');
+      const edge = rule.getBoundingClientRect().top;
       const bottom = grid.getBoundingClientRect().bottom;
       const button = arrow.getBoundingClientRect();
       if (paper.opacity !== '1' || paper.visibility === 'hidden' || paper.display === 'none')
@@ -3398,7 +3400,8 @@ test('one sheet and one next arrow stay in place as the opening changes both way
       drift = Math.max(
         drift,
         Math.abs(bottom - parseFloat(paper.height) - edge),
-        Math.abs(rule.getBoundingClientRect().top - edge),
+        openingEdge - edge,
+        edge - chapterEdge,
         Math.abs(button.left - pin.left),
         Math.abs(button.top - pin.top),
       );
@@ -3435,9 +3438,14 @@ test('one sheet and one next arrow stay in place as the opening changes both way
       } while (frames < 2 || performance.now() - start < duration);
       chapters.push(site.dataset.journey);
     }
-    return { connected: arrow.isConnected && rule.isConnected, drift, uncovered, overlap, chapters };
+    return {
+      connected: arrow.isConnected && rule.isConnected,
+      drift, uncovered, overlap, chapters,
+      gained: chapterEdge - openingEdge,
+    };
   });
   expect(result.connected).toBe(true);
+  expect(result.gained).toBeGreaterThan(20);
   expect(result.chapters).toEqual(['2', '3', '2', '1', '2', '3', '2', '1']);
   expect(result.drift).toBeLessThan(1.5);
   expect(result.uncovered).toBeLessThan(2);
@@ -4099,7 +4107,7 @@ test.describe('phone toolbar', () => {
     };
   }
 
-  test('switching the phone subtitle keeps three lines and the same chapter edge', async ({ page }) => {
+  test('switching the phone subtitle keeps three lines and restores the opening edge', async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 682 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home?experience=app');
@@ -4131,15 +4139,16 @@ test.describe('phone toolbar', () => {
     await page.addStyleTag({ content: '.j-sheet .astrid-hero-subtitle { inline-size: min-content; }' });
     await page.getByRole('link', { name: /Next chapter/ }).tap();
     await expect(site).toHaveAttribute('data-journey', '2');
-    await expect.poll(async () => Math.abs(await edge() - initial)).toBeLessThan(1);
+    await expect.poll(edge).toBeGreaterThan(initial + 20);
     await page.getByRole('link', { name: /Previous chapter/ }).tap();
     await expect(site).toHaveAttribute('data-journey', '1');
+    await expect.poll(async () => Math.abs(await edge() - initial)).toBeLessThan(1);
     await phrase.tap();
     await expect(phrase).toHaveText('creative agent');
     expect(await sizes.evaluate(stop => stop())).toBeLessThan(1);
   });
 
-  test('the progress line follows a rewrapped footer through a chapter return', async ({ page }) => {
+  test('a rewrapped opening leaves the shorter chapter footer and its editor unchanged', async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 654 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home?experience=agent');
@@ -4161,13 +4170,17 @@ test.describe('phone toolbar', () => {
       const top = el.dataset.journey === '1' ? sheet.top : note.top;
       return {
         height: sheet.height,
-        mismatch: Math.max(Math.abs(top - rule.top), Math.abs(sheet.height - note.height)),
+        noteHeight: note.height,
+        mismatch: Math.abs(top - rule.top),
         clearance: box('.j-sheet h1').top - rule.bottom,
-        editorGap: rule.top - box('.j-stage').bottom,
+        editorGap: note.top - box('.j-stage').bottom,
         arrow: box('.j-page-links a:last-of-type').top,
       };
     });
     const initial = await geometry();
+    expect(initial.height - initial.noteHeight).toBeGreaterThan(20);
+    expect(initial.editorGap).toBeGreaterThan(10);
+    expect(initial.editorGap).toBeLessThan(24);
     // Simulate the opening sentence wrapping further with different fonts.
     const wrap = await page.addStyleTag({ content: `
       .j-sheet .astrid-hero-subtitle::after {
@@ -4178,8 +4191,10 @@ test.describe('phone toolbar', () => {
     for (const [chapter, action] of [['1', null], ['2', /Next chapter/], ['1', /Previous chapter/]] as const) {
       if (action) await page.getByRole('link', { name: action }).tap();
       await expect(site).toHaveAttribute('data-journey', chapter);
+      await expect(site.locator('.j-track')).not.toHaveAttribute('data-sheet-moving', '');
       await expect.poll(async () => (await geometry()).mismatch).toBeLessThan(1);
       const frame = await geometry();
+      expect(Math.abs(frame.noteHeight - initial.noteHeight)).toBeLessThan(1);
       expect(Math.abs(frame.editorGap - initial.editorGap)).toBeLessThan(1);
       expect(Math.abs(frame.arrow - initial.arrow)).toBeLessThan(1);
       if (chapter === '1') expect(frame.clearance).toBeGreaterThan(7);
@@ -4367,6 +4382,7 @@ test.describe('phone toolbar', () => {
       await page.setViewportSize({ width: 390, height: 664 + difference });
     };
     await toolbar(false);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home');
     const site = page.locator(main);
     await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
@@ -4379,10 +4395,12 @@ test.describe('phone toolbar', () => {
           editor: box('.astrid-editor-stage').height,
           example: box('.j-stage').height,
           sheet: innerHeight - box('.j-page-rule').top,
+          note: box('#generate .j-note').height,
           arrow: innerHeight - box('.j-page-links a:last-of-type').bottom,
         };
       });
     const initial = await sizes();
+    expect(initial.note).toBeLessThan(initial.sheet - 20);
     await toolbar(true);
     if (cdp) {
       await expect.poll(sizes).toEqual(initial);
@@ -4393,8 +4411,11 @@ test.describe('phone toolbar', () => {
     }
     await page.getByRole('link', { name: /Next chapter/ }).tap();
     await expect(site).toHaveAttribute('data-journey', '2');
+    await expect(site.locator('.j-track')).not.toHaveAttribute('data-sheet-moving', '');
+    const chapter = { ...initial, sheet: initial.note };
+    if (cdp) await expect.poll(sizes).toEqual(chapter);
     await toolbar(false);
-    await expect.poll(sizes).toEqual(initial);
+    await expect.poll(sizes).toEqual(chapter);
     await expect
       .poll(() => page.locator('#generate').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
       .toBeLessThan(2);

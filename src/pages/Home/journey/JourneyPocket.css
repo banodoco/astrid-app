@@ -467,7 +467,7 @@
     --j-foot: calc(clamp(151px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
   }
 }
-@media (width < 540px) and (height <= 700px) {
+@media (width < 540px) and (height <= 700px) and (orientation: landscape) {
   .j-copy .j-note {
     container: note / size;
   }
@@ -850,7 +850,7 @@
       bottom: calc(var(--j-result) + var(--j-toolbar-gap) + 2px);
     }
 
-    /* The separately pinned copy, rule and chat share that same edge. */
+    /* Match the rule to the opening, including any extra wrapped lines. */
     .j-track {
       --j-foot: max(var(--j-foot-reserve), var(--j-sheet-height, 0px));
     }
@@ -911,9 +911,59 @@
     /* Two tight display lines, then three lines of copy. The grid also
        measures the sheet if a fallback font needs more room. */
     --j-foot: calc(var(--j-pad) + 1.8 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
-  }
-  .astrid-public-site:not([data-reading]) .j-copy .j-note {
-    padding-top: calc(var(--j-pad) + 4px);
+
+    /* Chapter titles and descriptions have two lines each. Keep the
+       opening's measured row intact so returning to it never reflows it. */
+    --j-note-title: var(--j-title);
+    --j-note-body: var(--j-body);
+    --j-note-gap: var(--j-copy-gap);
+    /* Use the same small viewport as the editor when toolbars retract. */
+    &[data-phone-fit='compact'] {
+      --j-note-title: clamp(28px, 8.5vw, 32px);
+      --j-note-body: 14px;
+      --j-note-gap: 7px;
+    }
+    @media (width <= 374px) {
+      --j-note-title: 29px;
+      --j-note-body: 14px;
+    }
+    &[data-phone-fit='short'] {
+      --j-note-title: 25px;
+      --j-note-body: 13px;
+      --j-note-gap: 5px;
+    }
+    --j-note-height: calc(
+      var(--j-pad) + 2 * var(--j-note-title) + var(--j-note-gap) +
+      2.74 * var(--j-note-body) + var(--j-cap) + var(--j-base)
+    );
+    .j-copy .j-note h2 {
+      font-size: var(--j-note-title);
+    }
+    .j-note .j-deck {
+      font-size: var(--j-note-body);
+      margin-top: var(--j-note-gap);
+      max-width: none;
+    }
+    /* Fit the illustration before the first turn, even while the opening
+       covers it. The live timeline measures this destination in advance. */
+    .j-stage, .j-copy {
+      --j-foot: var(--j-note-height);
+    }
+    .j-stage {
+      grid-row-end: auto;
+      bottom: calc(var(--j-after) + 2px);
+    }
+    &:not([data-journey='1']) .j-track {
+      --j-foot: var(--j-note-height);
+    }
+    .astrid-landing-grid::after {
+      position: absolute;
+      bottom: 0;
+    }
+    .astrid-landing-grid::after, .j-page-links {
+      align-self: end;
+      height: var(--j-foot);
+    }
   }
   .j-sheet .astrid-hero-detail > :first-child {
     margin-block: var(--j-copy-gap) 9px;

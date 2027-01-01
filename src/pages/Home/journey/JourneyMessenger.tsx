@@ -416,13 +416,15 @@ function useConversationScroll(
   }
   const [reading, setReading] = useState(false);
   const wasOpen = useRef(false);
+  const previousSection = useRef(d.section);
   useLayoutEffect(() => {
-    // All launchers start on the newest arrival after a reversal. Leave
-    // the visitor's place in scrollback alone if nothing has arrived.
+    const returnedHome = d.section === 1 && previousSection.current !== 1;
+    previousSection.current = d.section;
     if (!open) {
       held.current = false;
       deferred.current = false;
-      if (d.section === 1) {
+      // Only a return can carry tour scrollback into the opening.
+      if (returnedHome) {
         last.current = undefined;
         setReading(false);
         const el = reader.current;
@@ -435,6 +437,7 @@ function useConversationScroll(
         flow.current?.style.removeProperty('--chat-pad-end');
       }
     } else if (!wasOpen.current && unread) {
+      // Leave the visitor's place in scrollback alone if nothing arrived.
       last.current = undefined;
     }
     wasOpen.current = open;

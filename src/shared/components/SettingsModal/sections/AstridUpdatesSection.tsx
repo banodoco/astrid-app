@@ -7,7 +7,7 @@ import { UpdateResolutionActions } from '@/shared/components/RuntimeConnection/U
 import { CopyCommandRow } from '@/shared/components/RuntimeConnection/CopyInstallCommand.tsx';
 import { DiagnosticsFallback } from '@/shared/components/RuntimeConnection/DownloadDiagnosticsButton.tsx';
 import { fetchDiagnosticsReport, saveDiagnosticsReport } from '@/shared/components/RuntimeConnection/diagnosticsDownload.ts';
-import { ASTRID_COMMANDS, installCommand, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, updateNeededSentence, type UpdateDirection } from '@/shared/components/RuntimeConnection/copy.ts';
+import { ASTRID_COMMANDS, installCommand, LOCAL_REPAIR, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, updateNeededSentence, type UpdateDirection } from '@/shared/components/RuntimeConnection/copy.ts';
 import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection.ts';
 import { resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
 import { loadLocalPageStatus, localUpdateStatus, pageInstallType } from '@/shared/lib/updates/pageUpdateStatus.ts';
@@ -168,12 +168,16 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
   const operationMessage = operation.status && !operation.pending ? operationResult || null : null;
   const updateCard = currentResolution?.card === 'notice' || currentResolution?.card === 'update';
   const updateAvailable = (Boolean(currentStatus) || Boolean(compatibility)) && updateCard;
-  // A degraded direct install repairs with the plain install line, which has no --update. A source checkout has no such line here.
+  // A degraded direct install repairs with the plain install line, which has no --update. A degraded local dev
+  // workspace repairs by restarting its launcher, which owns both halves. A source checkout has no such line here.
   const services = operation.health?.services ?? [];
   // An available update already offers Update now and its command, so the repair row waits until none is offered.
   // A failed update already offers the plain install line in its actions, so the repair row does not repeat it.
-  const repairNeeded = installType === 'installer' && !updateAvailable && !installerUpdateFailed(operation) && (operation.health?.status === 'degraded' || services.some((service) => service.state === 'failed'));
-  const repairCommand = detectPlatform() === 'windows' ? ASTRID_COMMANDS.windows : ASTRID_COMMANDS.macLinux;
+  const localRepair = installType === 'fully-local';
+  const repairNeeded = (installType === 'installer' || localRepair) && !updateAvailable && !installerUpdateFailed(operation) && (operation.health?.status === 'degraded' || services.some((service) => service.state === 'failed'));
+  const repairCommand = localRepair ? LOCAL_REPAIR.command : detectPlatform() === 'windows' ? ASTRID_COMMANDS.windows : ASTRID_COMMANDS.macLinux;
+  const repairTitle = localRepair ? LOCAL_REPAIR.title : ASTRID_STATUS_COPY.repairTitle;
+  const repairDescription = localRepair ? LOCAL_REPAIR.description : ASTRID_STATUS_COPY.repairDescription;
   // An old Astrid with no newer release to name (a source checkout has none) is titled by its card instead.
   const releaseLine = currentStatus && (!compatibility || statusInstallType !== 'source' && currentStatus.servedRelease > currentStatus.release);
   const statusLine = (operation.updated && !operation.pending ? updatedLine(operation.updated, currentStatus?.versions) : null)
@@ -232,8 +236,8 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
     </SettingsRow>}
     {/* A receipt that asks for the repair command already offers it. */}
     {repairNeeded && lastRun?.command !== 'repair' && <SettingsRow
-      label={<p className="font-medium text-foreground">{ASTRID_STATUS_COPY.repairTitle}</p>}
-      description={ASTRID_STATUS_COPY.repairDescription}
+      label={<p className="font-medium text-foreground">{repairTitle}</p>}
+      description={repairDescription}
     >
       <CopyCommandRow command={repairCommand} label={RUNTIME_CONNECTION_COPY.agent.commandCopy} copiedLabel={RUNTIME_CONNECTION_COPY.agent.commandCopied} />
     </SettingsRow>}

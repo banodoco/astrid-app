@@ -19,6 +19,11 @@ export interface UpdateStatus extends ReleaseVersionMetadata {
   readonly resolution: UpdateResolutionInput;
 }
 
+/** The one direction rule for hosted and local alike: behind only when both releases are known numbers and the installed one is lower. Unknown is never behind. */
+function releaseBehind(installedRelease: number | undefined, servedRelease: number | undefined): boolean {
+  return isReleaseNumber(installedRelease) && isReleaseNumber(servedRelease) && installedRelease < servedRelease;
+}
+
 function releaseNumber(value: unknown): number {
   if (!isReleaseNumber(value)) throw new Error('Release information was invalid');
   return value;
@@ -52,7 +57,7 @@ export async function checkHostedUpdate(health: InstallerUpdateHealth, fetchImpl
     requiredReason = required.reason;
   }
   const metadata = readVersionMetadata(manifest);
-  const behind = installedReleaseKnown && installedRelease < servedRelease;
+  const behind = releaseBehind(rawInstalledRelease, servedRelease);
   const app = APP_BUILD || build.app;
   const managedBy = health.identity?.managed_by;
   return {
@@ -72,10 +77,14 @@ export async function checkLocalUpdate(fetchImpl: typeof fetch = fetch): Promise
   const parsed: unknown = await response.json();
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Local launcher update status was invalid');
   const body = parsed as Record<string, unknown>;
-  if (typeof body.app !== 'string' || !body.app || typeof body.servedApp !== 'string' || !body.servedApp || typeof body.behind !== 'boolean') {
+  // `app` is the checkout's own HEAD and is empty on a checkout with no Git history. The launcher's `behind` is
+  // not read: the page derives direction from the releases, so one rule serves hosted and local alike.
+  if (typeof body.app !== 'string' || typeof body.servedApp !== 'string' || !body.servedApp) {
     throw new Error('Local launcher update status was invalid');
   }
-  const release = body.release === undefined ? 0 : releaseNumber(body.release);
+  const rawInstalledRelease = installedReleaseOf(body);
+  const installedReleaseKnown = rawInstalledRelease !== undefined;
+  const release = rawInstalledRelease ?? 0;
   const servedRelease = body.servedRelease === undefined ? 0 : releaseNumber(body.servedRelease);
   const requiredRelease = body.requiredRelease === undefined ? undefined : releaseNumber(body.requiredRelease);
   const requiredReason = typeof body.requiredReason === 'string' ? body.requiredReason : undefined;
@@ -84,11 +93,12 @@ export async function checkLocalUpdate(fetchImpl: typeof fetch = fetch): Promise
     throw new Error('Required update information was invalid');
   }
   const metadata = readVersionMetadata(body);
+  const behind = releaseBehind(rawInstalledRelease, servedRelease);
   // The launcher says why an install cannot update itself (today only "source"); keep it so the one line can explain it.
   const updateReason = body.reason === 'source' ? 'source' as const : undefined;
-  return { release, app: body.app, servedRelease, servedApp: body.servedApp, behind: body.behind, installedReleaseKnown: body.release !== undefined, managedBy: null, selfUpdate: body.self_update === true,
+  return { release, app: body.app, servedRelease, servedApp: body.servedApp, behind, installedReleaseKnown, managedBy: null, selfUpdate: body.self_update === true,
     ...metadata,
-    resolution: { installedRelease: release, servedRelease,
-      ...(metadata.versions === undefined ? {} : { versions: metadata.versions }), ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }), releaseBehind: body.behind,
+    resolution: { ...(installedReleaseKnown ? { installedRelease: release } : {}), servedRelease,
+      ...(metadata.versions === undefined ? {} : { versions: metadata.versions }), ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }), releaseBehind: behind,
       ...(updateReason ? { updateReason } : {}) } };
 }

@@ -4,7 +4,7 @@ import { Button } from '@/shared/components/ui/button.tsx';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { MinkRunner } from '@/shared/components/MinkRunner/MinkRunner.tsx';
 import { ToolbarPointer } from '@/shared/components/ToolbarPointer/ToolbarPointer.tsx';
-import type { RuntimeConnectionPanelExit, RuntimeConnectionValue } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
+import { isIdentityLoss, type RuntimeConnectionPanelExit, type RuntimeConnectionValue, type RuntimeIdentityLoss } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { runtimeOrigin } from '@/integrations/runtime/connection.ts';
 import { ASTRID_HELP_URL } from '@/integrations/astrid/help.ts';
 import { useSendLinkToComputer } from '@/pages/Home/useSendLinkToComputer.ts';
@@ -368,14 +368,48 @@ function UpdateNeededCard({ connection, onBack }: { readonly connection: Runtime
   return <Card title={resolution.card === 'newer' ? 'Astrid on this computer is newer' : resolution.title ?? updateNeeded.title} sentence={resolution.body ?? updateNeeded.sentence} onBack={onBack} action={<><UpdateResolutionActions resolution={resolution} operation={operation} reasonLineShown />{(direction === 'equal' || direction === 'unknown') && <DownloadDiagnosticsButton />}</>} status={COPY.waiting} help={<HelpLink />} />;
 }
 
-function RestartReloadButton() {
+function RestartReloadButton({ label = COPY.restarted.reload }: { readonly label?: string }) {
   const guarded = useGuardedReload();
-  return <div><Button type="button" className="w-full" disabled={guarded.pending} onClick={() => void guarded.reload()}>{COPY.restarted.reload}</Button>{guarded.error && <p role="alert">{guarded.error}</p>}</div>;
+  return <div><Button type="button" className="w-full" disabled={guarded.pending} onClick={() => void guarded.reload()}>{label}</Button>{guarded.error && <p role="alert">{guarded.error}</p>}</div>;
+}
+
+/**
+ * A local workspace whose launcher lost its Astrid, or whose Astrid is not this page's version. The launcher owns the
+ * Runtime on this computer, so there is no install command and no tour to fall back to: retry, with what to restart.
+ */
+function LocalRuntimeCard({ connection, incompatible = false }: { readonly connection: RuntimeConnectionValue; readonly incompatible?: boolean }) {
+  const message = incompatible ? COPY.localWorkspace.incompatible : COPY.localWorkspace.unavailable;
+  return <Card
+    title={message.title}
+    sentence={message.sentence}
+    action={<div className="space-y-2">
+      <Button type="button" className="h-11 w-full rounded-xl" disabled={connection.isChecking} onClick={connection.connect}>{COPY.localWorkspace.retry}</Button>
+      <p className="text-xs text-muted-foreground">{message.guidance}</p>
+    </div>}
+    status={COPY.waiting}
+  />;
+}
+
+/** A guarded reload is the only way on once the Runtime answering is no longer the one this page connected to. */
+function LocalIdentityCard({ loss }: { readonly loss: RuntimeIdentityLoss }) {
+  const message = loss === 'instance-changed' ? COPY.localWorkspace.restarted : COPY.localWorkspace.workspaceChanged;
+  return <Card title={message.title} sentence={message.sentence} action={<RestartReloadButton label={message.reload} />} />;
+}
+
+/** The local workspace's screens: the launcher's own failure states, never the hosted install or tour ones. */
+function localScreenFor(connection: RuntimeConnectionValue): { name: string; card: ReactNode } | null {
+  const { gateLoss, state } = connection;
+  if (isIdentityLoss(gateLoss)) return { name: `local_${gateLoss}`, card: <LocalIdentityCard loss={gateLoss} /> };
+  if (gateLoss === 'incompatible' || state.status === 'update_needed') return { name: 'local_incompatible', card: <LocalRuntimeCard connection={connection} incompatible /> };
+  if (gateLoss === 'unavailable' || state.status === 'not_running' || state.status === 'refused') return { name: 'local_unavailable', card: <LocalRuntimeCard connection={connection} /> };
+  if (state.status === 'restart') return { name: 'local_restarted', card: <LocalIdentityCard loss="instance-changed" /> };
+  return null;
 }
 
 /** The screen for a connection: its name (the journey and Layout tests read it) and its card. */
 function screenFor(connection: RuntimeConnectionValue, onBack?: () => void): { name: string; card: ReactNode } | null {
   const { state } = connection;
+  if (connection.localWorkspace) return localScreenFor(connection);
   switch (state.status) {
     case 'needs_permission': return { name: connection.isChecking ? 'pending' : 'permission', card: <PermissionCard connection={connection} onBack={onBack} /> };
     case 'phone': return { name: 'phone', card: <PhoneCard onBack={onBack} /> };

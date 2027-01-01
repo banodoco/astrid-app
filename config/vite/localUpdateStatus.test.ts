@@ -29,33 +29,24 @@ describe('local update status endpoint boundary', () => {
     expect(valid('POST', base[1], base[2], base[3], base[4], base[5], undefined, 'text/plain', base[8], base[9])).toBe(false);
   });
 
-  it('reports behind from the backend release alone', () => {
-    expect(localUpdateBehind(5, 4, true)).toBe(true);
-    expect(localUpdateBehind(4, 4, true)).toBe(false);
-    expect(localUpdateBehind(3, 4, false)).toBe(false);
-    expect(localUpdateBehind(3, 4, true)).toBe(false);
-  });
 
   it('judges behind by release numbers alone, never by App Git ancestry', () => {
     // Behind: installed release lower than the available release, whatever Git says.
-    expect(localUpdateBehind(5, 3, true)).toBe(true);
-    expect(localUpdateBehind(5, 3, false)).toBe(true);
+    expect(localUpdateBehind(5, 3)).toBe(true);
     // Equal releases are current even when App Git history is behind: not behind.
-    expect(localUpdateBehind(4, 4, false)).toBe(false);
-    expect(localUpdateBehind(4, 4, true)).toBe(false);
+    expect(localUpdateBehind(4, 4)).toBe(false);
     // Ahead: installed release higher than available is never behind (no downgrade offer).
-    expect(localUpdateBehind(4, 5, false)).toBe(false);
-    expect(localUpdateBehind(4, 5, true)).toBe(false);
+    expect(localUpdateBehind(4, 5)).toBe(false);
     // Unknown either side is never behind: the caller offers diagnosis, not an update.
-    expect(localUpdateBehind(undefined, 3, false)).toBe(false);
-    expect(localUpdateBehind(5, undefined, false)).toBe(false);
-    expect(localUpdateBehind(undefined, undefined, false)).toBe(false);
-    expect(localUpdateBehind(Number.NaN, 3, false)).toBe(false);
-    expect(localUpdateBehind(5, Number.NaN, false)).toBe(false);
-    expect(localUpdateBehind(-1, 3, false)).toBe(false);
-    expect(localUpdateBehind(5, -1, false)).toBe(false);
-    expect(localUpdateBehind(1.5, 3, false)).toBe(false);
-    expect(localUpdateBehind(5, 1.5, false)).toBe(false);
+    expect(localUpdateBehind(undefined, 3)).toBe(false);
+    expect(localUpdateBehind(5, undefined)).toBe(false);
+    expect(localUpdateBehind(undefined, undefined)).toBe(false);
+    expect(localUpdateBehind(Number.NaN, 3)).toBe(false);
+    expect(localUpdateBehind(5, Number.NaN)).toBe(false);
+    expect(localUpdateBehind(-1, 3)).toBe(false);
+    expect(localUpdateBehind(5, -1)).toBe(false);
+    expect(localUpdateBehind(1.5, 3)).toBe(false);
+    expect(localUpdateBehind(5, 1.5)).toBe(false);
   });
 
   it('does not call an equal or ahead local install behind when the served App is not an ancestor', async () => {
@@ -325,9 +316,18 @@ describe('local update status endpoint boundary', () => {
           ? { app: '0000000000000000000000000000000000000000', release: 3 }
           : { release: 3 },
       ), { status: 200 })));
-      const localGit = await run();
-      expect(localGit).toEqual(unavailable('local_git_ancestry_lookup'));
-      expect(localGit.rawBody).not.toContain(checkout);
+      // Behind is judged by release numbers alone: a checkout with no Git history still answers from its
+      // manifest release, and App commit ancestry is never consulted and is never a failure stage.
+      const noGit = await run();
+      expect(noGit.response.statusCode).toBe(200);
+      expect(noGit.body).toMatchObject({ release: 3, servedRelease: 3, behind: false });
+      expect(noGit.body).not.toHaveProperty('stage');
+
+      // The one local failure left is an unreadable install manifest: diagnosed, with no path leaked.
+      await writeFile(manifestPath, JSON.stringify({ release: 'oops' }));
+      const unreadableManifest = await run();
+      expect(unreadableManifest).toEqual(unavailable('local_manifest_read'));
+      expect(unreadableManifest.rawBody).not.toContain(checkout);
     } finally {
       if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;
       else process.env.ASTRID_LOCAL_UPDATE_STATUS = originalFlag;

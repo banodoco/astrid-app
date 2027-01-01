@@ -60,6 +60,8 @@ describe('installerUpdateReasonOf', () => {
     ['source', 'source'],
     ['needs-repair', 'self-update-unavailable'],
     ['managed-elsewhere', 'self-update-unavailable'],
+    // The Runtime's status-only name for a source Astrid its local launcher started (Plan 30 LA-5): kept, never the generic line.
+    ['local-launcher', 'local-launcher'],
   ];
 
   it.each(RUNTIME_REASON_MAPPING)('maps the Runtime reason %s', (reason, expected) => {

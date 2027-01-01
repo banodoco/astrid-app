@@ -789,3 +789,55 @@ describe('RuntimeConnectionPanel', () => {
     });
   });
 });
+
+/**
+ * The launcher's own screens. This page was served by the person's launcher, so the Runtime on this computer is the
+ * launcher's to start: nothing here installs Astrid, offers the setup block, or sends anyone back to the tour.
+ */
+describe('RuntimeConnectionPanel: a declared local workspace', () => {
+  const local = (state: RuntimeConnectionValue['state'], overrides: Partial<RuntimeConnectionValue> = {}) =>
+    panel(connectionFor(state, { localWorkspace: true, gateLoss: null, ...overrides }));
+
+  const localOnly = () => {
+    expect(shownText()).not.toContain('curl -fsSL');
+    expect(document.querySelector('[aria-label="Astrid setup"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  };
+
+  it('offers a retry and what to restart when the launcher lost its Astrid, never install help', () => {
+    const connect = vi.fn();
+    local({ status: 'not_running' }, { connect, gateLoss: 'unavailable' });
+
+    expect(screen.getByTestId('runtime-not-connected')).toHaveAttribute('data-state', 'local_unavailable');
+    expect(screen.getByRole('heading', { name: "Astrid isn't answering on this computer" })).toBeInTheDocument();
+    expect(screen.getByText('Restart your local launcher, or the Astrid Runtime it started, then retry.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
+    expect(connect).toHaveBeenCalledOnce();
+    localOnly();
+  });
+
+  it('turns the same screen into local update guidance for an incompatible Runtime', () => {
+    local({ status: 'update_needed' }, { gateLoss: 'incompatible' });
+
+    expect(screen.getByTestId('runtime-not-connected')).toHaveAttribute('data-state', 'local_incompatible');
+    expect(screen.getByRole('heading', { name: 'Update Astrid on this computer' })).toBeInTheDocument();
+    expect(screen.getByText('Update Astrid on this computer, restart it, then retry.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry connection' })).toBeInTheDocument();
+    // The hosted update card's title and installer route stay on the hosted panel.
+    expect(screen.queryByRole('heading', { name: 'Update Astrid' })).toBeNull();
+    localOnly();
+  });
+
+  it.each([
+    ['instance-changed', 'Astrid restarted'],
+    ['realm-changed', 'This launcher serves a different workspace'],
+    ['actor-changed', 'This launcher serves a different workspace'],
+  ] as const)('offers a guarded reload for a %s loss, and never a silent resume', (gateLoss, title) => {
+    local({ status: 'restart' }, { gateLoss, isConnected: false });
+
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull();
+    localOnly();
+  });
+});

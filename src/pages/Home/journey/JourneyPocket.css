@@ -49,6 +49,7 @@
     --j-cap: clamp(52px, 6.4svh, 60px);
     --j-pad: clamp(12px, 1.65 * var(--j-unit), 18px);
     --j-control: 44px;
+    --j-arrow-inset: 7px;
     --j-control-gap: 6px;
     --j-pair: calc(2 * var(--j-control) + var(--j-control-gap));
   }
@@ -316,7 +317,7 @@
     clip-path: polygon(0 0, 100% 0, 100% 37%, 50% 100%, 0 37%);
   }
   .j-page-links a {
-    --j-face: min(var(--j-control), calc(var(--j-cap) - 14px));
+    --j-face: min(var(--j-control), calc(var(--j-cap) - 2 * var(--j-arrow-inset)));
     --j-fill: var(--astrid-panel);
     position: relative;
     display: grid;
@@ -908,9 +909,16 @@
     --j-gutter: clamp(2px, 5vw - 14px, 10px);
     --j-bottom-gap: clamp(10px, 1.5 * var(--j-unit), 13px);
     --j-cap: clamp(50px, 6.1 * var(--j-unit), 52px);
-    /* Two tight display lines, then three lines of copy. The grid also
-       measures the sheet if a fallback font needs more room. */
-    --j-foot: calc(var(--j-pad) + 1.8 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 9px + var(--j-cap) + var(--j-base));
+    /* Keep a heading and its explanation close. Leave a full top pad
+       between the explanation and the first visible control. */
+    --j-action-gap: var(--j-pad);
+    --j-foot: calc(
+      var(--j-pad) + 1.8 * var(--j-intro-heading) + var(--j-copy-gap) +
+      3.78 * var(--j-intro-body) + var(--j-action-gap) + var(--j-cap) + var(--j-base)
+    );
+    .j-sheet .astrid-hero-detail > :first-child {
+      margin-block: var(--j-copy-gap) var(--j-action-gap);
+    }
 
     /* Chapter titles and descriptions have two lines each. Keep the
        opening's measured row intact so returning to it never reflows it. */
@@ -918,7 +926,7 @@
     --j-note-body: var(--j-body);
     --j-note-gap: var(--j-copy-gap);
     /* Use the same small viewport as the editor when toolbars retract. */
-    &[data-phone-fit='compact'] {
+    &:where([data-phone-fit='compact']) {
       --j-note-title: clamp(28px, 8.5vw, 32px);
       --j-note-body: 14px;
       --j-note-gap: 7px;
@@ -932,16 +940,19 @@
       --j-note-body: 13px;
       --j-note-gap: 5px;
     }
+    /* The arrow faces already sit inside the action row. Count that
+       space once, and keep the whole row available for taps. */
+    --j-note-clearance: calc(var(--j-action-gap) - var(--j-arrow-inset));
     --j-note-height: calc(
       var(--j-pad) + 2 * var(--j-note-title) + var(--j-note-gap) +
-      2.74 * var(--j-note-body) + var(--j-cap) + var(--j-base)
+      2.74 * var(--j-note-body) + var(--j-note-clearance) + var(--j-cap) + var(--j-base)
     );
     .j-copy .j-note h2 {
       font-size: var(--j-note-title);
     }
     .j-note .j-deck {
       font-size: var(--j-note-body);
-      margin-top: var(--j-note-gap);
+      margin-block: var(--j-note-gap) var(--j-note-clearance);
       max-width: none;
     }
     /* Fit the illustration before the first turn, even while the opening
@@ -965,9 +976,6 @@
       height: var(--j-foot);
     }
   }
-  .j-sheet .astrid-hero-detail > :first-child {
-    margin-block: var(--j-copy-gap) 9px;
-  }
   .astrid-hero-copy .j-sheet h1 {
     --j-title: var(--j-intro-heading, 10vw);
     font-size: var(--j-title);
@@ -978,8 +986,8 @@
     line-height: 1.26;
     max-width: none;
   }
-  /* The three phone lines already have block breaks. Don't let a word
-     swap add a soft break to the height shared by all chapters. */
+  /* The three phone lines already have block breaks. Keep the opening
+     height steady while switching between App and Agent. */
   .astrid-public-site:not([data-reading]) .j-sheet .astrid-hero-subtitle {
     white-space: nowrap;
   }

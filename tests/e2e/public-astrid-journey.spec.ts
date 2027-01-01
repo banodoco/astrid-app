@@ -4117,7 +4117,12 @@ test.describe('phone toolbar', () => {
     });
     const phrase = site.locator('.astrid-audience-phrase');
     const edge = () => site.locator('.j-page-rule').evaluate(el => el.getBoundingClientRect().top);
+    const actionGap = () => site.evaluate(el => {
+      const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+      return box('.j-sheet .astrid-button').top - box('.j-sheet .astrid-hero-subtitle').bottom;
+    });
     const initial = await edge();
+    expect(await actionGap()).toBeGreaterThanOrEqual(12);
     // Sample resizes during the dissolve, including while the opening is hidden.
     const sizes = await site.evaluateHandle(el => {
       const copy = el.querySelector('.astrid-hero-subtitle')!;
@@ -4135,11 +4140,19 @@ test.describe('phone toolbar', () => {
     });
     await phrase.tap();
     await expect(phrase).toHaveText('video editor');
+    expect(await actionGap()).toBeGreaterThanOrEqual(12);
     // Exercise the narrowest intrinsic width the grid can assign during a refit.
     await page.addStyleTag({ content: '.j-sheet .astrid-hero-subtitle { inline-size: min-content; }' });
     await page.getByRole('link', { name: /Next chapter/ }).tap();
     await expect(site).toHaveAttribute('data-journey', '2');
     await expect.poll(edge).toBeGreaterThan(initial + 20);
+    await expect(site.locator('.j-track')).not.toHaveAttribute('data-sheet-moving', '');
+    const arrowGap = await site.evaluate(el =>
+      el.querySelector('.j-page-links .j-arrow-face')!.getBoundingClientRect().top -
+      el.querySelector('#generate .j-deck')!.getBoundingClientRect().bottom,
+    );
+    expect(arrowGap).toBeGreaterThanOrEqual(11);
+    expect(Math.abs(arrowGap - await actionGap())).toBeLessThan(4);
     await page.getByRole('link', { name: /Previous chapter/ }).tap();
     await expect(site).toHaveAttribute('data-journey', '1');
     await expect.poll(async () => Math.abs(await edge() - initial)).toBeLessThan(1);

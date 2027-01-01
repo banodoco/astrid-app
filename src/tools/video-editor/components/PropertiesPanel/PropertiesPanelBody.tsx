@@ -30,7 +30,7 @@ import {
   DataItemInspectorSection,
   DataLaneSummarySection,
   InspectorRegistrySections,
-} from './PropertiesPanel.tsx';
+} from './InspectorSections.tsx';
 
 export interface PropertiesPanelProps {
   /** Timeline-scoped assets live behind this tab so they do not hide the editor tabs. */

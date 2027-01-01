@@ -1,6 +1,8 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
 import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
+import { loadTimelineJsonFromProvider, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { generationTrackHeights } from './journey/useJourneyPose.ts';
@@ -17,17 +19,33 @@ import {
   PublicAstridTimeline,
 } from './PublicAstridEditorParts.tsx';
 import type { PublicAstridExampleBundle } from './publicAstridExample.tsx';
+import type { PublicAstridScriptedConversation } from './PublicAstridScriptedConversation.tsx';
 import './PublicAstridMountedEditor.css';
+
+/**
+ * Resolve the packaged opening cut before React mounts the editor. This reads
+ * only the local document and registry, never the film. Each mount still owns
+ * its mutable journey session, including the version used on a chapter change.
+ */
+export async function preparePublicAstridEditor(example: PublicAstridExampleBundle) {
+  const opening = createJourneySession(example).example;
+  // Replacement packages keep their own provider and normal query lifecycle.
+  if (opening === example) return undefined;
+  const { dataProvider, timelineId } = opening;
+  // Leave load errors and retries to the normal editor query path.
+  return loadTimelineJsonFromProvider(dataProvider, dataProvider, timelineId).catch(() => undefined);
+}
 
 export interface PublicAstridMountedEditorProps {
   example: PublicAstridExampleBundle;
+  initialTimelineData?: TimelineData;
+  inspectorPanel?: typeof PropertiesPanelBody;
+  conversationPanel?: typeof PublicAstridScriptedConversation;
   audience: 'app' | 'agent';
   timelineRowHeight?: number;
   filmLoader?: ReactNode;
   attempt: number;
   active?: boolean;
-  transportOutlet: HTMLDivElement | null;
-  onTransportOutletChange: (outlet: HTMLDivElement | null) => void;
   playerRef: RefCallback<HTMLElement>;
   inspectorRef: RefCallback<HTMLElement>;
   timelineRef: RefCallback<HTMLElement>;
@@ -102,15 +120,29 @@ function PreviewRetry() {
 }
 
 /** Loads the real shared editor only after the light landing shell can paint. */
-export function PublicAstridMountedEditor({
+export const PublicAstridMountedEditor = memo(function PublicAstridMountedEditor({
   example,
+  initialTimelineData,
+  ...props
+}: PublicAstridMountedEditorProps) {
+  const [session] = useState(() => createJourneySession(example));
+  return (
+    <PublicAstridEditorProvider example={session.example} initialTimelineData={initialTimelineData} previewFailureEnabled>
+      <EditorSurfaces {...props} session={session} />
+    </PublicAstridEditorProvider>
+  );
+});
+
+// Keep portal attachment and journey updates below the runtime provider.
+function EditorSurfaces({
+  session,
+  inspectorPanel,
+  conversationPanel,
   audience,
   timelineRowHeight = 52,
   filmLoader,
   attempt,
   active = true,
-  transportOutlet,
-  onTransportOutletChange,
   playerRef,
   inspectorRef,
   timelineRef,
@@ -122,17 +154,32 @@ export function PublicAstridMountedEditor({
   onOpenVerifiedResult,
   preloadConversation,
   conversationActive,
-}: PublicAstridMountedEditorProps) {
-  const [session] = useState(() => createJourneySession(example));
+}: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData'> & {session: ReturnType<typeof createJourneySession>}) {
+  const [transportOutlet, setTransportOutlet] = useState<HTMLDivElement | null>(null);
   const { section, step } = useJourney();
   const appView = audience === 'app';
   const agentView = audience === 'agent';
   const [conversationRequested, setConversationRequested] = useState(agentView);
   const [conversationAttempt, setConversationAttempt] = useState(0);
   const [LazyConversation, setLazyConversation] = useState(createLazyScriptedConversation);
+  const Conversation = conversationAttempt === 0 && conversationPanel ? conversationPanel : LazyConversation;
   useEffect(() => {
-    if (agentView || preloadConversation) setConversationRequested(true);
-  }, [agentView, preloadConversation]);
+    if (conversationRequested) return;
+    if (agentView) {
+      setConversationRequested(true);
+      return;
+    }
+    if (!active || !preloadConversation) return;
+    // Let the working App controls paint before mounting the hidden chat.
+    // A switch to Agent cancels this callback and mounts it immediately.
+    const warm = () => setConversationRequested(true);
+    if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') {
+      const idle = window.requestIdleCallback(warm, { timeout: 1500 });
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(warm, 250);
+    return () => window.clearTimeout(timer);
+  }, [active, agentView, conversationRequested, preloadConversation]);
   const retryConversation = useCallback(() => {
     setConversationAttempt((attempt) => attempt + 1);
     setLazyConversation(() => createLazyScriptedConversation());
@@ -142,8 +189,8 @@ export function PublicAstridMountedEditor({
   const markTimelineReady = useCallback(() => onTimelineReady(attempt), [attempt, onTimelineReady]);
   const bindTransportOutlet = useCallback((element: HTMLDivElement | null) => {
     transportRef(element);
-    onTransportOutletChange(element);
-  }, [onTransportOutletChange, transportRef]);
+    setTransportOutlet(element);
+  }, [transportRef]);
   // One player for the public surface: the mount point owns its handles and hands the
   // same refs to the preview and to the activity policy, which used to share them
   // through the editor store.
@@ -151,7 +198,7 @@ export function PublicAstridMountedEditor({
   const playerContainerRef = useRef<HTMLDivElement>(null);
 
   return (
-    <PublicAstridEditorProvider example={session.example} previewFailureEnabled>
+    <>
       <PublicAstridInitialSelection />
       <PublicAstridPlaybackCoordinator audience={audience} active={active && section === 1} previewRef={previewRef} />
       <PublicAstridEditorFrame
@@ -167,7 +214,7 @@ export function PublicAstridMountedEditor({
           aria-label="Inspector"
           aria-hidden={!appView}
         >
-          <PublicAstridInspector active={active} onReady={markInspectorReady} />
+          <PublicAstridInspector active={active} onReady={markInspectorReady} panel={inspectorPanel} />
           <PaneSkeleton />
         </aside>
         <section
@@ -206,8 +253,8 @@ export function PublicAstridMountedEditor({
                 onRetry={retryConversation}
                 onFailure={markConversationReady}
               >
-                <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
-                  <LazyConversation
+                <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {session.example.metadata.title} conversation…</div>}>
+                  <Conversation
                     onReady={markConversationReady}
                     onOpenVerifiedResult={onOpenVerifiedResult}
                     active={conversationActive}
@@ -229,6 +276,6 @@ export function PublicAstridMountedEditor({
       >
         {active && appView && section === 1 && <PreviewRetry />}
       </div>
-    </PublicAstridEditorProvider>
+    </>
   );
 }

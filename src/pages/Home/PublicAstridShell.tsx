@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { PixelDownIcon } from './PublicAstridPixelIcons';
 import { HeroSubtitle } from './PublicAstridHeroSubtitle';
@@ -60,14 +60,27 @@ async function loadSplitEditor() {
     import('./PublicAstridMountedEditor.tsx'),
     loadActivePublicAstridExample(),
   ]);
-  return { PublicAstridMountedEditor: module.PublicAstridMountedEditor, example };
+  return { ...module, example };
 }
 
 async function loadPublicAstridMountedEditor(attempt = 0) {
-  const { PublicAstridMountedEditor: MountedEditor, example } = await loadEditorPayload(loadSplitEditor, attempt);
+  const {
+    PublicAstridMountedEditor: MountedEditor,
+    example,
+    preparePublicAstridEditor,
+    PropertiesPanelBody,
+    PublicAstridScriptedConversation,
+  } = await loadEditorPayload(loadSplitEditor, attempt);
+  const initialTimelineData = await preparePublicAstridEditor?.(example);
   return {
-    default: (props: Omit<PublicAstridMountedEditorProps, 'example'>) => (
-      <MountedEditor {...props} example={example} />
+    default: (props: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData' | 'inspectorPanel' | 'conversationPanel'>) => (
+      <MountedEditor
+        {...props}
+        example={example}
+        initialTimelineData={initialTimelineData}
+        inspectorPanel={PropertiesPanelBody}
+        conversationPanel={PublicAstridScriptedConversation}
+      />
     ),
   };
 }
@@ -171,7 +184,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   // The rendered intro guard must also match the current audience: callout
   // componentDidUpdate reads layout before our effects can retire this state.
   const [directEntryAudience, setDirectEntryAudience] = useState<ExperienceState['audience'] | null>(() => state.audience);
-  const [transportOutlet, setTransportOutlet] = useState<HTMLDivElement | null>(null);
   const editorStageRef = useRef<HTMLDivElement>(null);
   const editorFailurePanelRef = useRef<HTMLDivElement>(null);
   const editorAttemptRef = useRef(0);
@@ -616,13 +628,13 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     window.location.reload();
   }, []);
 
-  // Warm Vision independently of the heavy editor's readiness. Opening it
-  // during this request joins the same promise instead of flashing a second load.
+  // Give the editor transfer the connection first. Intent to open Vision
+  // still starts its feed immediately, in parallel with that page's code.
   useEffect(() => {
-    if (!visualActive) return undefined;
+    if (!visualActive || (!readiness.moduleReady && editorLoadStatus !== 'failed')) return undefined;
     const timer = window.setTimeout(preloadPublicVisionContent, 150);
     return () => window.clearTimeout(timer);
-  }, [visualActive]);
+  }, [visualActive, readiness.moduleReady, editorLoadStatus]);
 
   // The poster is in the first render. Give its inline bytes a head start
   // without holding the page, or waiting for the editor or the movie.
@@ -681,14 +693,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => window.removeEventListener('popstate', syncFromHistory);
   }, [standalone, runLocalNavigation]);
 
-  const updateState = (next: Partial<ExperienceState>) => {
+  const onExperienceChange = navigation?.onExperienceChange;
+  const updateState = useCallback((next: Partial<ExperienceState>) => {
     if (!visualActiveRef.current || window.location.pathname === VISION_PATH) return;
     const nextState = { ...stateRef.current, ...next };
     const current = readPublicAstridExperience();
     // A quick reversal can arrive before history and the current frame agree.
     if (sameExperience(nextState, stateRef.current) && sameExperience(nextState, current)) return;
-    if (navigation) {
-      navigation.onExperienceChange(nextState);
+    if (onExperienceChange) {
+      onExperienceChange(nextState);
       return;
     }
     const now = Date.now();
@@ -698,7 +711,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       lastHistoryChangeRef.current = now;
     }
     runLocalNavigation(() => setLocalState(nextState));
-  };
+  }, [onExperienceChange, runLocalNavigation]);
 
   // In Agent, the editor recedes behind the conversation; clicking that background brings App forward.
   // The minimize button also returns keyboard focus to the launcher.
@@ -739,11 +752,13 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => document.removeEventListener('click', onDocumentClick);
   }, [visualActive]);
 
-  const filmLoader = waitingForFilm && delayedFilm && <MinkCircle reducedMotion={prefersReducedMotion} size={44} />;
+  const filmLoader = useMemo(() => waitingForFilm && delayedFilm && (
+    <MinkCircle reducedMotion={prefersReducedMotion} size={44} />
+  ), [waitingForFilm, delayedFilm, prefersReducedMotion]);
   const openingFrame = atHero ? <PublicAstridEditorFrame appView={appView} filmLoader={filmLoader} /> : null;
-  const openVerifiedResult = () => {
+  const openVerifiedResult = useCallback(() => {
     updateState({ audience: 'app' });
-  };
+  }, [updateState]);
 
   return (
     <main
@@ -818,7 +833,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               <span className="astrid-brand-name">Astrid</span>
               <span className="astrid-visually-hidden">Version {version}</span>
               <span className="astrid-beta-anchor">
-                <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" {...visionLink}>
+                <a className="astrid-beta" href={VISION_PATH} aria-label="Vision"
+                  onFocus={preloadPublicVisionContent} onPointerEnter={preloadPublicVisionContent} {...visionLink}>
                   <span className="astrid-beta-tag" aria-hidden="true">{version}</span>
                   <span className="astrid-beta-link">
                     <span className="astrid-beta-link-text">Vision</span>
@@ -931,8 +947,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                     filmLoader={filmLoader}
                     attempt={editorAttempt}
                     active={visualActive}
-                    transportOutlet={transportOutlet}
-                    onTransportOutletChange={setTransportOutlet}
                     playerRef={playerRef}
                     inspectorRef={inspectorRef}
                     timelineRef={timelineRef}

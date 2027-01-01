@@ -23,7 +23,8 @@ import type { ResolvedTimelineClip, TrackDefinition } from '@/tools/video-editor
 import { getTimelineClipShader } from '@/tools/video-editor/lib/timeline-domain.ts';
 import { PendingMaterialPlaceholder } from '@/tools/video-editor/components/PendingMaterialPlaceholder.tsx';
 import type { CapabilityFinding, RenderMaterialRef } from '@astrid/editor-sdk';
-import { clipCopyPreviewStatus, type ClipCopyPreviewState, type RenderPlannerMaterialStatus } from '@/tools/video-editor/runtime/renderPlanner.ts';
+import { clipCopyPreviewStatus } from '@/tools/video-editor/runtime/clipCopyPreviewStatus.ts';
+import type { RenderPlannerMaterialStatus } from '@/tools/video-editor/runtime/renderPlanner.ts';
 import { ClipShaderPreviewCanvas } from '@/tools/video-editor/shaders/preview/ClipShaderPreviewCanvas.tsx';
 import {
   useOptionalShaderEffectRegistryContext,

@@ -26,11 +26,16 @@ export async function packPublicEditor(bundle: OutputBundle) {
     if (!shared.has(name)) chunk.viteMetadata?.importedCss.forEach(css => styles.add(css));
   };
   visit(entry('publicBootstrap'), shared);
+  // Home has already mounted this graph when it requests the editor. Reuse
+  // its React contexts even when Vision and Home have separate lazy entries.
+  const shell = chunks.find(chunk => chunk.name === 'PublicAstridShell');
+  if (shell) visit(shell.fileName, shared);
   const local = new Set(shared);
   const editor = entry('PublicAstridMountedEditor');
+  const inspector = entry('PropertiesPanelBody');
+  const conversation = entry('PublicAstridScriptedConversation');
   const example = entry('public-example');
-  [editor, example, entry('PropertiesPanelBody'), entry('PublicAstridScriptedConversation')]
-    .forEach(id => visit(id, local));
+  [editor, example, inspector, conversation].forEach(id => visit(id, local));
 
   // Work from this build's actual ES modules. Keep unrelated on-demand imports
   // (exporters, codecs, etc.) external, just as in the main editor.
@@ -45,10 +50,17 @@ export async function packPublicEditor(bundle: OutputBundle) {
         return local.has(id) && !shared.has(id) ? id : { id: source, external: true };
       },
       load(id) {
-        if (id === input) return `export { PublicAstridMountedEditor } from "./${posix.basename(editor)}";
+        if (id === input) return `export { PublicAstridMountedEditor, preparePublicAstridEditor } from "./${posix.basename(editor)}";
+          export { PropertiesPanelBody } from "./${posix.basename(inspector)}";
+          export { PublicAstridScriptedConversation } from "./${posix.basename(conversation)}";
           export { example } from "./${posix.basename(example)}";`;
         const chunk = bundle[id];
         if (chunk?.type !== 'chunk') throw new Error(`Missing editor dependency: ${id}`);
+        // Settings validation has no registration side effects. Let Rollup
+        // drop its CommonJS initialization only when no export is in use.
+        if (chunk.name === 'vendor-extension-settings') {
+          return { code: chunk.code, moduleSideEffects: false };
+        }
         return chunk.code;
       },
     }],

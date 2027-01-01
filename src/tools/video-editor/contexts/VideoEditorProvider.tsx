@@ -43,6 +43,7 @@ import {
   useEditorRuntimeSync,
   type EditorRuntimeAssembly,
 } from '@/tools/video-editor/contexts/editorRuntimeAssembly.tsx';
+import { createExtensionContext } from '@/tools/video-editor/runtime/extensionContextFactory';
 import type { DiagnosticCollection, AstridExtension } from '@astrid/editor-sdk';
 import { useAgentChatRegistry, type AgentChatEditorContext } from '@/shared/contexts/AgentChatContext.tsx';
 import { setTimelineClipData, useTimelineClipDataActive } from '@/shared/state/selectionStore.ts';
@@ -470,6 +471,7 @@ function InnerProvider({
   const effectsQuery = useEffects(runtime.auth.userId, { enabled: !effectCatalog && Boolean(runtime.auth.userId) });
   const sync = useEditorRuntimeSync({
     timelineServices: INSTALLED_TIMELINE_SERVICE_HOOKS,
+    createExtensionContext,
     effectsQueryData: effectsQuery.data,
     assembly,
     projectId: runtime.project.projectId,

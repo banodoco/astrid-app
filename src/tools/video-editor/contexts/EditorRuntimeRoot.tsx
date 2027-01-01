@@ -1,5 +1,6 @@
 import { requireAstridElementHost, type AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
+import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { TimelineHostServiceHooks } from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
 /**
  * Internal host-only provider wiring for the embed/browser host.
@@ -34,6 +35,7 @@ import {
   useEditorRuntimeAssembly,
   useEditorRuntimeSync,
   type EditorRuntimeAssembly,
+  type ExtensionContextFactory,
 } from '@/tools/video-editor/contexts/editorRuntimeAssembly.tsx';
 import type { PackageStateInventoryEntry } from '@/tools/video-editor/runtime/extensionSurface.ts';
 import type { AstridExtension } from '@astrid/editor-sdk';
@@ -91,17 +93,21 @@ export interface EditorRuntimeProviderProps {
   children: ReactNode;
 }
 
-// Only callers supplying scoped services need the installed editor's UI.
-// Keep that value import in EditorRuntimeProvider, outside the public entry.
+// Only installed hosts activate extensions. Keep their UI and settings
+// validator behind EditorRuntimeProvider, outside the public entry.
 type RuntimeRootProps = EditorRuntimeProviderProps & (
-  | { hostServices?: never; scopedContent?: never }
-  | { scopedContent: typeof VideoEditorRuntimeContent }
+  | { hostServices?: never; scopedContent?: never; initialTimelineData?: TimelineData;
+      enableMutationServices: false; createExtensionContext?: never }
+  | { scopedContent: typeof VideoEditorRuntimeContent; initialTimelineData?: never;
+      createExtensionContext: ExtensionContextFactory }
 );
 
 function EditorRuntimeProviderInner({
   Content,
+  createExtensionContext,
   children,
   timelineId,
+  initialTimelineData,
   userId,
   effectCatalog,
   sequenceComponentCatalog,
@@ -120,8 +126,10 @@ function EditorRuntimeProviderInner({
   onSaveStatusChange,
 }: {
   Content: typeof VideoEditorRuntimeContent;
+  createExtensionContext?: ExtensionContextFactory;
   children: ReactNode;
   timelineId: string;
+  initialTimelineData?: TimelineData;
   userId: string | null;
   effectCatalog?: VideoEditorEffectCatalog | null;
   sequenceComponentCatalog?: VideoEditorSequenceComponentCatalog | null;
@@ -143,10 +151,12 @@ function EditorRuntimeProviderInner({
 }) {
   const sync = useEditorRuntimeSync({
     assembly,
+    createExtensionContext,
     timelineServices,
     effectsQueryData,
     projectId: hostServices?.scope.projectId ?? null,
     timelineId,
+    initialTimelineData,
     projectObjects,
     effectsQueryEnabled: !effectCatalog && Boolean(userId),
     effectCatalog,
@@ -221,6 +231,7 @@ export function EditorRuntimeRoot(props: RuntimeRootProps) {
 
 function EditorRuntimeProviderInstance({
   Content,
+  createExtensionContext,
   astridElementHost,
   timelineEditability,
   effectsQueryData,
@@ -229,6 +240,7 @@ function EditorRuntimeProviderInstance({
   enableRenderExport = true,
   dataProvider,
   timelineId,
+  initialTimelineData,
   timelineName,
   userId = null,
   effectCatalog,
@@ -244,7 +256,11 @@ function EditorRuntimeProviderInstance({
   processManager: hostProcessManager,
   timelineOverlaysEnabled = false,
   children,
-}: EditorRuntimeProviderProps & { Content: typeof VideoEditorRuntimeContent }) {
+}: EditorRuntimeProviderProps & {
+  Content: typeof VideoEditorRuntimeContent;
+  createExtensionContext?: ExtensionContextFactory;
+  initialTimelineData?: TimelineData;
+}) {
   const elementHost = requireAstridElementHost(astridElementHost);
   const extensionStateRepository = enableMutationServices ? suppliedExtensionStateRepository : null;
   // The permission service only exists while the host advertises live-service
@@ -586,10 +602,12 @@ function EditorRuntimeProviderInstance({
     <VideoEditorRuntimeProvider value={contextValue}>
       <EditorRuntimeProviderInner
         Content={Content}
+        createExtensionContext={createExtensionContext}
         timelineServices={timelineServices}
         effectsQueryData={effectsQueryData}
         userId={userId}
         timelineId={timelineId}
+        initialTimelineData={initialTimelineData}
         effectCatalog={effectCatalog}
         sequenceComponentCatalog={sequenceComponentCatalog}
         assembly={assembly}

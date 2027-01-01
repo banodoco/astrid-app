@@ -1,9 +1,12 @@
 import { withLocalPreloadRecovery } from '@/shared/runtime/preloadRecovery';
-import type { PublicAstridMountedEditor } from './PublicAstridMountedEditor';
+import type { preparePublicAstridEditor, PublicAstridMountedEditor, PublicAstridMountedEditorProps } from './PublicAstridMountedEditor';
 import type { PublicAstridExampleBundle } from './publicAstridExample';
 
 type EditorPayload = {
   PublicAstridMountedEditor: typeof PublicAstridMountedEditor;
+  preparePublicAstridEditor?: typeof preparePublicAstridEditor;
+  PropertiesPanelBody?: PublicAstridMountedEditorProps['inspectorPanel'];
+  PublicAstridScriptedConversation?: PublicAstridMountedEditorProps['conversationPanel'];
   example: PublicAstridExampleBundle;
 };
 

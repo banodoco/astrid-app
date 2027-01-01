@@ -1,5 +1,6 @@
 import { createRef, forwardRef } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   onEffectResources: vi.fn(),
   usePublicAstridExample: vi.fn(),
   useTimelineEditorData: vi.fn(),
+  playback: {currentTime: 0, onPreviewTimeUpdate: vi.fn()},
 }));
 
 vi.mock('@/features/resources/hooks/useResources.ts', () => {
@@ -52,22 +54,26 @@ vi.mock('./publicAstridExample.tsx', () => ({
 }));
 
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
-  useTimelineEditorData: mocks.useTimelineEditorData,
-  useTimelinePlaybackContext: () => ({}),
+  useTimelineDataSelector: (select: (data: {resolvedConfig: ResolvedTimelineConfig}) => unknown) => select(mocks.useTimelineEditorData()),
+  useTimelineStoreApi: () => ({getState: () => ({playback: mocks.playback})}),
   useTimelineStoreApiSafe: () => null,
 }));
 
 vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', () => ({
   RemotionPreview: forwardRef<PreviewHandle, {
     config: ResolvedTimelineConfig;
+    initialTime: number;
+    onTimeUpdate: (time: number) => void;
     silentPreview: boolean;
     canSkipCompositionFonts?: (config: ResolvedTimelineConfig) => boolean;
-  }>(({ config, silentPreview, canSkipCompositionFonts }, _ref) => (
-    <div data-testid="player" data-silent={silentPreview} data-skip-fonts={canSkipCompositionFonts?.(config) ?? false} />
+  }>(({ config, initialTime, onTimeUpdate, silentPreview, canSkipCompositionFonts }, _ref) => (
+    <button type="button" onClick={() => onTimeUpdate(3)} data-testid="player" data-time={initialTime}
+      data-silent={silentPreview} data-skip-fonts={canSkipCompositionFonts?.(config) ?? false} />
   )),
 }));
 
 beforeEach(() => {
+  mocks.playback = {currentTime: 0, onPreviewTimeUpdate: vi.fn()};
   mocks.usePublicAstridExample.mockReturnValue({
     metadata: LIGHT_STUDY_METADATA,
     silentVideoWaveformAssetHashes: { shot: 'verified' },
@@ -80,6 +86,19 @@ function renderPreview() {
 
 describe('PublicAstridPreview', () => {
   const shot = { asset: 'shot', assetEntry: { type: 'video/mp4', content_sha256: 'verified' } };
+  it('seeds the clock once and delivers each frame to the current focus policy', () => {
+    mocks.useTimelineEditorData.mockReturnValue({resolvedConfig: {clips: [shot]}});
+    mocks.playback.currentTime = 2;
+    const previous = mocks.playback.onPreviewTimeUpdate;
+    renderPreview();
+    const player = screen.getByTestId('player');
+    expect(player).toHaveAttribute('data-time', '2');
+    mocks.playback = {currentTime: 3, onPreviewTimeUpdate: vi.fn()};
+    player.click();
+    expect(previous).not.toHaveBeenCalled();
+    expect(mocks.playback.onPreviewTimeUpdate).toHaveBeenCalledWith('preview:main', 3);
+  });
+
   it.each([
     ['the complete silent project', [shot], true],
     [
@@ -131,12 +150,12 @@ describe('PublicAstridPreview', () => {
   });
 });
 
-function renderInspector(effectCatalog: ReturnType<typeof createVideoEditorEffectCatalog>) {
+function renderInspector(effectCatalog: ReturnType<typeof createVideoEditorEffectCatalog>, panel?: typeof PropertiesPanelBody, onReady = vi.fn()) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <EffectCatalogProvider value={effectCatalog}>
-        <PublicAstridInspector />
+        <PublicAstridInspector active onReady={onReady} panel={panel} />
       </EffectCatalogProvider>
     </QueryClientProvider>,
   );
@@ -154,5 +173,14 @@ describe('PublicAstridInspector', () => {
 
     await waitFor(() => expect(mocks.onEffectResources).toHaveBeenCalledWith(effectCatalog));
     expect(screen.getByTestId('public-properties-body')).toBeInTheDocument();
+  });
+
+  it('commits the packed inspector and signals readiness without a suspended frame', async () => {
+    const {PropertiesPanelBody} = await import('@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx');
+    const onReady = vi.fn();
+    renderInspector(createVideoEditorEffectCatalog(), PropertiesPanelBody, onReady);
+    expect(screen.getByTestId('public-properties-body')).toBeInTheDocument();
+    expect(screen.queryByText('Loading inspector…')).not.toBeInTheDocument();
+    expect(onReady).toHaveBeenCalledTimes(1);
   });
 });

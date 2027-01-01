@@ -48,7 +48,7 @@ describe('browser entry classification', () => {
     expect(preview).toContain('transportOutlet={transportOutlet}');
     expect(preview).toContain('previewRef={previewRef}');
     expect(preview).toContain('playerContainerRef={playerContainerRef}');
-    expect(mountedEditor).toContain('<PublicAstridInspector active={active} onReady={markInspectorReady} />');
+    expect(mountedEditor).toContain('<PublicAstridInspector active={active} onReady={markInspectorReady} panel={inspectorPanel} />');
     const timeline = mountedEditor.match(/<PublicAstridTimeline\b[\s\S]*?\/>/)?.[0];
     expect(timeline).toContain('active={active}');
     expect(timeline).toContain('onReady={markTimelineReady}');
@@ -56,7 +56,8 @@ describe('browser entry classification', () => {
     expect(timeline).toContain('trackHeights={section === GENERATE ? generationTrackHeights : undefined}');
     expect(editorParts).toContain('<RemotionPreview');
     expect(editorParts).toContain('<TimelineEditorCoreBody');
-    expect(editorParts).toContain('<LazyPropertiesPanelBody hostObservations');
+    expect(editorParts).toContain('const Panel = panel ?? LazyPropertiesPanelBody');
+    expect(editorParts).toContain('<Panel hostObservations');
     expect(shell).not.toContain('PublicAstridQualificationSurface');
   });
 

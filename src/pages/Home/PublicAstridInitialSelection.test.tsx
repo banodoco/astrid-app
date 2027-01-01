@@ -9,9 +9,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
-  useTimelineEditorData: () => mocks.data,
-  useTimelineOpsSelector: (select: (ops: { selectClip: typeof mocks.selectClip }) => unknown) => select({ selectClip: mocks.selectClip }),
-  useTimelinePlaybackContext: () => ({}),
+  useTimelineDataSelector: (select: (data: typeof mocks.data) => unknown) => select(mocks.data),
+  useTimelineStoreApi: () => ({ getState: () => ({ ops: { selectClip: mocks.selectClip } }) }),
 }));
 vi.mock('@/shared/state/selectionStore.ts', () => ({ userSelectTimelineClip: mocks.userSelect }));
 vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', () => ({ RemotionPreview: () => null }));
@@ -27,8 +26,23 @@ describe('PublicAstridInitialSelection', () => {
 
   it('selects the first clip through the editor-owned op, with no click, so the inspector (and the Effects callout target) is populated', async () => {
     render(<PublicAstridInitialSelection />);
-    await vi.waitFor(() => expect(mocks.selectClip).toHaveBeenCalledWith('clip-1'));
+    await Promise.resolve();
+    expect(mocks.selectClip).toHaveBeenCalledWith('clip-1');
     expect(mocks.userSelect).not.toHaveBeenCalled();
+  });
+
+  it('cancels the queued selection on unmount or a newer user choice', async () => {
+    const view = render(<PublicAstridInitialSelection />);
+    mocks.data = { resolvedConfig: { clips: [{ id: 'clip-1' }, { id: 'clip-2' }] }, selectedClipId: 'clip-2' };
+    view.rerender(<PublicAstridInitialSelection />);
+    await Promise.resolve();
+    expect(mocks.selectClip).not.toHaveBeenCalled();
+
+    mocks.data.selectedClipId = null;
+    view.rerender(<PublicAstridInitialSelection />);
+    view.unmount();
+    await Promise.resolve();
+    expect(mocks.selectClip).not.toHaveBeenCalled();
   });
 
   it('keeps a valid selection and selects a real clip when the journey replaces the movie', async () => {

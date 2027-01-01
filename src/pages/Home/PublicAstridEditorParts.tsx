@@ -1,9 +1,10 @@
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
+import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
-import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineDataSelector, useTimelineStoreApi, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
@@ -86,8 +87,14 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = t
   playerContainerRef: RefObject<HTMLDivElement>;
 }) {
   const example = usePublicAstridExample();
-  const {resolvedConfig} = useTimelineEditorData();
-  const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  const resolvedConfig = useTimelineDataSelector(data => data.resolvedConfig);
+  const store = useTimelineStoreApi();
+  // The timeline already seeks this player through its handle. Read the clock
+  // when mounting and the current focus policy on each frame without rendering
+  // the player again for every playhead tick or clip selection.
+  const onTimeUpdate = useCallback((time: number) => {
+    store.getState().playback.onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time);
+  }, [store]);
   // The staged homepage editor hosts one player: it is the focused panel, so its
   // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
   useStandalonePreviewPanelFocus();
@@ -121,9 +128,8 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = t
       // This embedded monitor is sized by the shell, including below the
       // standalone editor's 220px minimum in the Agent background.
       minHeightPx={0}
-      initialTime={currentTime}
-      currentTime={currentTime}
-      onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
+      initialTime={store.getState().playback.currentTime}
+      onTimeUpdate={onTimeUpdate}
       playerContainerRef={playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome
@@ -156,19 +162,22 @@ export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, 
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */
 export function PublicAstridInitialSelection() {
-  const {resolvedConfig, selectedClipId} = useTimelineEditorData();
-  // The owner-bound op, not the owner-less store call: the editor swaps in its own selection
-  // slice when it takes ownership, which silently dropped a selection made without the owner
-  // and left the inspector (and the Effects callout's connector target) empty until a click.
-  const selectClip = useTimelineOpsSelector(ops => ops.selectClip);
-  useEffect(() => {
-    const firstClip = resolvedConfig?.clips[0];
+  const store = useTimelineStoreApi();
+  const firstClipId = useTimelineDataSelector(({resolvedConfig, selectedClipId}) => {
     // The journey replaces the opening shots with lake footage on the same track.
-    // A clip ID left over from the previous movie leaves the inspector empty.
-    if (!firstClip || resolvedConfig?.clips.some(clip => clip.id === selectedClipId)) return;
-    const frame = window.requestAnimationFrame(() => selectClip(firstClip.id));
-    return () => window.cancelAnimationFrame(frame);
-  }, [resolvedConfig, selectedClipId, selectClip]);
+    if (resolvedConfig?.clips.some(clip => clip.id === selectedClipId)) return undefined;
+    return resolvedConfig?.clips[0]?.id;
+  });
+  useEffect(() => {
+    if (!firstClipId) return;
+    // The parent resets selection in its mount effect. Let it finish, then use
+    // its owner-bound op before the next paint, unless the selection changed.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) store.getState().ops.selectClip(firstClipId);
+    });
+    return () => { cancelled = true; };
+  }, [firstClipId, store]);
   return null;
 }
 
@@ -193,9 +202,16 @@ export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
   return null;
 }
 
-export const PublicAstridInspector = memo(function PublicAstridInspector({active, onReady}: {active: boolean; onReady: () => void}) {
+export const PublicAstridInspector = memo(function PublicAstridInspector({active, onReady, panel}: {
+  active: boolean;
+  onReady: () => void;
+  panel?: typeof PropertiesPanelBody;
+}) {
   const hostObservations = usePublicAstridTimelineObservations();
   const effectResources = useRequiredEffectCatalog();
+  // The packed editor already contains the real panel. Only the split entry
+  // needs to suspend and wait for a separate module.
+  const Panel = panel ?? LazyPropertiesPanelBody;
   return (
     <Suspense fallback={(
       <div className="astrid-inspector-loading" data-astrid-inspector-ready="false" role="status" aria-live="polite">
@@ -204,7 +220,7 @@ export const PublicAstridInspector = memo(function PublicAstridInspector({active
     )}>
       <InspectorChunkBoundary active={active} onReady={onReady}>
         <div className="astrid-inspector-panel-frame" data-astrid-inspector-ready="true">
-        <LazyPropertiesPanelBody hostObservations={hostObservations} effectResources={effectResources} />
+          <Panel hostObservations={hostObservations} effectResources={effectResources} />
         </div>
       </InspectorChunkBoundary>
     </Suspense>

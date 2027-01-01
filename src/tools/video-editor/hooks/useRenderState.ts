@@ -29,7 +29,9 @@ import {
   VideoEditorRuntimeContext,
   type VideoEditorRuntimeContextValue,
 } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import type { syncPlannerDiagnosticsToCollection } from '@/tools/video-editor/runtime/diagnosticCollectionSync.ts';
+// Runtime assembly already loads this module. Import just the planner sink
+// so the preview need not retain extension settings reset and storage.
+import { syncPlannerDiagnosticsToCollection } from '@/tools/video-editor/runtime/diagnosticCollectionSync.ts';
 import type { PlannerBackedRenderRouteDecision } from '@/tools/video-editor/lib/renderRouter.ts';
 import type { RenderExportDestination } from '@/tools/video-editor/lib/renderRouter.ts';
 import { resolveCanonicalComposition } from '@/tools/video-editor/data/canonicalCompositionState.ts';
@@ -687,10 +689,9 @@ export function useRenderState(
       return false;
     }
 
-    const [exportGuard, renderPlanner, diagnosticSync] = await Promise.all([
+    const [exportGuard, renderPlanner] = await Promise.all([
       import('@/tools/video-editor/runtime/exportGuard.ts'),
       import('@/tools/video-editor/runtime/renderPlanner.ts'),
-      import('@/tools/video-editor/runtime/diagnosticCollectionSync.ts'),
     ]);
     diagnosticCollection?.remove((diagnostic) => diagnostic.detail?.source === 'export-guard');
     diagnosticCollection?.remove((diagnostic) => diagnostic.detail?.source === 'render-planner');
@@ -738,7 +739,7 @@ export function useRenderState(
     guardResult.diagnostics.forEach((diagnostic, index) => {
       diagnosticCollection?.publish(toCollectionDiagnostic(diagnostic, index));
     });
-    diagnosticSync.syncPlannerDiagnosticsToCollection(diagnosticCollection, plannerResult.blockers);
+    syncPlannerDiagnosticsToCollection(diagnosticCollection, plannerResult.blockers);
 
     // Emit structured diagnostics as concise render log output
     const log = formatExportGuardLog(guardResult);

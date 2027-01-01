@@ -94,7 +94,6 @@ import {
   type ProcessSpawnConfig,
   type ProjectObjectStorage,
 } from '@astrid/editor-sdk';
-import { createExtensionContext } from '@/tools/video-editor/runtime/extensionContextFactory';
 import { LiveSceneOperationPort } from '@/tools/video-editor/runtime/liveSceneOperationPort';
 import { createRendererRegistry } from '@/tools/video-editor/runtime/extensionRendererRegistry';
 import {
@@ -545,8 +544,12 @@ export function useEditorRuntimeAssembly({
 // Inner half: timeline state, proposal runtime, extension synchronization
 // ---------------------------------------------------------------------------
 
+export type ExtensionContextFactory = typeof import('../runtime/extensionContextFactory').createExtensionContext;
+
 export interface UseEditorRuntimeSyncOptions {
   assembly: EditorRuntimeAssembly;
+  /** Hosts that admit extensions supply their synchronous activation services. */
+  createExtensionContext: ExtensionContextFactory | undefined;
   /** Timeline project scope for the reader (app shell: host project id;
    *  embed host: null). */
   projectId: string | null;
@@ -609,6 +612,7 @@ export interface EditorRuntimeSync {
 }
 export function useEditorRuntimeSync({
   assembly,
+  createExtensionContext,
   projectId,
   timelineId,
   projectObjects,
@@ -821,6 +825,7 @@ export function useEditorRuntimeSync({
     host.synchronize(
       extensionRuntime.extensions,
       (ext) => {
+        if (!createExtensionContext) throw new Error('This editor host does not support extension activation.');
         const extId = ext.manifest.id as string;
 
         // Declarations are part of the registration commit. Failed staged
@@ -1001,6 +1006,7 @@ export function useEditorRuntimeSync({
     agentToolRegistryRef,
     clipTypeRegistryRef,
     commandRegistryRef,
+    createExtensionContext,
     dataKindRegistryRef,
     diagnosticCollection,
     effectRegistryRef,

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { VisionDialog } from './VisionDialog';
 import ReactMarkdown from 'react-markdown';
 import { ChevronDown, ExternalLink } from 'lucide-react';
@@ -78,7 +79,7 @@ function AspirationGap({ content, item }: { content: PublicVisionContent; item: 
   );
 }
 
-export function VisionDetailDialog({
+export const VisionDetailDialog = memo(function VisionDetailDialog({
   content, subject, onSelect, onClose,
 }: {
   content: PublicVisionContent;
@@ -160,4 +161,4 @@ export function VisionDetailDialog({
               )}
     </VisionDialog>
   );
-}
+});

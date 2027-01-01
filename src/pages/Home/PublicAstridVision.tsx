@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ChevronDown } from 'lucide-react';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
@@ -59,11 +59,11 @@ const PROJECT_FILTERS: ReadonlyArray<{ value: ProjectFilter; label: string }> = 
   { value: 'done', label: 'Done' }, { value: 'cancelled', label: 'Cancelled' },
 ];
 
-function MarkdownText({ value, className }: { value: string; className?: string }) {
+const MarkdownText = memo(function MarkdownText({ value, className }: { value: string; className?: string }) {
   return <div className={className ? 'astrid-vision-markdown ' + className : 'astrid-vision-markdown'}>
     <ReactMarkdown>{value}</ReactMarkdown>
   </div>;
-}
+});
 
 /** Keep hyphenated compounds such as "open-source" whole when a title wraps. */
 function KeepHyphenated({ value }: { value: string }) {
@@ -98,8 +98,8 @@ function PixelArrow() {
 
 /** Count exactly the primary groups rendered in the subject popup, including
  * completed work where that popup includes it. Supporting links never duplicate counts. */
-function SubjectCounts({ content, subject }: { content: PublicVisionContent; subject: VisionSubject }) {
-  const hierarchy = aspirationsForSubject(content, subject);
+const SubjectCounts = memo(function SubjectCounts({ content, kind, id }: { content: PublicVisionContent } & VisionSubject) {
+  const hierarchy = aspirationsForSubject(content, { kind, id });
   const groups = [...hierarchy.aspirations.flatMap(item => item.gaps), ...hierarchy.legacyGaps];
   const gaps = new Set(groups.map(item => item.gap.id)).size;
   const projects = new Set(groups.flatMap(item => item.projects.map(project => project.id))).size;
@@ -109,7 +109,7 @@ function SubjectCounts({ content, subject }: { content: PublicVisionContent; sub
     <span>{gaps} {gaps === 1 ? 'gap' : 'gaps'}</span><span aria-hidden="true"> · </span>
     <span>{projects} {projects === 1 ? 'project' : 'projects'}</span>
   </span>;
-}
+});
 
 /** The mink at its workbench; the sparks are a looping sprite sheet anchored to the soldering iron's tip. */
 function Tinkerer({ active }: { active: boolean }) {
@@ -132,16 +132,24 @@ function Tinkerer({ active }: { active: boolean }) {
   );
 }
 
-function useScrollReveal(active: boolean, reducedMotion: boolean, contentRevision: string | undefined, listKey: string) {
+function useScrollReveal(active: boolean, reducedMotion: boolean, content: PublicVisionContent | null) {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const targets = [...(ref.current?.querySelectorAll<HTMLElement>('[data-reveal]') ?? [])]
+    if (!content) return;
+    const targets = [...(ref.current?.querySelectorAll<HTMLElement>('[data-reveal]:not([data-shown])') ?? [])]
       .filter(element => !element.closest('dialog'));
+    if (!targets.length) return;
     const show = (element: Element) => element.setAttribute('data-shown', 'true');
-    if (reducedMotion || typeof IntersectionObserver !== 'function') { targets.forEach(show); return; }
+    // Match the reveal rule in PublicAstridVision.css. The touch layout
+    // already shows all chapters. Keep them shown across later resizes
+    // without measuring each card or registering a mobile observer.
+    if (reducedMotion || typeof IntersectionObserver !== 'function' ||
+      !window.matchMedia('(min-width: 961px) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches) {
+      targets.forEach(show);
+      return;
+    }
     if (!active) return;
-    // Reveal what is already in view before the first paint. A short phone can
-    // show the top of a card without crossing the old -8% observation margin.
+    // Reveal even partially visible cards before the first paint.
     const top = window.visualViewport?.offsetTop ?? 0;
     const bottom = top + (window.visualViewport?.height ?? window.innerHeight);
     const initiallyVisible = targets.filter(element => {
@@ -158,16 +166,16 @@ function useScrollReveal(active: boolean, reducedMotion: boolean, contentRevisio
     }, { rootMargin: '0px' });
     targets.filter(target => !target.hasAttribute('data-shown')).forEach(target => observer.observe(target));
     return () => observer.disconnect();
-  }, [active, reducedMotion, contentRevision, listKey]);
+  }, [active, reducedMotion, content]);
   return ref;
 }
 
-
-
-function GapPoint({ gap, openProjects }: { gap: PublicVisionGap; openProjects: PublicVisionProject[] }) {
+const GapPoint = memo(function GapPoint({ gap, openProjects }: { gap: PublicVisionGap; openProjects: PublicVisionProject[] }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
-  const plans = openProjects.filter(project => (project.primaryGapId ?? project.gapIds[0]) === gap.id).slice(0, 3);
+  const plans = open
+    ? openProjects.filter(project => (project.primaryGapId ?? project.gapIds[0]) === gap.id).slice(0, 3)
+    : [];
   return (
     <li className="astrid-vision-part" id={'gap-' + gap.id.toLowerCase()} data-open={open || undefined}>
       <h3>
@@ -177,29 +185,32 @@ function GapPoint({ gap, openProjects }: { gap: PublicVisionGap; openProjects: P
           <ChevronDown aria-hidden="true" size={20} strokeWidth={1.75} />
         </button>
       </h3>
+      {/* Keep the aria-controls target, but only parse Markdown for expanded gaps. */}
       <div className="astrid-vision-part-body" id={bodyId} hidden={!open}>
-        <div className="astrid-vision-part-vision">
-          <p className="astrid-vision-label">What we're working toward</p>
-          <MarkdownText value={gap.desiredMarkdown} />
-        </div>
-        <div className="astrid-vision-part-issue">
-          <p className="astrid-vision-label">Where we stand</p>
-          <span className="astrid-vision-gap-state">{gap.assessment}</span>
-          <MarkdownText value={gap.currentMarkdown} />
-          <p className="astrid-vision-label astrid-vision-gap-missing-label">What's missing</p>
-          <MarkdownText value={gap.missingMarkdown} />
-          {plans.length > 0 && (
-            <div className="astrid-vision-gap-plans">
-              <p className="astrid-vision-label">Related projects</p>
-              {plans.map(plan => <a key={plan.id} href={plan.githubUrl} target="_blank" rel="noreferrer">{plan.title}</a>)}
-            </div>
-          )}
-          <a className="astrid-vision-source-link" href={gap.githubUrl} target="_blank" rel="noreferrer">Read full gap and evidence on GitHub</a>
-        </div>
+        {open && <>
+          <div className="astrid-vision-part-vision">
+            <p className="astrid-vision-label">What we're working toward</p>
+            <MarkdownText value={gap.desiredMarkdown} />
+          </div>
+          <div className="astrid-vision-part-issue">
+            <p className="astrid-vision-label">Where we stand</p>
+            <span className="astrid-vision-gap-state">{gap.assessment}</span>
+            <MarkdownText value={gap.currentMarkdown} />
+            <p className="astrid-vision-label astrid-vision-gap-missing-label">What's missing</p>
+            <MarkdownText value={gap.missingMarkdown} />
+            {plans.length > 0 && (
+              <div className="astrid-vision-gap-plans">
+                <p className="astrid-vision-label">Related projects</p>
+                {plans.map(plan => <a key={plan.id} href={plan.githubUrl} target="_blank" rel="noreferrer">{plan.title}</a>)}
+              </div>
+            )}
+            <a className="astrid-vision-source-link" href={gap.githubUrl} target="_blank" rel="noreferrer">Read full gap and evidence on GitHub</a>
+          </div>
+        </>}
       </div>
     </li>
   );
-}
+});
 
 /**
  * The canonical hero copy. The manifesto paints it on the first frame, so the page
@@ -211,50 +222,65 @@ const HERO_LEAD = 'Astrid aims to help individuals and the community as a whole 
 
 const PROJECT_GOAL_LINES = 5;
 
-/**
- * A project's goal shows at most five lines (one on phones, set by --goal-lines in the stylesheet);
- * when there is more, the next line is softly blurred and faded so the card reads as a teaser for
- * its GitHub plan.
- */
-function ProjectGoal({ value }: { value: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [clamped, setClamped] = useState(false);
-  useLayoutEffect(() => {
-    const frame = ref.current;
-    const body = frame?.firstElementChild as HTMLElement | null;
-    if (!frame || !body) return undefined;
-    const measure = () => {
-      const style = getComputedStyle(frame);
-      const line = Number.parseFloat(style.lineHeight);
-      const lines = Number.parseFloat(style.getPropertyValue('--goal-lines')) || PROJECT_GOAL_LINES;
-      setClamped(Number.isFinite(line) && body.offsetHeight > line * lines + 2);
-    };
-    measure();
-    if (typeof ResizeObserver !== 'function') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, [value]);
-  return (
-    <div className="astrid-vision-project-goal" ref={ref} data-clamped={clamped || undefined}>
-      <MarkdownText value={value} />
-    </div>
-  );
-}
-
-function ProjectRow({ project }: { project: PublicVisionProject }) {
+const ProjectRow = memo(function ProjectRow({ project }: { project: PublicVisionProject }) {
   return (
     <li className="astrid-vision-project-row">
       <div className="astrid-vision-project-head">
         <span className="astrid-vision-project-status" data-status={project.status}>{project.status}</span>
         <h3>{project.title}</h3>
       </div>
-      <ProjectGoal value={project.goalMarkdown} />
+      <div className="astrid-vision-project-goal">
+        <MarkdownText value={project.goalMarkdown} />
+      </div>
       <a href={project.githubUrl} target="_blank" rel="noreferrer">Project details on GitHub</a>
     </li>
   );
-}
+});
 
+function ProjectList({ projects, phone, children }: { projects: PublicVisionProject[]; phone: boolean; children: ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  // At 640px the CSS line budget changes even for a fixed-size body.
+  // Reobserve on this boundary so every row gets a fresh measurement.
+  useLayoutEffect(() => {
+    const bodies = [...(list.current?.querySelectorAll<HTMLElement>('.astrid-vision-project-goal > .astrid-vision-markdown') ?? [])];
+    if (!bodies.length) return;
+    // The closed dialog has no layout. Once it opens, all previews share the
+    // same responsive line budget. Use the delivered heights and only adjust
+    // the fade, without rendering the Markdown again or resizing the content.
+    const updateFades = (entries: Pick<ResizeObserverEntry, 'target' | 'contentRect'>[]) => {
+      const frame = entries[0]?.target.parentElement;
+      if (!frame) return;
+      const style = getComputedStyle(frame);
+      const line = Number.parseFloat(style.lineHeight);
+      const lines = Number.parseFloat(style.getPropertyValue('--goal-lines')) || PROJECT_GOAL_LINES;
+      for (const { target, contentRect } of entries) {
+        target.parentElement?.toggleAttribute('data-clamped', Number.isFinite(line) && contentRect.height > line * lines + 2);
+      }
+    };
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(updateFades);
+      bodies.forEach(body => observer.observe(body));
+      return () => observer.disconnect();
+    }
+
+    // VisionDialog calls showModal in its first frame. Older browsers without
+    // ResizeObserver need one measurement after that and on window resizes.
+    const measure = () => updateFades(bodies.map(target => ({ target, contentRect: target.getBoundingClientRect() })));
+    let frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(measure); });
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', measure);
+    };
+  }, [projects, phone]);
+
+  return (
+    <ul className="astrid-vision-issues-list astrid-vision-project-list" id="astrid-vision-project-list" ref={list}>
+      {projects.map(project => <ProjectRow key={project.id} project={project} />)}
+      {children}
+    </ul>
+  );
+}
 
 const VISION_QUIET_TEXT = '.astrid-vision-hero-copy, .astrid-vision-section-head, .astrid-vision-standards, .astrid-vision-parts-head, .astrid-vision-part h3, .astrid-vision-part-vision, .astrid-vision-issues-head, .astrid-vision-project-list';
 
@@ -282,8 +308,6 @@ export function PublicAstridVision({
   }, [loading]);
   const SOURCE_URL = content ? PUBLIC_VISION_REPO_URL + '/tree/' + content.source.revision : PUBLIC_VISION_REPO_URL;
   const PILLARS = content?.pillars.map((pillar, i) => ({ ...pillar, art: PILLAR_ART[i] })) ?? [];
-  const CURRENT_GAPS = content?.gaps.filter(gap => gap.assessment !== 'closed') ?? [];
-  const CURRENT_PROJECTS = content?.projects.filter(project => project.status !== 'done' && project.status !== 'cancelled') ?? [];
   const environment = usePublicAstridEnvironment(suppliedEnvironment);
   // A parked page keeps its DOM — so returning to it never reloads the hero —
   // but it is not the page on screen. Its own effects follow `visible`, while
@@ -302,22 +326,29 @@ export function PublicAstridVision({
   const [headerCondensed, setHeaderCondensed] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<VisionSubject | null>(null);
   const [selectedCatalog, setSelectedCatalog] = useState<'gaps' | 'projects' | null>(null);
+  const dialogOpen = Boolean(selectedSubject || selectedCatalog);
   useLayoutEffect(() => {
     if (parked) {
       setSelectedSubject(null);
       setSelectedCatalog(null);
     }
-    onPlanetObscured?.(Boolean(selectedSubject || selectedCatalog));
-  }, [parked, onPlanetObscured, selectedSubject, selectedCatalog]);
+    onPlanetObscured?.(dialogOpen);
+  }, [parked, onPlanetObscured, dialogOpen]);
   useEffect(() => {
-    if (!visible) return;
+    // The modal fixes the body, which temporarily resets scrollY. Leave
+    // the header in place until the dialog restores the page position.
+    if (!visible || dialogOpen) return;
+    let condensed = window.scrollY > 72;
+    setHeaderCondensed(condensed);
     const update = () => {
-      if (!document.querySelector('.astrid-vision[data-dialog-open]')) setHeaderCondensed(window.scrollY > 72);
+      const next = window.scrollY > 72;
+      if (next === condensed) return;
+      condensed = next;
+      setHeaderCondensed(next);
     };
-    update();
     window.addEventListener('scroll', update, { passive: true });
     return () => window.removeEventListener('scroll', update);
-  }, [visible]);
+  }, [visible, dialogOpen]);
   const detailTrigger = useRef<HTMLButtonElement | null>(null);
   // Restore keyboard focus after a dialog, but don't leave touch users with
   // a persistent WebKit focus rectangle around the whole card.
@@ -329,7 +360,7 @@ export function PublicAstridVision({
     setSelectedCatalog(null);
     setSelectedSubject(subject);
   };
-  const closeSubject = () => {
+  const closeSubject = useCallback(() => {
     const trigger = detailTrigger.current;
     setSelectedSubject(null);
     setSelectedCatalog(null);
@@ -350,7 +381,7 @@ export function PublicAstridVision({
         if (pointerClose && document.activeElement === trigger) trigger?.blur();
       });
     }
-  };
+  }, []);
   const openCatalog = (catalog: 'gaps' | 'projects', trigger: HTMLButtonElement) => {
     detailOpenedByPointer.current = lastInteractionWasPointer.current;
     detailTrigger.current = trigger;
@@ -403,9 +434,7 @@ export function PublicAstridVision({
     window.clearTimeout(agentCopyTimer.current);
     return () => window.clearTimeout(agentCopyTimer.current);
   }, [content?.source.revision]);
-  // Newly filtered rows must still receive reveal observation.
-  const pageRef = useScrollReveal(visible, reducedMotion, content?.source.revision,
-    gapFilter + ':' + showAllGaps + ':' + projectFilter + ':' + showAllProjects + ':' + selectedCatalog);
+  const pageRef = useScrollReveal(visible, reducedMotion, content);
   useLayoutEffect(() => {
     if (!visible) return undefined;
     return skySession.registerPaletteTarget(pageRef.current, 'vision');
@@ -433,15 +462,21 @@ export function PublicAstridVision({
   useEffect(() => {
     const list = principlesRef.current;
     if (!visible || reducedMotion || !phone || !list) { setCentred(null); return; }
+    if (dialogOpen) return;
     let frame = 0;
     const measure = () => {
       frame = 0;
-      if (document.querySelector('.astrid-vision-details[open]')) return;
-      const cards = Array.from(list.children) as HTMLElement[];
-      if (!cards.length) return;
       const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
       const viewportTop = window.visualViewport?.offsetTop ?? 0;
-      const listTop = list.getBoundingClientRect().top - viewportTop;
+      const bounds = list.getBoundingClientRect();
+      const listTop = bounds.top - viewportTop;
+      if (bounds.bottom <= viewportTop || listTop >= viewportHeight) {
+        setCentred(null);
+        return;
+      }
+      const cards = Array.from(list.children) as HTMLElement[];
+      if (!cards.length) return;
+      const scrollY = window.scrollY;
       const firstOffset = cards[0].offsetTop;
       const rows: { top: number; height: number; indices: number[] }[] = [];
       cards.forEach((card, index) => {
@@ -459,9 +494,9 @@ export function PublicAstridVision({
         // Give each card a longer share of scroll travel, rather than
         // switching as soon as two adjacent cards enter the same screen band.
         const step = Math.min(row.height * .6, viewportHeight * .30);
-        const start = Math.max(nextRowStart, row.top + window.scrollY - viewportHeight * .76);
+        const start = Math.max(nextRowStart, row.top + scrollY - viewportHeight * .76);
         row.indices.forEach((index, column) => {
-          if (window.scrollY >= start + step * column) selected = index;
+          if (scrollY >= start + step * column) selected = index;
         });
         nextRowStart = start + step * row.indices.length;
       }
@@ -485,7 +520,7 @@ export function PublicAstridVision({
       window.removeEventListener('resize', schedule);
       window.visualViewport?.removeEventListener('resize', schedule);
     };
-  }, [phone, visible, reducedMotion, content?.source.revision]);
+  }, [phone, visible, reducedMotion, content?.source.revision, dialogOpen]);
   // Mirror the pillar minks: each principle's pixel sigil animates as its
   // card crosses the center of the phone viewport, without requiring hover.
   const sigilsRef = useRef<HTMLOListElement>(null);
@@ -508,18 +543,21 @@ export function PublicAstridVision({
     cards.forEach(card => observer.observe(card));
     return () => observer.disconnect();
   }, [phone, visible, reducedMotion, content?.source.revision]);
-  const filteredGaps = (content?.gaps ?? []).filter(gap =>
-    gapFilter === 'all' || (gapFilter === 'current' ? gap.assessment !== 'closed' : gap.assessment === gapFilter));
+  const currentProjects = useMemo(() => selectedCatalog && content
+    ? content.projects.filter(project => project.status !== 'done' && project.status !== 'cancelled')
+    : [], [content, selectedCatalog]);
+  const filteredGaps = selectedCatalog === 'gaps' && content ? content.gaps.filter(gap =>
+    gapFilter === 'all' || (gapFilter === 'current' ? gap.assessment !== 'closed' : gap.assessment === gapFilter)) : [];
   const gapsToShow = showAllGaps ? filteredGaps : filteredGaps.slice(0, 10);
-  const selectedProjects = (content?.projects ?? []).filter(project =>
-    projectFilter === 'all' || (projectFilter === 'current'
-      ? project.status !== 'done' && project.status !== 'cancelled'
-      : project.status === projectFilter));
-  const projectsToShow = projectFilter !== 'current' || showAllProjects
-    ? selectedProjects : selectedProjects.slice(0, 8);
+  const projectsToShow = useMemo(() => {
+    if (selectedCatalog !== 'projects' || !content) return [];
+    if (projectFilter === 'all') return content.projects;
+    if (projectFilter === 'current') return showAllProjects ? currentProjects : currentProjects.slice(0, 8);
+    return content.projects.filter(project => project.status === projectFilter);
+  }, [selectedCatalog, content, projectFilter, showAllProjects, currentProjects]);
   return (
     <main className="astrid-vision" ref={pageRef} tabIndex={-1} hidden={parked} {...(parked ? { inert: '' } : {})}
-      data-dialog-open={Boolean(selectedSubject || selectedCatalog) || undefined}
+      data-dialog-open={dialogOpen || undefined}
       onPointerDownCapture={() => { lastInteractionWasPointer.current = true; }}
       onKeyDownCapture={() => { lastInteractionWasPointer.current = false; }}
       data-astrid-visual-active={visible} data-dusk style={{
@@ -532,7 +570,7 @@ export function PublicAstridVision({
     } as CSSProperties}>
       {visible && <PublicAstridSky
         session={skySession}
-        active={visible && !selectedSubject && !selectedCatalog}
+        active={visible && !dialogOpen}
         geometryRoot={pageRef}
         geometryOwner="vision"
         reducedMotion={reducedMotion}
@@ -621,7 +659,7 @@ export function PublicAstridVision({
               <h3 data-pillar={pillar.id}><PillarTitle title={pillar.title} /></h3>
               <p>{pillar.descriptor}</p>
               <span className="astrid-vision-pillar-details">
-                <SubjectCounts content={content} subject={{ kind: 'pillar', id: pillar.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
+                <SubjectCounts content={content} kind="pillar" id={pillar.id} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
               </span>
               <button type="button" className="astrid-vision-card-open"
                 aria-label={'Explore ' + pillar.title + ': gaps and projects'}
@@ -646,7 +684,7 @@ export function PublicAstridVision({
                     : <MarkdownText value={principle.bodyMarkdown} />}
                 </div>
                 <span className="astrid-vision-principle-corner">
-                  <SubjectCounts content={content} subject={{ kind: 'principle', id: principle.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
+                  <SubjectCounts content={content} kind="principle" id={principle.id} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
                 </span>
                 <button type="button" className="astrid-vision-card-open"
                   aria-label={'Explore ' + principle.title + ': gaps and projects'}
@@ -677,13 +715,13 @@ export function PublicAstridVision({
             <select id="astrid-vision-gap-filter" aria-label="Filter gaps by status" value={gapFilter}
               onChange={event => { setGapFilter(event.target.value as GapFilter); setShowAllGaps(false); }}>
               {GAP_FILTERS.map(option => <option key={option.value} value={option.value}>
-                {option.label} ({option.value === 'current' ? CURRENT_GAPS.length : option.value === 'all'
+                {option.label} ({option.value === 'current' ? content.gaps.filter(gap => gap.assessment !== 'closed').length : option.value === 'all'
                   ? content.gaps.length : content.gaps.filter(gap => gap.assessment === option.value).length})
               </option>)}
             </select>
           </div>
         </div>
-        <ol id="astrid-vision-gap-list">{gapsToShow.map(gap => <GapPoint key={gap.id} gap={gap} openProjects={CURRENT_PROJECTS} />)}</ol>
+        <ol id="astrid-vision-gap-list">{gapsToShow.map(gap => <GapPoint key={gap.id} gap={gap} openProjects={currentProjects} />)}</ol>
         {filteredGaps.length === 0 && <p className="astrid-vision-filter-empty" role="status">No gaps with this status yet.</p>}
         {filteredGaps.length > 10 && (
           <button className="astrid-vision-more-button astrid-vision-gaps-more" type="button"
@@ -703,26 +741,25 @@ export function PublicAstridVision({
             <select id="astrid-vision-project-filter" aria-label="Filter projects by status" value={projectFilter}
               onChange={event => { setProjectFilter(event.target.value as ProjectFilter); setShowAllProjects(false); }}>
               {PROJECT_FILTERS.map(option => <option key={option.value} value={option.value}>
-                {option.label} ({option.value === 'current' ? CURRENT_PROJECTS.length : option.value === 'all'
+                {option.label} ({option.value === 'current' ? currentProjects.length : option.value === 'all'
                   ? content.projects.length : content.projects.filter(project => project.status === option.value).length})
               </option>)}
             </select>
           </div>
         </div>
-        <ul className="astrid-vision-issues-list astrid-vision-project-list" id="astrid-vision-project-list">
-          {projectsToShow.map(project => <ProjectRow key={project.id} project={project} />)}
-          {projectFilter === 'current' && !showAllProjects && CURRENT_PROJECTS.length > 8 && (
+        <ProjectList projects={projectsToShow} phone={phone}>
+          {projectFilter === 'current' && !showAllProjects && currentProjects.length > 8 && (
             <li className="astrid-vision-project-more">
               <button type="button" aria-expanded="false" aria-controls="astrid-vision-project-list" onClick={() => setShowAllProjects(true)}>
                 <span className="astrid-vision-project-more-label">Explore the work</span>
-                <strong>View all {CURRENT_PROJECTS.length} current projects</strong>
+                <strong>View all {currentProjects.length} current projects</strong>
                 <span aria-hidden="true">↗</span>
               </button>
             </li>
           )}
-        </ul>
-        {selectedProjects.length === 0 && <p className="astrid-vision-filter-empty" role="status">No projects with this status yet.</p>}
-        {projectFilter === 'current' && showAllProjects && CURRENT_PROJECTS.length > 8 && (
+        </ProjectList>
+        {projectsToShow.length === 0 && <p className="astrid-vision-filter-empty" role="status">No projects with this status yet.</p>}
+        {projectFilter === 'current' && showAllProjects && currentProjects.length > 8 && (
           <button className="astrid-vision-more-button" type="button" onClick={() => setShowAllProjects(false)}>
             Show fewer projects
           </button>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
 import { latestPublishedRelease } from './publicVisionHighlights';
@@ -127,8 +127,47 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
   </>;
 }
 
+// Horizontal scrolling only moves the thumb. Keep it independent of the
+// timeline so dragging it does not rebuild every milestone and its handlers.
+function RoadmapScrollControl({ scroll, visible }: { scroll: RefObject<HTMLDivElement>; visible: boolean }) {
+  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 100 });
+  useEffect(() => {
+    const element = scroll.current;
+    if (!visible || !element) return;
+    const measure = () => {
+      const { scrollWidth, clientWidth, scrollLeft } = element;
+      const max = Math.max(0, Math.round(scrollWidth - clientWidth));
+      const value = clamp(Math.round(scrollLeft), 0, max);
+      const thumb = Math.min(100, 100 * clientWidth / Math.max(1, scrollWidth));
+      setOverflow(previous => previous.max === max && previous.value === value && previous.thumb === thumb
+        ? previous : { max, value, thumb });
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(element);
+    if (element.firstElementChild) observer?.observe(element.firstElementChild);
+    element.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      element.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [scroll, visible]);
+
+  if (!overflow.max) return null;
+  return <div className="astrid-roadmap-scroll-control">
+    <span aria-hidden="true">‹</span>
+    <input type="range" min={0} max={overflow.max} value={overflow.value}
+      aria-label="Scroll roadmap horizontally"
+      style={{ '--scroll-thumb': overflow.thumb + '%' } as CSSProperties}
+      onChange={event => { if (scroll.current) scroll.current.scrollLeft = Number(event.currentTarget.value); }} />
+    <span aria-hidden="true">›</span>
+  </div>;
+}
+
 /** All positions are version intervals, not a calendar or a publication forecast. */
-export function VisionRoadmap({ milestones, projects, visible = true }: {
+export const VisionRoadmap = memo(function VisionRoadmap({ milestones, projects, visible = true }: {
   milestones: PublicVisionMilestone[]; projects: PublicVisionProject[];
   visible?: boolean;
 }) {
@@ -145,7 +184,6 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
   const primaryPlacement = useRef<{ side: 'left' | 'right'; topLimit: number; bottomLimit: number; childWidth: number } | null>(null);
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [secondary, setSecondary] = useState<OpenRelease | null>(null);
-  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 100 });
 
   function cancelClose() {
     window.clearTimeout(closeTimer.current);
@@ -296,27 +334,6 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
   }, [secondary]);
 
   useEffect(() => {
-    const element = scroll.current;
-    if (!visible || !element) return;
-    const measure = () => {
-      const max = Math.max(0, Math.round(element.scrollWidth - element.clientWidth));
-      setOverflow({ max, value: clamp(Math.round(element.scrollLeft), 0, max),
-        thumb: Math.min(100, 100 * element.clientWidth / Math.max(1, element.scrollWidth)) });
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    observer?.observe(element);
-    if (element.firstElementChild) observer?.observe(element.firstElementChild);
-    element.addEventListener('scroll', measure, { passive: true });
-    window.addEventListener('resize', measure);
-    return () => {
-      observer?.disconnect();
-      element.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
-    };
-  }, [visible]);
-
-  useEffect(() => {
     if (!visible) {
       if (active.current) dismiss();
       return;
@@ -382,7 +399,7 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
     },
     onReleaseActivate: activateRelease,
   };
-  const projectMap = new Map(projects.map(project => [project.id, project]));
+  const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects]);
   const latest = latestPublishedRelease(milestones);
   // Older feeds with no release record can only show a milestone interval.
   const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state !== 'Draft'));
@@ -454,14 +471,7 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
         })}
       </div>
     </div>
-    {overflow.max > 0 && <div className="astrid-roadmap-scroll-control">
-      <span aria-hidden="true">‹</span>
-      <input type="range" min={0} max={overflow.max} value={overflow.value}
-        aria-label="Scroll roadmap horizontally"
-        style={{ '--scroll-thumb': overflow.thumb + '%' } as CSSProperties}
-        onChange={event => { if (scroll.current) scroll.current.scrollLeft = Number(event.currentTarget.value); }} />
-      <span aria-hidden="true">›</span>
-    </div>}
+    <RoadmapScrollControl scroll={scroll} visible={visible} />
     <div className="astrid-roadmap-stage">
       <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current state:</span>
       <span className="astrid-roadmap-stage-value">
@@ -501,4 +511,4 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
       </div>
     </div>}
   </section>;
-}
+});

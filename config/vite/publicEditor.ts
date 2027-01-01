@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
+import { minify } from '@swc/core';
 import { rollup, type OutputBundle, type OutputChunk } from 'rollup';
 import { transformWithEsbuild, type Plugin } from 'vite';
 
@@ -67,9 +68,15 @@ export async function packPublicEditor(bundle: OutputBundle) {
   });
   try {
     const { output: [chunk] } = await build.generate({ format: 'es', inlineDynamicImports: true });
-    const { code } = await transformWithEsbuild(chunk.code, input, {
-      minify: true, target: ['es2020', 'safari14'], sourcemap: false, legalComments: 'eof',
+    // Lower syntax to the same Safari floor before compressing the linked
+    // graph. Keep license notices separate from the code being optimized.
+    const lowered = await transformWithEsbuild(chunk.code, input, {
+      target: ['es2020', 'safari14'], sourcemap: false, legalComments: 'external',
     });
+    const compact = await minify(lowered.code, {
+      module: true, ecma: 2020, safari10: true, compress: { passes: 2 }, mangle: true,
+    });
+    const code = compact.code + '\n' + (lowered.legalComments ?? '');
     const hash = createHash('sha256').update(code).digest('hex').slice(0, 16);
     return { fileName: `assets/preview-editor-${hash}.js`, code, styles: [...styles] };
   } finally {

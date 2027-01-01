@@ -52,6 +52,14 @@ describe('packed public editor', () => {
     expect((await packPublicEditor(bundle)).code).toContain('vendor-extension-settings initializer');
   });
 
+  it('retains legal notices when compressing the linked preview', async () => {
+    const { bundle } = fixture(true);
+    const panel = bundle['assets/PropertiesPanelBody.js'] as OutputChunk;
+    panel.code = '/*! @license public preview fixture */\n' + panel.code;
+    const { code } = await packPublicEditor(bundle);
+    expect(code.match(/@license public preview fixture/g)).toHaveLength(1);
+  });
+
   it.each([true, false])('reuses the mounted journey and packs the inspector and opening data (split Home %s)', async splitHome => {
     const { code, styles } = await packPublicEditor(fixture(splitHome).bundle);
     const { body } = parseAst(code);

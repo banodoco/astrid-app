@@ -844,6 +844,8 @@ describe('changing illustrations', () => {
     });
 
     it('uses the decoded frame as the job input and the poster for the runtime clip', () => {
+      const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+      vi.stubGlobal('fetch', request);
       const { container } = render(stack(0));
       const image = container.querySelector<HTMLImageElement>('.j-nodes img')!;
       const path = image.getAttribute('src')!;
@@ -852,7 +854,8 @@ describe('changing illustrations', () => {
       expect(container.querySelector('.j-runtime-media img')).toHaveAttribute('src', path);
       const clip = container.querySelector('.j-runtime-clip video');
       expect(clip).toHaveAttribute('poster', path);
-      expect(clip).toHaveAttribute('src', path.replace('.webp', '.mp4'));
+      expect(request).toHaveBeenCalledExactlyOnceWith(path.replace('.webp', '.mp4'), expect.anything());
+      expect(clip).not.toHaveAttribute('src');
     });
 
     it('draws the graph again on Replay without replacing a previously opened world', () => {
@@ -1299,12 +1302,150 @@ describe('lake playback', () => {
     vi.unstubAllGlobals();
   });
 
-  function finishExposure(container: HTMLElement, animationName = 'j-denoise') {
+  function finishAnimation(element: Element, animationName: string) {
     // React listens for the prefixed event in jsdom without AnimationEvent.
     const type = 'AnimationEvent' in window ? 'animationend' : 'webkitAnimationEnd';
     const event = new Event(type, { bubbles: true });
-    fireEvent(container.querySelector('.j-grain')!, Object.assign(event, { animationName }));
+    fireEvent(element, Object.assign(event, { animationName }));
   }
+
+  function finishExposure(container: HTMLElement, animationName = 'j-denoise') {
+    finishAnimation(container.querySelector('.j-grain')!, animationName);
+  }
+
+  function layers(state: Partial<Director> = {}) {
+    return (
+      <div className="astrid-showcase">
+        <div className="astrid-player-surface" />
+        <JourneyStage director={frame(EXTEND, { settled: true, playing: false, ...state })} />
+      </div>
+    );
+  }
+
+  it('shares one download through Runtime loops, the Preview portal and a return to Runtime', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const { container, rerender, unmount } = render(layers({ step: 1 }));
+    expect(request).not.toHaveBeenCalled();
+    rerender(layers());
+    const first = container.querySelector('.j-runtime video');
+    await waitFor(() => expect(first).toHaveAttribute('src', 'blob:shot-1'));
+    finishAnimation(container.querySelector('.j-job')!, 'j-store-file');
+    expect(first).not.toBeInTheDocument();
+    expect(container.querySelector('.j-runtime video')).toHaveAttribute('src', 'blob:shot-1');
+    rerender(layers({ step: 4 }));
+    finishAnimation(container.querySelector('.j-outgoing path')!, 'j-connect');
+    expect(container.querySelector('.j-runtime video')).toBeNull();
+    expect(container.querySelector('.j-orbit-film video')).toHaveAttribute('src', 'blob:shot-1');
+    rerender(layers());
+    expect(container.querySelector('.j-runtime video')).toHaveAttribute('src', 'blob:shot-1');
+    expect(request).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    unmount();
+    expect(release).toHaveBeenCalledExactlyOnceWith('blob:shot-1');
+  });
+
+  it('waits for visible motion, holds a paused frame and releases the film on a chapter or page exit', async () => {
+    const { container, rerender } = render(layers({ settled: false }));
+    rerender(layers({ reduced: true }));
+    rerender(layers({ active: false, paused: true }));
+    rerender(layers({ paused: true }));
+    expect(request).not.toHaveBeenCalled();
+    rerender(layers());
+    const player = container.querySelector('video')!;
+    await waitFor(() => expect(player).toHaveAttribute('src', 'blob:shot-1'));
+    player.currentTime = 2.6;
+    rerender(layers({ paused: true }));
+    expect(player.autoplay).toBe(false);
+    rerender(layers());
+    expect(container.querySelector('video')).toBe(player);
+    expect(player.currentTime).toBe(2.6);
+    expect(request).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    rerender(layers({ section: 5 }));
+    expect(release).toHaveBeenCalledExactlyOnceWith('blob:shot-1');
+    rerender(layers());
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', 'blob:shot-2'));
+    rerender(layers({ active: false, paused: true }));
+    expect(release).toHaveBeenLastCalledWith('blob:shot-2');
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels a slow Runtime loop on departure without overwriting a fresh visit', async () => {
+    let finish!: (body: Blob) => void;
+    const response = new Response('clip');
+    const blob = vi.spyOn(response, 'blob').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    request.mockResolvedValueOnce(response);
+    const { container, rerender } = render(layers());
+    await waitFor(() => expect(blob).toHaveBeenCalled());
+    finishAnimation(container.querySelector('.j-job')!, 'j-store-file');
+    expect(request).toHaveBeenCalledOnce();
+    rerender(layers({ section: EDIT, settled: false }));
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    rerender(layers());
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', 'blob:shot-1'));
+    await act(async () => finish(new Blob()));
+    expect(create).toHaveBeenCalledOnce();
+    expect(container.querySelector('video')).toHaveAttribute('src', 'blob:shot-1');
+  });
+
+  it('keeps the poster after a failed download and retries on a new selection', async () => {
+    request.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const { container, rerender } = render(layers());
+    await act(async () => {});
+    finishAnimation(container.querySelector('.j-job')!, 'j-store-file');
+    expect(container.querySelector('video')).toHaveAttribute('poster', '/astrid/journey/lake-01.webp');
+    expect(container.querySelector('video')).not.toHaveAttribute('src');
+    expect(request).toHaveBeenCalledOnce();
+    rerender(layers({ step: 1 }));
+    rerender(layers());
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', 'blob:shot-1'));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed Runtime film when the browser reconnects', async () => {
+    request.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { container } = render(layers());
+    await act(async () => {});
+    expect(container.querySelector('video')).not.toHaveAttribute('src');
+    expect(request).toHaveBeenCalledOnce();
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', 'blob:shot-1'));
+    fireEvent(window, new Event('online'));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares an in-flight Runtime download and retries if it fails after reconnecting', async () => {
+    let reject!: (reason: Error) => void;
+    request.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    request.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { container } = render(layers());
+    fireEvent(window, new Event('online'));
+    fireEvent(window, new Event('online'));
+    expect(request).toHaveBeenCalledOnce();
+    await act(async () => reject(new TypeError('Failed to fetch')));
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('video')).not.toHaveAttribute('src');
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', 'blob:shot-1'));
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('drops a queued Runtime film retry when playback pauses', async () => {
+    let reject!: (reason: Error) => void;
+    request.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    const { rerender, unmount } = render(layers());
+    fireEvent(window, new Event('online'));
+    rerender(layers({ paused: true }));
+    await act(async () => reject(new TypeError('Failed to fetch')));
+    fireEvent(window, new Event('online'));
+    rerender(layers({ active: false, paused: true }));
+    fireEvent(window, new Event('online'));
+    unmount();
+    fireEvent(window, new Event('online'));
+    expect(request).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
 
   it.each([1, 3])('holds shot %i through an early departure and resumes on reversal', (shot) => {
     vi.useFakeTimers();

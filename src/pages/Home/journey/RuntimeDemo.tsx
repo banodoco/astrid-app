@@ -1,5 +1,6 @@
 import { Cpu, Play, Workflow } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lakePlaylist } from './lakePlaylist';
 import './RuntimeDemo.css';
 
 const frame = 'lake-01.webp';
@@ -65,22 +66,70 @@ export function RuntimeJob({ repeat }: { repeat?: () => void }) {
   );
 }
 
-// The same five-second master becomes the background of the orbit.
-// Only its current destination needs a decoder.
-export function LakeClip({ paused }: { paused: boolean }) {
+// Runtime rebuilds its plate on every replay. Keep the five-second film
+// with the chapter so the new plate and the orbit share even a slow fetch.
+export function useLayerFilm(retain: boolean, requested: boolean) {
+  const playlist = useRef<ReturnType<typeof lakePlaylist>>();
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!retain) return;
+    return () => {
+      playlist.current?.dispose();
+      playlist.current = undefined;
+      setUrl(undefined);
+    };
+  }, [retain]);
+  useEffect(() => {
+    if (!retain || !requested) return;
+    let active = true;
+    const download = () => {
+      if (!active || playlist.current) return;
+      const sources = lakePlaylist();
+      playlist.current = sources;
+      void sources.get(0).then(
+        (src) => {
+          if (playlist.current === sources) setUrl(src);
+        },
+        () => {
+          if (playlist.current === sources) playlist.current = undefined;
+        },
+      );
+    };
+    const reconnect = () => {
+      const sources = playlist.current;
+      if (sources) {
+        // Reconnection can arrive before an interrupted download rejects.
+        void sources.get(0).catch(download);
+      } else {
+        download();
+      }
+    };
+    download();
+    window.addEventListener('online', reconnect);
+    return () => {
+      active = false;
+      window.removeEventListener('online', reconnect);
+    };
+  }, [retain, requested]);
+  return retain ? url : undefined;
+}
+
+export function LakeClip({ paused, src }: { paused: boolean; src?: string }) {
   const clip = useRef<HTMLVideoElement>(null);
   // Keep the decoded frame on the plate while paused. The browser handles
   // initial autoplay when the wipe first exposes the muted clip.
   useLayoutEffect(() => {
     const video = clip.current;
-    if (!video) return;
-    if (paused && !video.paused) video.pause();
-    if (!paused && video.paused && video.readyState) void video.play().catch(() => {});
-  }, [paused]);
+    if (!video || !src || paused) return;
+    if (video.paused && video.readyState) void video.play().catch(() => {});
+    return () => {
+      if (!video.paused) video.pause();
+    };
+  }, [paused, src]);
   return (
     <video
       ref={clip}
-      src="/astrid/journey/lake-01.mp4"
+      src={src}
       poster={still}
       playsInline
       muted
@@ -90,7 +139,7 @@ export function LakeClip({ paused }: { paused: boolean }) {
   );
 }
 
-export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: boolean }) {
+export function RuntimePlate({ showClip, paused, src }: { showClip: boolean; paused: boolean; src?: string }) {
   return (
     <>
       <Cpu />
@@ -103,7 +152,7 @@ export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: 
       <div className="j-runtime-media">
         <img src={still} alt="" />
         <div className="j-runtime-clip">
-          {showClip && <LakeClip paused={paused} />}
+          {showClip && <LakeClip paused={paused} src={src} />}
           <div>
             <Play fill="currentColor" />
             0:05

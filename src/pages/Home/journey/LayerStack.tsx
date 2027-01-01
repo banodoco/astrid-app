@@ -7,7 +7,7 @@ import { BeatTimeline } from './BeatExamples';
 import { ColorTool } from './ColorTool';
 import { StructureView } from './StructureView';
 import { Check, MessageCircle } from 'lucide-react';
-import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
+import { RuntimeJob, RuntimePlate, useLayerFilm } from './RuntimeDemo';
 import { Orbit } from './Orbit';
 import { LayerSignal } from './LayerSignal';
 import { usePocketLayout } from './JourneyMessenger';
@@ -194,6 +194,11 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
     '--j-orbit-start': (desktop && live ? lead + layerTiming.reveal : 350) + 'ms',
   } as CSSProperties;
   const active = !withdrawing && !d.paused && !d.reduced && d.settled;
+  const preview = connected ? surfaces?.preview : null;
+  const film = useLayerFilm(
+    d.active && d.section === EXTEND && !leaving && !d.reduced,
+    active && (runtime || (n === 4 && !!preview)),
+  );
   return (
     <div
       ref={host}
@@ -231,6 +236,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
             key={'runtime-' + take + '-' + loop}
             showClip={n === 0 && d.settled && !d.reduced && !leaving}
             paused={d.paused}
+            src={film}
           />
         </div>
       </div>
@@ -283,8 +289,9 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
                   <>
                     <Orbit
                       active={active}
-                      preview={connected ? surfaces?.preview : null}
+                      preview={preview}
                       motion={!d.reduced && d.settled}
+                      src={film}
                     />
                     <Markers />
                   </>

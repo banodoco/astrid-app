@@ -88,10 +88,12 @@ export function Orbit({
   active,
   preview,
   motion,
+  src,
 }: {
   active: boolean;
   preview?: Element | null;
   motion: boolean;
+  src?: string;
 }) {
   const view = useRef<HTMLCanvasElement>(null);
   const projection = useRef<HTMLCanvasElement>(null);
@@ -172,7 +174,7 @@ export function Orbit({
       {preview &&
         createPortal(
           <span className="j-orbit-film" aria-hidden="true">
-            {motion && <LakeClip paused={!active} />}
+            {motion && <LakeClip paused={!active} src={src} />}
             <canvas ref={projection} />
           </span>,
           preview,

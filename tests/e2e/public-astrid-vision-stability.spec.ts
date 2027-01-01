@@ -193,18 +193,16 @@ test('mobile Vision stays readable when scroll reveals never arrive', async ({ p
   await page.addInitScript(() => {
     window.IntersectionObserver = class extends IntersectionObserver {
       observe(target: Element) {
-        if (target.hasAttribute('data-reveal')) {
-          target.setAttribute('data-reveal-observed', '');
-          return;
-        }
-        super.observe(target);
+        if (!target.hasAttribute('data-reveal')) super.observe(target);
       }
     };
   });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
   const chapters = page.locator('.astrid-vision [data-reveal]');
   await expect(chapters).toHaveCount(12);
-  await expect(page.locator('[data-reveal-observed]')).toHaveCount(0);
+  // Even the chapters below the fold are ready without a reveal callback.
+  // The principle cards also have a separate observer for their animated sigils.
+  await expect(page.locator('.astrid-vision [data-reveal][data-shown]')).toHaveCount(12);
   for (const section of ['.astrid-vision-principles', '.astrid-vision-standards-list',
     '.astrid-vision-roadmap', '.astrid-vision-contribute-copy']) {
     const target = page.locator(section);

@@ -927,7 +927,11 @@
     font-size: min(var(--j-intro-body, var(--j-body)), 4.65cqi);
     line-height: 1.26;
     max-width: none;
-    text-wrap: balance;
+  }
+  /* The three phone lines already have block breaks. Don't let a word
+     swap add a soft break to the height shared by all chapters. */
+  .astrid-public-site:not([data-reading]) .j-sheet .astrid-hero-subtitle {
+    white-space: nowrap;
   }
 }
 @media (width < 540px) and (orientation: landscape) {

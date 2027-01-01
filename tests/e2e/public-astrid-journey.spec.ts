@@ -4099,6 +4099,46 @@ test.describe('phone toolbar', () => {
     };
   }
 
+  test('switching the phone subtitle keeps three lines and the same chapter edge', async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 682 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    const phrase = site.locator('.astrid-audience-phrase');
+    const edge = () => site.locator('.j-page-rule').evaluate(el => el.getBoundingClientRect().top);
+    const initial = await edge();
+    // Sample resizes during the dissolve, including while the opening is hidden.
+    const sizes = await site.evaluateHandle(el => {
+      const copy = el.querySelector('.astrid-hero-subtitle')!;
+      const sheet = el.querySelector('.j-sheet')!;
+      const line = parseFloat(getComputedStyle(copy).lineHeight);
+      const height = sheet.getBoundingClientRect().height;
+      let drift = 0;
+      const observer = new ResizeObserver(() => {
+        drift = Math.max(drift, Math.abs(copy.getBoundingClientRect().height - 3 * line),
+          Math.abs(sheet.getBoundingClientRect().height - height));
+      });
+      observer.observe(copy);
+      observer.observe(sheet);
+      return () => { observer.disconnect(); return drift; };
+    });
+    await phrase.tap();
+    await expect(phrase).toHaveText('video editor');
+    // Exercise the narrowest intrinsic width the grid can assign during a refit.
+    await page.addStyleTag({ content: '.j-sheet .astrid-hero-subtitle { inline-size: min-content; }' });
+    await page.getByRole('link', { name: /Next chapter/ }).tap();
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await expect.poll(async () => Math.abs(await edge() - initial)).toBeLessThan(1);
+    await page.getByRole('link', { name: /Previous chapter/ }).tap();
+    await expect(site).toHaveAttribute('data-journey', '1');
+    await phrase.tap();
+    await expect(phrase).toHaveText('creative agent');
+    expect(await sizes.evaluate(stop => stop())).toBeLessThan(1);
+  });
+
   test('the progress line follows a rewrapped footer through a chapter return', async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 654 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });

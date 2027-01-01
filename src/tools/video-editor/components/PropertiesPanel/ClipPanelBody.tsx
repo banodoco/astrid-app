@@ -313,7 +313,13 @@ export function ClipPanelBody({
           {visibleTabs.includes('text') && <TabsTrigger className={TOUCH_TAB_CLASS} value="text">Text</TabsTrigger>}
         </TabsList>
 
-        {!(compactReadOnly && readOnly) && <fieldset disabled={readOnly} aria-label="Clip inspector values" className="m-0 min-w-0 border-0 p-0">
+        {/* Keep the registered panels and tab relationships on rotation.
+            Only their hidden form controls can be left out of the phone view. */}
+        {compactReadOnly && readOnly ? (
+          <div hidden>
+            {visibleTabs.map(value => <TabsContent key={value} value={value} />)}
+          </div>
+        ) : <fieldset disabled={readOnly} aria-label="Clip inspector values" className="m-0 min-w-0 border-0 p-0">
 
         {visibleTabs.includes('effects') && (
           <TabsContent value="effects" className="space-y-3">

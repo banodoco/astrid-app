@@ -204,6 +204,10 @@ describe('ClipPanel sequence inspector', () => {
   it('keeps clip tabs interactive without mounting the hidden values of a compact read-only inspector', () => {
     const { setActiveTab } = renderClipPanel({ clip: mediaClip, readOnly: true, compactReadOnly: true, activeTab: 'position' });
     expect(screen.queryByLabelText('Clip inspector values')).not.toBeInTheDocument();
+    const tab = screen.getByRole('tab', { name: 'Position' });
+    const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+    expect(panel).toHaveAttribute('role', 'tabpanel');
+    expect(panel).not.toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'Timing' }));
     expect(setActiveTab).toHaveBeenCalledWith('timing');
   });

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import { PublicPreviewMediaFailureProvider, useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import type { ResolvedTimelineClip, ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 import {
   createVideoEditorEffectCatalog,
@@ -66,10 +67,11 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', () =
     onTimeUpdate: (time: number) => void;
     silentPreview: boolean;
     canSkipCompositionFonts?: (config: ResolvedTimelineConfig) => boolean;
-  }>(({ config, initialTime, onTimeUpdate, silentPreview, canSkipCompositionFonts }, _ref) => (
-    <button type="button" onClick={() => onTimeUpdate(3)} data-testid="player" data-time={initialTime}
-      data-silent={silentPreview} data-skip-fonts={canSkipCompositionFonts?.(config) ?? false} />
-  )),
+  }>(function Player({ config, initialTime, onTimeUpdate, silentPreview, canSkipCompositionFonts }, _ref) {
+    const policy = useOptionalPreviewMediaFailure();
+    return <button type="button" onClick={() => onTimeUpdate(3)} data-testid="player" data-time={initialTime}
+      data-native={!!policy?.preferNativeVideo} data-silent={silentPreview} data-skip-fonts={canSkipCompositionFonts?.(config) ?? false} />;
+  }),
 }));
 
 beforeEach(() => {
@@ -125,6 +127,42 @@ describe('PublicAstridPreview', () => {
     mocks.useTimelineEditorData.mockReturnValue(data);
     renderPreview();
     expect(screen.getByTestId('player')).toHaveAttribute('data-skip-fonts', 'true');
+  });
+
+  it.each(['probably', ''] as const)('uses the native decoder only for supported, verified Light study footage (support "%s")', async support => {
+    const probe = vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue(support);
+    try {
+      const { resolvedConfig } = await buildTimelineData(LIGHT_STUDY_TIMELINE, LIGHT_STUDY_REGISTRY, file => file);
+      const proofs = Object.fromEntries(resolvedConfig.clips.map(clip => [clip.asset, clip.assetEntry!.content_sha256]));
+      const preview = (config: ResolvedTimelineConfig, hashes = proofs, id = LIGHT_STUDY_METADATA.id) => {
+        mocks.usePublicAstridExample.mockReturnValue({metadata: {id}, silentVideoWaveformAssetHashes: hashes});
+        mocks.useTimelineEditorData.mockReturnValue({resolvedConfig: config});
+        return <PublicPreviewMediaFailureProvider enabled>
+          <PublicAstridPreview transportOutlet={null} previewRef={createRef<PreviewHandle>()} playerContainerRef={createRef<HTMLDivElement>()} />
+        </PublicPreviewMediaFailureProvider>;
+      };
+      const view = render(preview(resolvedConfig));
+      const player = screen.getByTestId('player');
+      expect(probe).toHaveBeenCalledWith('video/mp4; codecs="avc1.64001f"');
+      expect(player).toHaveAttribute('data-native', String(!!support));
+      const [first, ...others] = resolvedConfig.clips;
+      const changed = (change: Partial<ResolvedTimelineClip>) => ({...resolvedConfig, clips: [{...first, ...change}, ...others]});
+      for (const config of [
+        changed({assetEntry: {...first.assetEntry!, src: '/replacement.mp4'}}),
+        changed({transition: {type: 'crossfade', duration: 0.5}}),
+        changed({speed: 0.5}),
+      ]) {
+        view.rerender(preview(config));
+        expect(player).toHaveAttribute('data-native', 'false');
+      }
+      view.rerender(preview(resolvedConfig, {}));
+      expect(player).toHaveAttribute('data-native', 'false');
+      view.rerender(preview(resolvedConfig, proofs, 'other-example'));
+      expect(player).toHaveAttribute('data-native', 'false');
+      expect(screen.getByTestId('player')).toBe(player);
+    } finally {
+      probe.mockRestore();
+    }
   });
 
   it.each<[string, Partial<ResolvedTimelineClip>]>([

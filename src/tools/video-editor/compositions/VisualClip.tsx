@@ -25,7 +25,7 @@ import { PendingMaterialPlaceholder } from '@/tools/video-editor/components/Pend
 import type { CapabilityFinding, RenderMaterialRef } from '@astrid/editor-sdk';
 import { clipCopyPreviewStatus } from '@/tools/video-editor/runtime/clipCopyPreviewStatus.ts';
 import type { RenderPlannerMaterialStatus } from '@/tools/video-editor/runtime/renderPlanner.ts';
-import { ClipShaderPreviewCanvas } from '@/tools/video-editor/shaders/preview/ClipShaderPreviewCanvas.tsx';
+import { ClipShaderPreviewCanvas, type ClipShaderPreviewCanvasProps } from '@/tools/video-editor/shaders/preview/ClipShaderPreviewCanvas.tsx';
 import {
   useOptionalShaderEffectRegistryContext,
   type ShaderEffectRegistrySnapshot,
@@ -561,6 +561,13 @@ const ClipFailurePoster: FC<{posterUrl: string | null; style: CSSProperties}> = 
   );
 };
 
+// Placement, media selection and effects depend on the clip. Only a
+// mounted shader needs to advance its uniforms on each local frame.
+function TimedClipShader({ fps, ...props }: Omit<ClipShaderPreviewCanvasProps, 'frame' | 'timeSeconds'> & { fps: number }) {
+  const frame = useCurrentFrame();
+  return <ClipShaderPreviewCanvas {...props} timeSeconds={frame / fps} frame={frame} />;
+}
+
 export const VisualClip: FC<VisualClipProps> = ({
   clip,
   track,
@@ -600,7 +607,6 @@ export const VisualClip: FC<VisualClipProps> = ({
   }
 
   const durationInFrames = getClipDurationInFrames(clip, fps);
-  const frame = useCurrentFrame();
   const shader = getTimelineClipShader(clip);
   const shaderRecord = shader
     ? shaderSnapshot?.get(shader.shaderId, shader.extensionId)
@@ -625,11 +631,10 @@ export const VisualClip: FC<VisualClipProps> = ({
         <UnsupportedClipShaderExportBody clipId={clip.id} shaderId={shader.shaderId} />
       ) : null}
       {renderBrowserShaderPreview && shader && shaderRecord ? (
-        <ClipShaderPreviewCanvas
+        <TimedClipShader
           shader={shader}
           record={shaderRecord}
-          timeSeconds={frame / fps}
-          frame={frame}
+          fps={fps}
           width={compositionWidth}
           height={compositionHeight}
           testId="visual-clip-shader-preview"

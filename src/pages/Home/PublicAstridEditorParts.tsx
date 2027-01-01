@@ -1,5 +1,6 @@
 import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { PreviewMediaFailurePolicyProvider, useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
 import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
@@ -15,7 +16,7 @@ import { useHeroFrame } from './useHeroFrame.ts';
 
 const lightStudyMedia: Readonly<Record<string, { videoUrl: string; sha256: string } | undefined>> = LIGHT_STUDY_MEDIA;
 
-function canSkipLightStudyFonts({app, clips, effects}: ResolvedTimelineConfig): boolean {
+function isPlainLightStudy({app, clips, effects}: ResolvedTimelineConfig): boolean {
   return !app?.shaderPostprocess && !effects && clips.length > 0 && clips.every((clip) => {
     const media = clip.asset && lightStudyMedia[clip.asset];
     return media && clip.assetEntry?.type?.startsWith('video/')
@@ -110,20 +111,33 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = t
   }, [resolvedConfig, hasSeparateSoundtrack]);
   const playback = hasSeparateSoundtrack ? hero.current : resolvedConfig;
   useHeroFrame(playerContainerRef, atHero, !!playback);
-  if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   // A silent film should play even on a device with no audio output. Only
   // opt in when every clip still matches the example's verified files.
-  const silentPreview = playback.clips.length > 0 && playback.clips.every((clip) => {
+  const silentPreview = !!playback?.clips.length && playback.clips.every((clip) => {
     const hash = clip.asset && example.silentVideoWaveformAssetHashes[clip.asset];
     return hash && clip.assetEntry?.type?.startsWith('video/') && clip.assetEntry.content_sha256 === hash;
   });
-  return (
+  const lightStudy = example.metadata.id === LIGHT_STUDY_METADATA.id;
+  const policy = useOptionalPreviewMediaFailure();
+  const previewPolicy = useMemo(() => {
+    // Let Remotion present the verified H.264 High 3.1 files directly on
+    // the video plane. A canvas copy of every 720p frame is costly on phones.
+    // Retain the host's fallback and retry policy for every other composition.
+    if (!policy?.enabled || policy.preferNativeVideo || !lightStudy || !silentPreview || !playback
+      || playback.output.fps !== 30 || !isPlainLightStudy(playback)
+      || playback.clips.some(clip => (clip.speed ?? 1) !== 1 || clip.keyframes || clip.hold)
+      || typeof document === 'undefined'
+      || !document.createElement('video').canPlayType('video/mp4; codecs="avc1.64001f"')) return policy;
+    return {...policy, preferNativeVideo: true};
+  }, [lightStudy, playback, policy, silentPreview]);
+  if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  const player = (
     <RemotionPreview
       ref={previewRef}
       config={playback}
       silentPreview={silentPreview}
       // The Light study film is plain video. The editor chrome uses CSS fonts.
-      canSkipCompositionFonts={example.metadata.id === LIGHT_STUDY_METADATA.id ? canSkipLightStudyFonts : undefined}
+      canSkipCompositionFonts={lightStudy ? isPlainLightStudy : undefined}
       firstFrameCover="host"
       // This embedded monitor is sized by the shell, including below the
       // standalone editor's 220px minimum in the Agent background.
@@ -137,6 +151,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = t
       playerControls={false}
     />
   );
+  return <PreviewMediaFailurePolicyProvider policy={previewPolicy}>{player}</PreviewMediaFailurePolicyProvider>;
 });
 
 export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight, trackHeights}: {

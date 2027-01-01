@@ -61,7 +61,7 @@ import {
 } from '@/tools/video-editor/lib/timeline-domain.ts';
 import type { LiveDataRegistry, LiveDataRegistrySnapshot } from '@/tools/video-editor/runtime/liveDataRegistry.ts';
 import type { LiveChannelDescriptor, LiveChannelMetadata, LiveSample, LiveSource } from '@astrid/editor-sdk';
-import { PostprocessShaderPreviewCanvas } from '@/tools/video-editor/shaders/preview/PostprocessShaderPreviewCanvas.tsx';
+import { PostprocessShaderPreviewCanvas, type PostprocessShaderPreviewCanvasProps } from '@/tools/video-editor/shaders/preview/PostprocessShaderPreviewCanvas.tsx';
 import { useShaderEffectRegistrySnapshot } from '@/tools/video-editor/shaders/registry/index.ts';
 import { boundCanonicalConfigClips } from '@/tools/video-editor/lib/canonicalRenderBounds.ts';
 import { resolveEndSpanningLayerPreviewParams } from '@/tools/video-editor/sequences/components/EndSpanningLayerSequence.tsx';
@@ -1637,6 +1637,13 @@ const VisualTrack: FC<VisualTrackProps> = ({
   );
 };
 
+// Subscribe only the shader layer to the clock. The composition tree,
+// registries and audio providers are independent of the current frame.
+function TimedPostprocessShader({ fps, ...props }: Omit<PostprocessShaderPreviewCanvasProps, 'frame' | 'timeSeconds'> & { fps: number }) {
+  const frame = useCurrentFrame();
+  return <PostprocessShaderPreviewCanvas {...props} timeSeconds={frame / fps} frame={frame} />;
+}
+
 const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; skipLocalFonts?: boolean }> = memo(({ config, skipLocalFonts }) => {
   const host = useAstridElementHost();
   const { entries: dynamicSequenceEntries } = useSequenceComponentRegistrySnapshot();
@@ -1644,7 +1651,6 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; skipLocalFonts?
   const admission = useSyncExternalStore(subscribeAdmittedElements, getAdmittedElementSelection, getAdmittedElementSelection);
   const runtime = useContext(VideoEditorRuntimeContext);
   const environment = useRemotionEnvironment();
-  const frame = useCurrentFrame();
   const liveDataRegistry = runtime?.liveDataRegistry;
   const liveRegistrySnapshot = useSyncExternalStore(
     (listener) => liveDataRegistry?.subscribe(listener).dispose ?? (() => {}),
@@ -1704,10 +1710,7 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; skipLocalFonts?
       return groups;
     }, { regular: {}, effectLayers: {}, all: {} });
   }, [renderConfig]);
-  // Memoized on purpose: this component re-renders on every frame during
-  // playback (useCurrentFrame above), and `liveBindingRecordsByClip` is a
-  // dependency of the `visualContent` memo. A fresh Map per frame invalidated
-  // that memo and re-rendered every track and clip on every frame.
+  // Keep the visualContent dependency stable across unrelated registry updates.
   const liveBindingRecordsByClip = useMemo(() => {
     const scan = scanTimelineLiveBindings(renderConfig as TimelineConfig, {
       sources: liveSourceSnapshotsFromRegistry(liveRegistrySnapshot),
@@ -1823,11 +1826,10 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; skipLocalFonts?
               <UnsupportedPostprocessShaderExportBody shaderId={postprocessShader.shaderId} />
             ) : null}
             {renderBrowserPostprocessPreview && postprocessShader && postprocessRecord ? (
-              <PostprocessShaderPreviewCanvas
+              <TimedPostprocessShader
                 shader={postprocessShader}
                 record={postprocessRecord}
-                timeSeconds={frame / fps}
-                frame={frame}
+                fps={fps}
                 width={compositionWidth}
                 height={compositionHeight}
                 testId="timeline-postprocess-shader-preview"

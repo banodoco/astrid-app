@@ -1,4 +1,4 @@
-import {useLayoutEffect, useRef, useState, type ComponentProps, type FC, type ReactNode} from 'react';
+import {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type FC, type ReactNode} from 'react';
 import {Internals, useBufferState, useRemotionEnvironment} from 'remotion';
 import {type MediaErrorAction} from '@remotion/media';
 import {ManagedOffthreadVideo, ManagedVideo as Video} from '@astrid/packs/rendering/shared/managed-media';
@@ -45,18 +45,38 @@ function PendingVideo({ready, onReady, onError}: {
   return null;
 }
 
+// Only this sibling needs the absolute player frame. Keep the decoder mounted
+// and its frame subscription stable as the clock advances. Seek holds and
+// first-frame covers observe these attributes directly.
+const FrameMarker = forwardRef<() => void, {source: string}>(function FrameMarker({source}, ref) {
+  const marker = useRef<HTMLSpanElement>(null);
+  const frame = Internals.useTimelinePosition();
+  useImperativeHandle(ref, () => () => {
+    const node = marker.current;
+    if (!node || node.dataset.previewPresentedFrame === String(frame)) return;
+    node.dataset.previewPresentedFrame = String(frame);
+    if (node.dataset.previewDecodedFrame !== 'true') node.dataset.previewDecodedFrame = 'true';
+  }, [frame]);
+  return <span ref={marker} hidden data-preview-decoded-frame="false" data-preview-media-src={source} />;
+});
+
+function hasPicture(frame: CanvasImageSource) {
+  return !(frame instanceof HTMLVideoElement) || (!frame.seeking && frame.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+}
+
 const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnError, onVideoFrame, fallbackOffthreadVideoProps, ...props}) => {
   const policy = useOptionalPreviewMediaFailure();
   const [preparedUrl, setPreparedUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
-  const [frameReady, setFrameReady] = useState(false);
-  // The player's frame (absolute, whatever Sequence this clip sits in) at the moment the decoder last drew a frame. The decoder
-  // seeks once per frame change, in order, and a seek superseded by a newer one draws nothing, so the draw that arrives while
-  // frame N is current is N's picture. Preview-only evidence: a test (or a person) can wait for the frame it asked for.
-  const timelineFrame = Internals.useTimelinePosition();
-  const timelineFrameRef = useRef(timelineFrame);
-  useLayoutEffect(() => { timelineFrameRef.current = timelineFrame; });
-  const [presentedFrame, setPresentedFrame] = useState<number | null>(null);
+  const present = useRef<() => void>(null);
+  const consumer = useRef(onVideoFrame);
+  useLayoutEffect(() => { consumer.current = onVideoFrame; }, [onVideoFrame]);
+  const decoded = useCallback<NonNullable<VideoProps['onVideoFrame']>>((frame, ...timing) => {
+    // Remotion also calls onVideoFrame on native subscription, before data.
+    if (!present.current || !hasPicture(frame)) return;
+    present.current();
+    consumer.current?.(frame, ...timing);
+  }, []);
   const [attempt, setAttempt] = useState(0);
   const defaultFailure = <div role="alert" data-testid="preview-media-error" data-media-state="error" data-media-src={props.src} data-clip-id={clipId}
     style={{position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -68,8 +88,6 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
   const failure = fallback ?? defaultFailure;
   // Returning undefined keeps Remotion's default error action, as before.
   const handleFailure = (error: unknown): MediaErrorAction | undefined => {
-    setFrameReady(false);
-    setPresentedFrame(null);
     setFailed(true);
     consumerOnError?.(error as never);
     return undefined;
@@ -83,21 +101,25 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
     return <PendingVideo ready={opening.ready} onReady={setPreparedUrl} onError={handleFailure} />;
   }
   const src = opening && preparedUrl ? preparedUrl : props.src;
-  const decoded = (frame: CanvasImageSource) => {
-    setFrameReady(true);
-    setPresentedFrame(timelineFrameRef.current);
-    onVideoFrame?.(frame);
+  // A paused native seek can finish while the video is hidden and the
+  // browser has suspended requestVideoFrameCallback.
+  const nativePicture = (target: HTMLElement) => {
+    if (target instanceof HTMLVideoElement && hasPicture(target)) present.current?.();
   };
   const nativeError = (error: Error) => {
     handleFailure(error);
     fallbackOffthreadVideoProps?.onError?.(error);
   };
   return <MediaErrorBoundary key={attempt} clipId={clipId} resetKey={String(attempt)} fallback={failure} onError={handleFailure}>
-    <span hidden data-preview-decoded-frame={frameReady} data-preview-media-src={props.src} data-preview-presented-frame={presentedFrame ?? undefined} />
+    <FrameMarker ref={present} source={props.src} />
     {policy?.preferNativeVideo && !props.disallowFallbackToOffthreadVideo ? (
-      <ManagedOffthreadVideo {...fallbackOffthreadVideoProps} src={src} style={props.style}
+      <ManagedOffthreadVideo pauseWhenBuffering {...fallbackOffthreadVideoProps} src={src} style={props.style}
         trimBefore={props.trimBefore} trimAfter={props.trimAfter} playbackRate={props.playbackRate}
-        volume={props.volume} muted={props.muted} onLoadedData={props.onLoadedData}
+        volume={props.volume} muted={props.muted}
+        onLoadedData={event => { nativePicture(event.currentTarget); props.onLoadedData?.(event); }}
+        onSeeked={event => { nativePicture(event.currentTarget); props.onSeeked?.(event); }}
+        onPause={event => { nativePicture(event.currentTarget); props.onPause?.(event); }}
+        onTimeUpdate={event => { nativePicture(event.currentTarget); props.onTimeUpdate?.(event); }}
         data-astrid-retry-token={props['data-astrid-retry-token']} onVideoFrame={decoded} onError={nativeError} />
     ) : (
       <Video {...props} src={src} onVideoFrame={decoded} onError={consumerOnError ? handleFailure : undefined}

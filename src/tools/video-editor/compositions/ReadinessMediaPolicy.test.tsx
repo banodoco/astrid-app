@@ -98,6 +98,51 @@ describe('owned media preview and export policy', () => {
     expect(screen.getByTestId('native-video')).toBeInTheDocument();
   });
 
+  it('keeps the native frame subscription across playhead ticks and waits for pictures on load and seek', () => {
+    const first = vi.fn();
+    const next = vi.fn();
+    const preview = (onVideoFrame: (frame: CanvasImageSource) => void) => (
+      <PublicPreviewMediaFailureProvider enabled preferNativeVideo>
+        <ReadinessVideo clipId="video" src="/movie.mp4" onVideoFrame={onVideoFrame} />
+      </PublicPreviewMediaFailureProvider>
+    );
+    const view = render(preview(first));
+    const video = screen.getByTestId('managed-playback');
+    const marker = view.container.querySelector('[data-preview-media-src]');
+    const {onVideoFrame} = state.videoProps;
+    // Remotion invokes the callback once upon subscribing, even with no picture.
+    act(() => onVideoFrame(video));
+    expect(marker).toHaveAttribute('data-preview-decoded-frame', 'false');
+    expect(first).not.toHaveBeenCalled();
+    Object.defineProperty(video, 'readyState', {value: HTMLMediaElement.HAVE_CURRENT_DATA});
+    act(() => onVideoFrame(video));
+    expect(marker).toHaveAttribute('data-preview-presented-frame', '0');
+    expect(first).toHaveBeenCalledOnce();
+    state.timelineFrame = 72;
+    view.rerender(preview(next));
+    expect(state.videoProps.onVideoFrame).toBe(onVideoFrame);
+    Object.defineProperty(video, 'seeking', {value: true, configurable: true});
+    act(() => onVideoFrame(video));
+    expect(marker).toHaveAttribute('data-preview-presented-frame', '0');
+    expect(next).not.toHaveBeenCalled();
+    Object.defineProperty(video, 'seeking', {value: false});
+    // A paused or hidden native video may not run a frame callback until Play.
+    act(() => state.videoProps.onSeeked({currentTarget: video}));
+    expect(marker).toHaveAttribute('data-preview-presented-frame', '72');
+    const metadata = {mediaTime: 2.4};
+    act(() => onVideoFrame(video, 100, metadata));
+    expect(next).toHaveBeenCalledExactlyOnceWith(video, 100, metadata);
+    expect(first).toHaveBeenCalledOnce();
+  });
+
+  it('updates decoded-frame evidence without rendering the decoder a second time', () => {
+    const view = render(<ReadinessVideo clipId="video" src="/movie.mp4" />);
+    const props = state.videoProps;
+    act(() => props.onVideoFrame({}));
+    expect(view.container.querySelector('[data-preview-presented-frame="0"]')).toBeInTheDocument();
+    expect(state.videoProps).toBe(props);
+  });
+
   it('reports readiness only after a decoded frame, resets it on source change, and forwards the callback', () => {
     const onVideoFrame = vi.fn();
     const view = render(<ReadinessVideo clipId="video" src="/movie.mp4" onVideoFrame={onVideoFrame} />);

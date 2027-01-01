@@ -37,8 +37,15 @@ import { createClipTypeRegistrationService } from '../runtime/clipTypeRegistrati
 import { admitByInstalledPacks, missingBundledPack, missingPackHint, setInstalledPackIds } from '../runtime/runtimePackSupport.ts';
 import { clipCopyFixtureResult as result, declaredClipCopyFixture } from './fixtures/clipCopy.ts';
 
-/** A promise a test resolves by hand, so an installation can stay genuinely in flight while the test looks. */
-const deferred = <T,>() => Promise.withResolvers<T>();
+/**
+ * A promise a test resolves by hand, so an installation can stay genuinely in flight while the test looks.
+ * Node 20 (`Promise.withResolvers` arrived in 22) is what CI runs, so this stays on the executor form.
+ */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
 /** The declaring media type of the locked HEVC-alpha MOV the EA-3b witness proved in Safari. */

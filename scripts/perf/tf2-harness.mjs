@@ -578,8 +578,12 @@ export function isRefused(probe) {
  * Every Runtime response this page has seen (through the dev server's
  * `/api/runtime/v1` proxy), in order, as `{ method, path, status }`. Installed
  * before the editor navigates, so the App's own first request is on the record.
+ *
+ * `bodies: true` also records `bodyBytes`, the size of the request the App sent,
+ * which is what an edit's own cost is on the wire. The default records no body,
+ * so every existing caller reads exactly what it read before.
  */
-export function watchRuntimeResponses(page) {
+export function watchRuntimeResponses(page, { bodies = false } = {}) {
   const entries = [];
   page.on('response', (response) => {
     let url;
@@ -589,7 +593,17 @@ export function watchRuntimeResponses(page) {
       return;
     }
     if (!url.pathname.startsWith('/api/runtime/v1/')) return;
-    entries.push({ method: response.request().method(), path: `${url.pathname}${url.search}`, status: response.status() });
+    const entry = { method: response.request().method(), path: `${url.pathname}${url.search}`, status: response.status() };
+    if (bodies) {
+      let bytes = null;
+      try {
+        bytes = response.request().postDataBuffer()?.length ?? 0;
+      } catch {
+        bytes = null;
+      }
+      entry.bodyBytes = bytes;
+    }
+    entries.push(entry);
   });
   /** The refusals (status ≥ 400) seen so far, optionally restricted to a route pattern. */
   const refusals = (pattern = null) => entries.filter((entry) => entry.status >= 400 && (!pattern || pattern.test(entry.path)));

@@ -14,7 +14,6 @@ import fs from 'node:fs';
 
 import { type BridgeShotComposition, type BridgeTimelineFixtures, AUDIO_REACTIVE_FIXTURE_TIMELINE_ID, AUDIO_REACTIVE_OFFSET_FIXTURE_TIMELINE_ID, FIXTURE_PROJECT, FIXTURE_TIMELINE_ID, createAudioReactiveColourFixtures, createEmptyTimelineFixtures, createOffsetAudioReactiveColourFixtures, createTimelineFixtures } from '../../../src/test/fakeRuntimeSeed.mjs';
 import type { FakeObjectStore } from '../../../src/test/fakeObjectStore.ts';
-import type { RuntimeFixtureOptions } from '../../../src/test/fakeWorkspaceRuntime.ts';
 import { tf5FixtureFor } from './tf5-fixtures.mjs';
 
 /** The canonical id of the one seeded project; its slug is `FIXTURE_PROJECT.slug`. */
@@ -37,11 +36,10 @@ export type SeededTimeline = {
    */
   shotComposition?: BridgeShotComposition;
   /**
-   * Older revisions the instance starts with, oldest first, below the head, so a fixture can be served
-   * at a named history depth. The demo-shaped seeds pass `[]` (the head alone), as they always have.
+   * Accepted publications the seeded chain holds below the live head. Each one carries its own revision,
+   * so the instance starts at exactly `historyDepth` revisions *and* `historyDepth` commits — the depth
+   * the App's own history reads (`GET …/commits`, `GET …/composition-revisions`) are asked to walk.
    */
-  priorRevisions: NonNullable<RuntimeFixtureOptions['priorRevisions']>;
-  /** How many accepted commits the seeded chain holds below the live head. */
   priorCommits: number;
 };
 
@@ -60,11 +58,11 @@ function readAsset(file: string, mediaType: string): SeedAsset & { digest: strin
 
 /**
  * One seed fixture as the Runtime instance the fake serves.
- *
- * `historyDepth` is the number of revisions the instance starts with, including the head. The
- * demo-shaped seeds leave it at 1 — the head alone — which is what every existing spec already gets.
- * The TF-5 fixtures ask for Plan 77 / SC-63's depths (3, 30, 300), so the App's own history reads
- * (`GET …/commits`, `GET …/composition-revisions`) answer at a real depth rather than one page.
+ * `historyDepth` is the number of revisions the instance starts with, including the head, and the same
+ * number of accepted commits. The demo-shaped seeds leave it at 1 — the head alone — which is what every
+ * existing spec already gets. The TF-5 fixtures ask for Plan 77 / SC-63's depths (3, 30, 300), so the
+ * App's own history reads (`GET …/commits`, `GET …/composition-revisions`) answer at a real depth rather
+ * than one page.
  */
 function seedTimeline(fixture: BridgeTimelineFixtures & { shotComposition?: BridgeShotComposition }, historyDepth = 1): SeededTimeline {
   for (const clip of fixture.config.clips) {
@@ -91,19 +89,14 @@ function seedTimeline(fixture: BridgeTimelineFixtures & { shotComposition?: Brid
     clips: structuredClone(fixture.config.clips),
     occurrences: [],
   };
-  // Every prior revision shares the one built image: the fixture only reads payloads, and cloning a
-  // 616-clip image 299 times would cost the seed more than the depth it is there to serve.
+  // Every prior publication carries its own revision, so `historyDepth` is read back as exactly that
+  // many revisions *and* that many commits. The head's own revision is the chain's root, which the first
+  // prior publication names as its predecessor; the loop below adds the rest.
   const below = Math.max(0, historyDepth - 1);
-  const priorRevisions = Array.from({ length: below }, (_unused, index) => ({
-    revisionId: `tf5-r${index + 1}`,
-    createdAt: new Date(Date.UTC(2026, 11, 31, 0, 0, index)).toISOString().replace('.000Z', 'Z'),
-    parentComposition,
-  }));
   return {
     summary: fixture.timelineSummary,
     ...(fixture.shotComposition ? { shotComposition: fixture.shotComposition } : {}),
     parentComposition,
-    priorRevisions,
     priorCommits: below,
   };
 }

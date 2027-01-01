@@ -74,9 +74,8 @@ function buildWorld(epoch: number, eventSequenceStart: number, seed: SeedName = 
         timelineId,
         // Heads never rewind across a reset: a client holding a pre-reset head must stay stale.
         headRevisionId: `seed-r${epoch}`,
-        // The revisions and commit chain the fixture starts with, so a TF-5 fixture is served at its own
-        // history depth; the demo-shaped seeds pass `[]`/0, exactly as before.
-        priorRevisions: seeded.priorRevisions,
+        // The commit chain the fixture starts with, so a TF-5 fixture is served at its own history
+        // depth; the demo-shaped seeds pass 0, exactly as before.
         priorCommits: seeded.priorCommits,
         parentComposition: seeded.parentComposition,
         objects: store,

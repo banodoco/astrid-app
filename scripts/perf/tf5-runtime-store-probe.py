@@ -21,12 +21,14 @@ is the venue the plan names.
 What it measures
 ================
 
-* **WAL backlog** — the bytes of `realm.sqlite3-wal`, and the frame counts `PRAGMA wal_checkpoint(PASSIVE)`
-  reports (`log` frames in the WAL, `checkpointed` frames a passive checkpoint could move back).
+* **WAL backlog** — the bytes of `realm.sqlite3-wal`, the frames it holds, and how many frames
+  `PRAGMA wal_checkpoint(PASSIVE)` leaves behind. Taken twice while the reader is pinned: a passive
+  checkpoint moves what it can and then stops at the reader's snapshot, so the second pass moving nothing
+  is what names the reader as the blocker rather than the log.
 * **oldest-reader age** — a second connection opens a deferred read transaction and holds it while the
   writer commits. The probe reports how long that reader stayed open, how many bytes and frames the WAL
-  accumulated while it was pinned, and whether a passive checkpoint could make progress with the reader
-  still there versus after it released.
+  accumulated while it was pinned, and whether a checkpoint completes while the reader is there versus
+  after it releases.
 
 What it does NOT do
 ===================
@@ -129,8 +131,12 @@ def measure(checkout: Path, payload_bytes: int, commits: int, reader_hold_ms: in
             commit_seconds.append(round((time.monotonic() - at) * 1000, 3))
 
         held = wal_paths(db)
+        # Two passive checkpoints, back to back, with the reader still holding its snapshot. A passive
+        # checkpoint may still move the frames written *before* the reader's snapshot, so the first pass
+        # is expected to make partial progress and the second to make none: the reader, not the log, is
+        # what the checkpoint is waiting on.
         pinned = checkpoint(writer.conn)
-        reader_age_ms = time.monotonic() * 1000 - reader_open_ms
+        pinned_again = checkpoint(writer.conn)
 
         # Keep the pin honest: the reader stays open for at least the requested hold, so the age is a
         # measure of a reader that really was there, not of how fast the writes happened to be.
@@ -166,6 +172,8 @@ def measure(checkout: Path, payload_bytes: int, commits: int, reader_hold_ms: in
                 "while_reader_open_bytes": held["wal_bytes"],
                 "pinned_bytes": held["wal_bytes"] - idle["wal_bytes"],
                 "checkpoint_while_reader_open": pinned,
+                "checkpoint_while_reader_open_again": pinned_again,
+                "backlog_frames": max(0, pinned["log_frames"] - pinned["checkpointed_frames"]),
                 "while_reader_released_bytes": released["wal_bytes"],
                 "checkpoint_after_reader_released": after_release,
                 "settled_bytes": settled["wal_bytes"],
@@ -176,7 +184,11 @@ def measure(checkout: Path, payload_bytes: int, commits: int, reader_hold_ms: in
                 "requested_hold_ms": reader_hold_ms,
                 "pinned_bytes": held["wal_bytes"] - idle["wal_bytes"],
                 "pinned_frames": max(0, pinned["log_frames"] - pinned["checkpointed_frames"]),
-                "blocked_a_passive_checkpoint": pinned["busy"] == 1,
+                # `busy=1` means no frame at all could be moved; a partial pass means the same thing for
+                # the frames behind the reader's snapshot, which is why both read as "cannot complete".
+                "passive_checkpoint_cannot_complete": pinned["busy"] == 1 or pinned["checkpointed_frames"] < pinned["log_frames"],
+                "a_second_passive_checkpoint_makes_no_progress": pinned_again["checkpointed_frames"] == pinned["checkpointed_frames"],
+                "releasing_it_lets_a_checkpoint_complete": after_release["checkpointed_frames"] == after_release["log_frames"],
             },
             "probe_seconds": round(time.monotonic() - started, 3),
         }

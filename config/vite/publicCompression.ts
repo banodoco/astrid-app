@@ -43,7 +43,12 @@ export function createPublicCompressionPlugin(): Plugin {
         const file = path.join(dir, name);
         const data = await readFile(file);
         if (data.length < 4096) return;
-        const encoded = await compress(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 10 } });
+        // Spend the extra compression time once, at build time. These
+        // immutable JS and CSS files are on every cold visit's critical path.
+        const encoded = await compress(data, { params: {
+          [constants.BROTLI_PARAM_QUALITY]: 11,
+          [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+        } });
         await writeFile(file + '.br', encoded);
       }));
     },

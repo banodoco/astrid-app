@@ -134,16 +134,22 @@ describe('PublicAstridPreview', () => {
     try {
       const { resolvedConfig } = await buildTimelineData(LIGHT_STUDY_TIMELINE, LIGHT_STUDY_REGISTRY, file => file);
       const proofs = Object.fromEntries(resolvedConfig.clips.map(clip => [clip.asset, clip.assetEntry!.content_sha256]));
-      const preview = (config: ResolvedTimelineConfig, hashes = proofs, id = LIGHT_STUDY_METADATA.id) => {
+      const opening = {source: resolvedConfig.clips[0].assetEntry!.src, ready: Promise.resolve('blob:opening')};
+      const preview = (config: ResolvedTimelineConfig, hashes = proofs, id = LIGHT_STUDY_METADATA.id, prepared = true) => {
         mocks.usePublicAstridExample.mockReturnValue({metadata: {id}, silentVideoWaveformAssetHashes: hashes});
         mocks.useTimelineEditorData.mockReturnValue({resolvedConfig: config});
-        return <PublicPreviewMediaFailureProvider enabled>
+        return <PublicPreviewMediaFailureProvider enabled openingVideo={prepared ? opening : undefined}>
           <PublicAstridPreview transportOutlet={null} previewRef={createRef<PreviewHandle>()} playerContainerRef={createRef<HTMLDivElement>()} />
         </PublicPreviewMediaFailureProvider>;
       };
       const view = render(preview(resolvedConfig));
       const player = screen.getByTestId('player');
       expect(probe).toHaveBeenCalledWith('video/mp4; codecs="avc1.64001f"');
+      expect(player).toHaveAttribute('data-native', String(!!support));
+      // A cold Agent or Save-Data visit has no reusable object URL.
+      view.rerender(preview(resolvedConfig, proofs, LIGHT_STUDY_METADATA.id, false));
+      expect(player).toHaveAttribute('data-native', 'false');
+      view.rerender(preview(resolvedConfig));
       expect(player).toHaveAttribute('data-native', String(!!support));
       const [first, ...others] = resolvedConfig.clips;
       const changed = (change: Partial<ResolvedTimelineClip>) => ({...resolvedConfig, clips: [{...first, ...change}, ...others]});

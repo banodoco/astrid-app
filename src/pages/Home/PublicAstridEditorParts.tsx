@@ -123,7 +123,10 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = t
     // Let Remotion present the verified H.264 High 3.1 files directly on
     // the video plane. A canvas copy of every 720p frame is costly on phones.
     // Retain the host's fallback and retry policy for every other composition.
-    if (!policy?.enabled || policy.preferNativeVideo || !lightStudy || !silentPreview || !playback
+    // Without a prepared opening, Chromium can cancel and restart the first
+    // video range on cold Agent and Save-Data visits. Keep on-demand loading there.
+    if (!policy?.enabled || policy.preferNativeVideo || !policy.openingVideo
+      || !lightStudy || !silentPreview || !playback
       || playback.output.fps !== 30 || !isPlainLightStudy(playback)
       || playback.clips.some(clip => (clip.speed ?? 1) !== 1 || clip.keyframes || clip.hold)
       || typeof document === 'undefined'

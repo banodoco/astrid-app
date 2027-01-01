@@ -38,8 +38,22 @@
  * starts (the App plan head in step 2, astrid-dev in step 4), and the stack is
  * then restarted through the launcher the parity driver exports before it
  * renders, so the owner's captured startup identity and the render CLI's
- * requested identity are the same value. Nothing here changes a pinned input,
- * the variant, the clip count, the disk floor or the pass/fail criterion.
+ * requested identity are the same value.
+ *
+ * Two values still have to agree beyond the launcher path: the identity the
+ * live owner publishes and the identity the render command captures for
+ * itself. Runtime captures the latter from the caller's environment first and
+ * only falls back to the source checkouts when the caller carries no installer
+ * stamp, while astrid-dev render_parity.py drops every ASTRID_RUNTIME_* the
+ * caller exported and re-adds its own four. So step 7b exports the selected
+ * install's own declared environment (version.json `env`, including
+ * ASTRID_INSTALL_RELEASE / ASTRID_INSTALL_MANAGED_BY /
+ * ASTRID_HOST_EXECUTION_PROFILE and ASTRID_SOURCE_PROVENANCE_ROOT) for both
+ * the restarted owner and the render command, instead of letting the render
+ * fall through to the checkout branch and be refused as an older Astrid.
+ * Nothing here changes a pinned input, the variant, the clip count, the disk
+ * floor or the pass/fail criterion, and nothing here weakens the gate: the
+ * refusal still happens when the two values differ, and both are now recorded.
  *
  * The `Focused proof` runner writes one JUnit report and prints no test output,
  * so every step states its verdict in an assertion message and the smoke rows
@@ -74,6 +88,11 @@ const RESULTS_JSONL = path.join(SCRATCH, 'results.jsonl');
 const VERSIONS_JSON = path.join(SCRATCH, 'versions.json');
 const RESTART_LOG = path.join(RUNNER_TEMP, 'p87-03-runtime-restart.log');
 
+// The two operands the Runtime's identity gate compares are written out even
+// when they agree, so a refused render names which side differed.
+const OWNER_HEALTH_JSON = path.join(RUNNER_TEMP, 'p87-03-owner-health.json');
+const IDENTITY_OPERANDS_JSON = path.join(RUNNER_TEMP, 'p87-03-identity-operands.json');
+
 // A failed render is invisible on the hosted runner (it prints no test output
 // and discards RUNNER_TEMP), so the failure branch below copies the render
 // command's own streams out to the artifact directory.
@@ -107,6 +126,7 @@ let stackPython;
 let stackVersion;
 let runtimeIdentity;
 let rendererEnv;
+let installedEnv;
 
 function run(command, args = [], options = {}) {
   const result = spawnSync(command, args, {encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...options});
@@ -383,6 +403,43 @@ print(json.dumps({'remotion_project': str(project), 'node': str(node), 'node_ver
   }
 });
 
+test('exports the selected install identity the render command is judged by', () => {
+  assert.ok(stackRoot && stackVersion, 'the isolated stack is not running; step 5 did not finish');
+  const versionRoot = path.join(stackRoot, 'program/versions', stackVersion);
+  const record = JSON.parse(readFileSync(path.join(versionRoot, 'version.json'), 'utf8'));
+  const env = record.env ?? {};
+
+  // The installed version record is where the selected install declares its own
+  // identity; Runtime's capture_startup_identity reads exactly these names from
+  // the caller's environment and only inspects the source checkouts when they
+  // are absent, which is what a bare runner environment leaves it to do.
+  for (const name of ['ASTRID_INSTALL_RELEASE', 'ASTRID_INSTALL_MANAGED_BY', 'ASTRID_HOST_EXECUTION_PROFILE']) {
+    assert.equal(typeof env[name], 'string', `the installed version record declares no ${name}: ${JSON.stringify(env[name])}`);
+  }
+  assert.match(env.ASTRID_INSTALL_RELEASE, /^\d+$/,
+    `ASTRID_INSTALL_RELEASE is not a decimal release: ${env.ASTRID_INSTALL_RELEASE}`);
+  assert.equal(Number(env.ASTRID_INSTALL_RELEASE), record.identity?.release,
+    `installed release ${env.ASTRID_INSTALL_RELEASE} is not the version record identity ${JSON.stringify(record.identity)}`);
+  assert.equal(env.ASTRID_INSTALL_MANAGED_BY, record.identity?.managed_by ?? '',
+    `ASTRID_INSTALL_MANAGED_BY ${env.ASTRID_INSTALL_MANAGED_BY} is not the version record identity ${JSON.stringify(record.identity)}`);
+  assert.equal(env.ASTRID_HOST_EXECUTION_PROFILE, 'installed',
+    `ASTRID_HOST_EXECUTION_PROFILE is ${env.ASTRID_HOST_EXECUTION_PROFILE}, not the installed profile`);
+  assert.equal(env.ASTRID_RUNTIME_DATA_ROOT, path.join(stackRoot, 'data'),
+    `ASTRID_RUNTIME_DATA_ROOT is ${env.ASTRID_RUNTIME_DATA_ROOT}, not this stack's data root`);
+  assert.equal(typeof env.ASTRID_SOURCE_PROVENANCE_ROOT, 'string', 'the install declares no ASTRID_SOURCE_PROVENANCE_ROOT');
+  const relative = path.relative(versionRoot, env.ASTRID_SOURCE_PROVENANCE_ROOT);
+  assert.ok(relative !== '' && !relative.startsWith('..'),
+    `ASTRID_SOURCE_PROVENANCE_ROOT escapes the selected install ${versionRoot}: ${env.ASTRID_SOURCE_PROVENANCE_ROOT}`);
+
+  // Exactly the identity the install declares, and nothing else: the render
+  // command's other inputs (PATH, the renderer hand-off) stay as they were, and
+  // the gate still refuses whenever the two identities differ.
+  installedEnv = Object.fromEntries(IDENTITY_ENVIRONMENT_NAMES
+    .filter((name) => !name.startsWith('ASTRID_RUNTIME_'))
+    .map((name) => [name, env[name]]));
+  console.log(`installed identity exported for the owner and the render command: ${JSON.stringify(installedEnv)}`);
+});
+
 test('re-binds the isolated Runtime identity after every product checkout', async () => {
   assert.ok(stackRoot && stackVersion && editorPort && stackEnv, 'the isolated stack is not running; step 5 did not finish');
   const dataRoot = path.join(stackRoot, 'data');
@@ -400,7 +457,7 @@ test('re-binds the isolated Runtime identity after every product checkout', asyn
   // and with the same base environment the driver passes, makes the two
   // identities agree by construction.
   const doorPort = readFileSync(path.join(stackRoot, 'ports'), 'utf8').trim().split(',')[2];
-  const env = {...process.env, ...stackEnv, ASTRID_RUNTIME_DATA_ROOT: dataRoot,
+  const env = {...process.env, ...stackEnv, ...installedEnv, ASTRID_RUNTIME_DATA_ROOT: dataRoot,
     ASTRID_RUNTIME_DOOR_PORT: doorPort, ASTRID_RUNTIME_CLI: launcher, ASTRID_RUNTIME_LAUNCHER: launcher};
   const restarted = spawnSync(launcher, ['restart', '--profile', 'astrid', '--data-root', dataRoot, '--json'],
     {encoding: 'utf8', env, maxBuffer: 256 * 1024 * 1024});
@@ -426,13 +483,16 @@ test('re-binds the isolated Runtime identity after every product checkout', asyn
   assert.ok(ready,
     `the restarted Runtime did not answer /api/runtime/v1/health within 300 s; see ${RESTART_LOG}`);
 
-  // Record the identity the render will be held to. The driver's owned_stack
-  // (astrid-dev render_parity.py) requires /v1/health identity to equal the
-  // installed version record's, and the render CLI refuses a live owner it
-  // cannot bind to, so both operands belong in the artifact: on 52670066558 the
-  // render was refused with code=identity_mismatch and the run captured neither.
-  const health = JSON.parse(run('curl', ['--silent', '--fail',
-    `http://127.0.0.1:${editorPort}/api/runtime/v1/health`]));
+  // Record both operands the identity gate compares. The owner publishes its
+  // startup identity through /v1/health (the driver's owned_stack re-checks it
+  // against the installed version record) and the render command captures its
+  // own from the environment below, so a refused render can say which side
+  // differed: on 52672624244 the render was refused with
+  // code=identity_mismatch and the run captured neither.
+  const healthText = run('curl', ['--silent', '--fail',
+    `http://127.0.0.1:${editorPort}/api/runtime/v1/health`]);
+  writeFileSync(OWNER_HEALTH_JSON, `${healthText.trimEnd()}\n`);
+  const health = JSON.parse(healthText);
   const installed = JSON.parse(readFileSync(path.join(stackRoot, 'program/versions', stackVersion,
     'version.json'), 'utf8')).identity ?? null;
   runtimeIdentity = {
@@ -442,6 +502,28 @@ test('re-binds the isolated Runtime identity after every product checkout', asyn
     restart_exit: restarted.status,
   };
   console.log(`runtime identity: ${JSON.stringify(runtimeIdentity)}`);
+
+  // Probe the other operand in the render command's own environment, built the
+  // way astrid-dev render_parity.py builds it, so the recorded value is the one
+  // the render will be judged by rather than this process's.
+  const renderEnv = renderCommandEnvironment();
+  const probe = spawnSync(stackPython, ['-X', 'utf8', '-I', '-c', IDENTITY_PROBE,
+    path.join(stackRoot, 'program/versions', stackVersion), dataRoot],
+    {encoding: 'utf8', env: renderEnv, maxBuffer: 256 * 1024 * 1024});
+  let probed = null;
+  try {
+    probed = JSON.parse(probe.stdout ?? '');
+  } catch {
+    // Keep the raw streams below; the probe is diagnostic and never gates.
+  }
+  writeFileSync(IDENTITY_OPERANDS_JSON, `${JSON.stringify({
+    render_command_environment: Object.fromEntries(IDENTITY_ENVIRONMENT_NAMES.map((name) => [name, renderEnv[name] ?? null])),
+    probe_exit: probe.status,
+    probe_output: probed,
+    probe_stdout: probed ? undefined : (probe.stdout ?? ''),
+    probe_stderr: probe.stderr ?? '',
+  }, null, 2)}\n`);
+  console.log(`identity operands: ${JSON.stringify(probed ?? (probe.stdout ?? '').trim())}`);
   console.log(`restarted Runtime is ready; receipt at ${RESTART_LOG}`);
 
 });
@@ -462,7 +544,7 @@ test('runs the 23-clip film-shaped parity smoke', () => {
     encoding: 'utf8',
     cwd: appDir,
     maxBuffer: 256 * 1024 * 1024,
-    env: {...process.env, ...stackEnv, ...rendererEnv, SAVE_LOOP_ROOT: stackRoot,
+    env: {...process.env, ...stackEnv, ...installedEnv, ...rendererEnv, SAVE_LOOP_ROOT: stackRoot,
       SAVE_LOOP_BASE_URL: `http://127.0.0.1:${editorPort}`, SAVE_LOOP_COLLECTION_PACK: pack,
       SAVE_LOOP_CHROME: chrome},
   });
@@ -532,6 +614,7 @@ test('summarises the smoke rows', () => {
     `installed_version_identity=${JSON.stringify(runtimeIdentity?.installed_version ?? null)}`,
     `runtime_restart_exit=${runtimeIdentity?.restart_exit ?? 'n/a'}`,
     `results=${RESULTS_JSONL}`,
+    ...identityOperands(),
   ].join('\n'));
 
   assert.equal(report.status, 'pass',
@@ -657,6 +740,7 @@ function renderFailure(result) {
   lines.push('', '--- parity driver stderr (tail) ---', tailLines(result.stderr, FAILURE_TAIL_LINES) || '(empty)');
   const operands = runtimeIdentityFiles();
   lines.push('', '=== runtime startup-identity operands (published owner identity vs the profile the render CLI resolves) ===');
+  lines.push(...identityOperands());
   if (operands.length === 0) lines.push('(no identity operand file was found under the isolated stack root)');
   for (const [label, file] of operands) {
     lines.push('', `--- ${label}: ${file} (last ${FAILURE_TAIL_LINES} lines) ---`,
@@ -671,15 +755,149 @@ function renderFailure(result) {
 // render CLI resolves. Naming both is what lets a refused render say which one
 // differed; the render command's own text alone cannot.
 function runtimeIdentityFiles() {
-  const files = [['runtime restart receipt', RESTART_LOG]];
+  const files = [
+    ['runtime restart receipt', RESTART_LOG],
+    // The live owner's own published identity, and the identity the render
+    // command captures for itself in its own environment: the two operands.
+    ['published owner health', OWNER_HEALTH_JSON],
+    ['render command identity probe', IDENTITY_OPERANDS_JSON],
+  ];
   if (stackRoot && stackVersion) {
     const installed = path.join(stackRoot, 'program/versions', stackVersion);
     files.push(
       ['published owner identity (installed version record)', path.join(installed, 'version.json')],
-      ['installed Runtime source profile', path.join(installed, 'profile.json')],
+      ['data-root Runtime catalog', path.join(stackRoot, 'data/runtime/catalog.json')],
       ['profile the render CLI resolves', path.join(stackRoot, 'data/runtime/source-profiles/astrid.json')],
       ['live owner discovery record', path.join(stackRoot, 'data/runtime/discovery.json')],
     );
   }
   return files.filter(([, file]) => existsSync(file));
 }
+
+// The identity variables Runtime's capture_startup_identity reads from the
+// caller's environment, plus the launcher and data root the driver re-adds.
+const IDENTITY_ENVIRONMENT_NAMES = [
+  'ASTRID_INSTALL_RELEASE', 'ASTRID_INSTALL_MANAGED_BY', 'ASTRID_HOST_EXECUTION_PROFILE',
+  'ASTRID_SOURCE_PROVENANCE_ROOT', 'ASTRID_RUNTIME_DATA_ROOT', 'ASTRID_RUNTIME_LAUNCHER',
+];
+
+// Exactly the environment astrid-dev render_parity.py's owned_stack hands the
+// render command: it drops every ASTRID_RUNTIME_* the caller exported, then sets
+// its own four and the stack's XDG roots. Reproducing it here is what makes the
+// probed identity the render command's identity.
+function renderCommandEnvironment() {
+  const env = {...process.env, ...stackEnv, ...installedEnv, ...rendererEnv};
+  for (const name of Object.keys(env)) {
+    if (name.startsWith('ASTRID_RUNTIME_')) delete env[name];
+  }
+  const home = path.join(stackRoot, 'home');
+  const launcher = path.join(stackRoot, 'program/versions', stackVersion, 'py/bin/astrid-runtime');
+  return {...env, HOME: home, TMPDIR: path.join(stackRoot, 'tmp'),
+    XDG_DATA_HOME: path.join(home, '.local/share'), XDG_STATE_HOME: path.join(home, '.local/state'),
+    XDG_CACHE_HOME: path.join(home, '.cache'), XDG_CONFIG_HOME: path.join(home, '.config'),
+    ASTRID_RUNTIME_DATA_ROOT: path.join(stackRoot, 'data'), ASTRID_RUNTIME_DOOR_PORT: stackDoorPort(),
+    ASTRID_RUNTIME_CLI: launcher, ASTRID_RUNTIME_LAUNCHER: launcher};
+}
+
+function stackDoorPort() {
+  return readFileSync(path.join(stackRoot, 'ports'), 'utf8').trim().split(',')[2];
+}
+
+// Reports the two operands in one place: the identity the live owner published
+// through /v1/health, and the identity the render command captures from its own
+// (possibly different) environment. Never throws: a red run must still say what
+// was compared, which is what 52672624244 could not.
+function identityOperands() {
+  const lines = [
+    `owner published identity (live /v1/health): ${JSON.stringify(runtimeIdentity?.live_health ?? null)}`,
+    `installed version record identity: ${JSON.stringify(runtimeIdentity?.installed_version ?? null)}`,
+  ];
+  if (!existsSync(IDENTITY_OPERANDS_JSON)) {
+    lines.push(`render command requested identity: no probe record at ${IDENTITY_OPERANDS_JSON}`);
+    return lines;
+  }
+  let probe;
+  try {
+    probe = JSON.parse(readFileSync(IDENTITY_OPERANDS_JSON, 'utf8'));
+  } catch (error) {
+    lines.push(`render command requested identity: ${IDENTITY_OPERANDS_JSON} is unreadable: ${error.message}`);
+    return lines;
+  }
+  lines.push(`render command environment identity: ${JSON.stringify(probe.render_command_environment ?? null)}`);
+  const output = probe.probe_output ?? null;
+  for (const [label, key] of [['requested identity (installed version profile)', 'requested_from_installed_profile'],
+    ['requested identity (profile the render CLI resolves)', 'requested_from_data_profile'],
+    ['owner kernel installer stamp', 'owner_kernel_stamp_identity']]) {
+    lines.push(`${label}: ${JSON.stringify(output?.[key] ?? output?.[`${key}_error`] ?? null)}`);
+  }
+  if (!output) {
+    lines.push(`probe exit=${probe.probe_exit ?? 'n/a'}`,
+      `probe stdout: ${(probe.probe_stdout ?? '').trim() || '(empty)'}`,
+      `probe stderr: ${(probe.probe_stderr ?? '').trim() || '(empty)'}`);
+  }
+  return lines;
+}
+
+// Runs inside the selected install's Python, in the render command's
+// environment, and captures the identity Runtime's identity gate will capture
+// there: the caller side through requested_startup_identity for each profile
+// the CLI can resolve, and the owner side through the kernel's copy of the
+// owner's initial environment. Every step is guarded so the probe always prints.
+const IDENTITY_PROBE = `
+import json, os, sys
+from pathlib import Path
+
+version = Path(sys.argv[1]).resolve(strict=True)
+data = Path(sys.argv[2]).resolve(strict=True)
+out = {"version": str(version), "data_root": str(data), "environment": {name: os.environ.get(name) for name in (
+    "ASTRID_INSTALL_RELEASE", "ASTRID_INSTALL_MANAGED_BY", "ASTRID_HOST_EXECUTION_PROFILE",
+    "ASTRID_SOURCE_PROVENANCE_ROOT", "ASTRID_RUNTIME_DATA_ROOT", "ASTRID_RUNTIME_LAUNCHER")}}
+
+def captured(label, profile):
+    try:
+        from astrid_runtime.bootstrap import SourceProfile
+        from astrid_runtime.identity import requested_startup_identity
+        record = SourceProfile(profile=str(profile["profile"]),
+                               runtime_checkout=str(profile["runtime_checkout"]),
+                               source_checkout=str(profile["source_checkout"]),
+                               runtime_environment=profile.get("runtime_environment"),
+                               worker_profile=profile.get("worker_profile"),
+                               service_declaration=profile.get("service_declaration"),
+                               source_digest=profile.get("source_digest") or "",
+                               lock_digest=profile.get("lock_digest") or "",
+                               capability_digest=profile.get("capability_digest") or "")
+        out[label] = requested_startup_identity(record)
+    except Exception as exc:
+        out[label + "_error"] = type(exc).__name__ + ": " + str(exc)
+
+for label, path in (("requested_from_installed_profile", version / "profile.json"),
+                    ("requested_from_data_profile", data / "runtime/source-profiles/astrid.json")):
+    try:
+        captured(label, json.loads(path.read_text(encoding="utf-8")))
+    except Exception as exc:
+        out[label + "_error"] = type(exc).__name__ + ": " + str(exc)
+
+# Which profile the CLI resolves decides which checkout pair the caller side
+# inspects, so record the catalog that names it and every profile on disk.
+try:
+    out["catalog"] = json.loads((data / "runtime/catalog.json").read_text(encoding="utf-8"))
+except Exception as exc:
+    out["catalog_error"] = type(exc).__name__ + ": " + str(exc)
+try:
+    out["source_profiles"] = sorted(item.name for item in (data / "runtime/source-profiles").iterdir())
+except Exception as exc:
+    out["source_profiles_error"] = type(exc).__name__ + ": " + str(exc)
+
+try:
+    pid = int(json.loads((data / "runtime/discovery.json").read_text(encoding="utf-8"))["pid"])
+    out["owner_pid"] = pid
+    try:
+        from runtime_protocol.native_owner_peer import process_startup_identity
+        out["owner_kernel_stamp_identity"] = process_startup_identity(pid)
+    except Exception as exc:
+        out["owner_kernel_stamp_identity_error"] = type(exc).__name__ + ": " + str(exc)
+except Exception as exc:
+    out["owner_pid_error"] = type(exc).__name__ + ": " + str(exc)
+
+print(json.dumps(out, sort_keys=True))
+`;

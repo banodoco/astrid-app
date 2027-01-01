@@ -144,7 +144,8 @@
 }
 .j-hand {
   position: absolute;
-  left: var(--edit-first);
+  left: 0;
+  translate: var(--edit-first);
   top: var(--edit-rail);
 }
 .j-pointer {
@@ -179,15 +180,15 @@
   border-radius: 12px 12px 12px 3px;
 }
 .j-edit-actors:is([data-cue='3'], [data-cue='4']) .j-hand {
-  left: var(--edit-music);
-  top: var(--edit-level);
+  top: 0;
+  translate: var(--edit-music) var(--edit-level);
 }
 [data-cue='4'] .j-hand {
   /* Same timing as the waveform in journeyTimeline.css. */
-  transition: top 480ms var(--j-ease);
+  transition: translate 480ms var(--j-ease);
 }
 .j-edit-actors:is([data-cue='5'], [data-cue='6']) .j-hand {
-  left: var(--edit-last);
+  translate: var(--edit-last);
 }
 .j-edit-actors:is([data-cue='5'], [data-cue='6']) .j-pointer span {
   left: auto;

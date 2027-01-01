@@ -127,4 +127,21 @@ describe('the request wire', () => {
       transformOrigin: '366px 218px',
     });
   });
+
+  it('keeps the existing wire untouched when a layout cue has not moved a socket', () => {
+    layout({
+      'j-cable': new DOMRect(0, 300, 390, 320),
+      'j-layer-button': new DOMRect(14, 562, 342, 48),
+      'j-runtime': new DOMRect(60, 565, 300, 42),
+      'j-work': new DOMRect(12, 50, 366, 240),
+      'j-chat-heading': new DOMRect(330, 562, 48, 48),
+    });
+    const { container, rerender } = render(scene({ open: false }));
+    const wire = container.querySelector('.j-cable')!;
+    const changes = new MutationObserver(() => {});
+    changes.observe(wire, { subtree: true, attributes: true });
+    rerender(scene({ open: false, settled: true }));
+    expect(changes.takeRecords().map(record => record.attributeName)).toEqual([]);
+    changes.disconnect();
+  });
 });

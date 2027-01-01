@@ -700,6 +700,14 @@
         visibility: inherit;
       }
       .j-tray[data-framing='true'] .j-image { transition: width 1330ms var(--j-ease); }
+      /* Only the enlarged frame is visible during this crop. Set the
+         other four directly to their final apertures. The proof row
+         keeps its own timings and supplies all five flights into Edit. */
+      .j-tray[data-framing='true'] .j-shot[data-featured='false'] .j-image {
+        transition: none;
+        img:nth-child(2) { transition: none; }
+        &::before, &::after { content: none; }
+      }
       .j-tray[data-framing='true'] .j-proof { transition: width 1008ms var(--j-ease) calc(var(--i) * 98ms); }
     }
   }

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS } from './journeyTiming';
+import { startAfterLead } from './journeyMotion';
 import { LakeClip } from './RuntimeDemo';
 
 // Project the trefoil once. The construction view uses the points in path
@@ -84,6 +85,14 @@ function pearl(stops: string[]) {
   return sprite;
 }
 
+function lighting() {
+  return {
+    bronze: pearl(['#ffedbc', '#fcac4c', '#c14a09', '#641d11', '#ff9129']),
+    gold: pearl(['#ffffff', '#fff2b0', '#ffaa22', '#b33d05', '#ffe585']),
+    lit: pearl(['#ffffff', '#ffffed', '#fffaa7', '#ffaf35', '#fffaaf']),
+  };
+}
+
 export function Orbit({
   active,
   preview,
@@ -98,6 +107,7 @@ export function Orbit({
   const view = useRef<HTMLCanvasElement>(null);
   const projection = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
+  const lights = useRef<ReturnType<typeof lighting>>();
   useLayoutEffect(() => {
     const canvas = view.current;
     const ctx = canvas?.getContext('2d');
@@ -106,9 +116,6 @@ export function Orbit({
     const film = display?.getContext('2d');
     const cursor = canvas.parentElement?.querySelector<HTMLElement>('.j-orbit-cursor');
     const markers = cursor?.parentElement?.querySelectorAll('i');
-    const bronze = pearl(['#ffedbc', '#fcac4c', '#c14a09', '#641d11', '#ff9129']);
-    const gold = pearl(['#ffffff', '#fff2b0', '#ffaa22', '#b33d05', '#ffe585']);
-    const lit = pearl(['#ffffff', '#ffffed', '#fffaa7', '#ffaf35', '#fffaaf']);
     let raf = 0, last = 0, ratio = 1, density = 1;
     function draw(time: number) {
       if (!ctx) return;
@@ -136,6 +143,7 @@ export function Orbit({
       const unit = Math.min(width / 12, height / (6.5 * ratio));
       film.clearRect(0, 0, width, height);
       if (!unit) return;
+      const { bronze, gold, lit } = lights.current ??= lighting();
       for (const { x, y, depth, radius, t } of points.sort((a, b) => a.depth - b.depth)) {
         const glint = (0.5 + 0.5 * Math.cos(3 * t - elapsed.current * 0.0034)) ** 9;
         const r = 2 * unit * radius * (1 + pulse * 0.54 + glint * 0.24);
@@ -143,27 +151,61 @@ export function Orbit({
         film.drawImage(sphere, width / 2 + x * unit - r, height * 0.44 + (y * unit - r) * ratio, r * 2, r * 2 * ratio);
       }
     }
+    // The automatic desktop sheet and the phone slide both hide the
+    // entire example during their delay. Keep the clock but start the
+    // renderer one frame before the artwork can be seen.
+    const cover = canvas.closest('.j-layer-media')?.querySelector('.j-layer-loading') ?? canvas.parentElement;
+    const reveal = active && !display ? cover?.getAnimations?.().find((move) =>
+      'animationName' in move && (move.animationName === 'j-print-result' || move.animationName === 'j-load-example')
+    ) : undefined;
+    const wait = (reveal?.effect?.getTiming().delay ?? 0) - Number(reveal?.currentTime ?? 0) - 32;
+    let waiting = wait > 0;
+    const started = performance.now();
+    const visible = () => (canvas.width && canvas.height) || (display?.width && display.height);
+    const uncover = () => {
+      if (!waiting) return;
+      waiting = false;
+      const now = performance.now();
+      elapsed.current += now - started;
+      if (visible()) draw(now);
+    };
+    const cancelLead = waiting ? startAfterLead(wait, uncover) : undefined;
+    if (waiting) cover?.addEventListener('animationcancel', uncover);
+    let fitted = false;
     const size = () => {
       density = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(canvas.clientWidth * density);
-      canvas.height = Math.round(canvas.clientHeight * density);
+      const width = Math.round(canvas.clientWidth * density);
+      const height = Math.round(canvas.clientHeight * density);
+      const filmWidth = display ? Math.round(display.clientWidth * density) : 0;
+      const filmHeight = display ? Math.round(display.clientHeight * density) : 0;
+      const oldRatio = ratio;
       if (display && preview) {
         const [sy, sx] = getComputedStyle(preview)
           .getPropertyValue('--j-preview-fit')
           .trim().split(/\s+/).map(Number);
         ratio = sy && sx ? sx / sy : 1;
-        display.width = Math.round(display.clientWidth * density);
-        display.height = Math.round(display.clientHeight * density);
       }
+      // Assigning even the same dimensions clears a canvas. In particular,
+      // the observer's initial notification follows our synchronous fit.
+      if (fitted && oldRatio === ratio && width === canvas.width && height === canvas.height &&
+        (!display || (filmWidth === display.width && filmHeight === display.height))) return;
+      fitted = true;
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      if (display && display.width !== filmWidth) display.width = filmWidth;
+      if (display && display.height !== filmHeight) display.height = filmHeight;
       cancelAnimationFrame(raf);
       last = 0;
-      draw(performance.now());
+      if (!waiting && visible()) draw(performance.now());
     };
     const observer = new ResizeObserver(size);
     observer.observe(canvas);
     if (display) observer.observe(display);
     size();
     return () => {
+      if (waiting) elapsed.current += performance.now() - started;
+      cancelLead?.();
+      cover?.removeEventListener('animationcancel', uncover);
       observer.disconnect();
       cancelAnimationFrame(raf);
     };

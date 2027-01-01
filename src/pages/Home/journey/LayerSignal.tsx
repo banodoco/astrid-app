@@ -12,6 +12,12 @@ function cable(x: number, y: number, lane: number, endX: number, endY: number) {
   return `M${x},${y} H${lane - start} q${start},0 ${start},${dy} V${endY - dy} q0,${dy} ${end},${dy} H${endX}`;
 }
 
+// Several layout and motion cues can settle on the same socket position.
+// Reapplying even an identical SVG transform invalidates the painted wire.
+function place(element: SVGElement, attribute: string, value: string) {
+  if (element.getAttribute(attribute) !== value) element.setAttribute(attribute, value);
+}
+
 interface SignalProps {
   index: number;
   settled: boolean;
@@ -66,22 +72,21 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       // throughout both folds. The full frame stays in place behind it.
       const stacked = isStackedLayout();
       const frame = (open && stacked ? inbox : launcher).getBoundingClientRect();
-      // The loop changes the label gutter. Apply that layout before
-      // measuring the socket, including the very first frame on WebKit.
-      svg.toggleAttribute('data-loop', above);
       const ratio = window.devicePixelRatio || 1;
       const align = (value: number) => above ? Math.round(value * ratio) / ratio : value;
       // In the stacked layout the request goes up the right margin.
       // Return down the opposite margin to the socket beside the name,
       // so neither line ever needs to cross a control or the other wire.
       const port = above && label ? label.getBoundingClientRect() : null;
-      const m = new DOMMatrixReadOnly(getComputedStyle(plate).transform);
-      const x = port
-        ? align(port.left + 3) - origin.left
-        : p.left - origin.left + (p.width + plate.offsetWidth * m.m11) / 2;
-      const y = port
-        ? align(port.top + port.height / 2) - origin.top
-        : p.top - origin.top + (p.height + plate.offsetWidth * m.m12) / 2;
+      let x: number, y: number;
+      if (port) {
+        x = align(port.left + 3) - origin.left;
+        y = align(port.top + port.height / 2) - origin.top;
+      } else {
+        const m = new DOMMatrixReadOnly(getComputedStyle(plate).transform);
+        x = p.left - origin.left + (p.width + plate.offsetWidth * m.m11) / 2;
+        y = p.top - origin.top + (p.height + plate.offsetWidth * m.m12) / 2;
+      }
       const workX = align(out.left) - origin.left;
       const workY = align(out.top + (above ? out.height - 22 : out.height * 0.53)) - origin.top;
       const margin = Math.min(7, origin.left - 6, window.innerWidth - origin.right - 6);
@@ -96,6 +101,7 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
           ? workX + out.width / 2
           : Math.max(workX + 22, Math.min(workX + out.width - 22, sourceX));
       const clear = sourceY > inputY && (!above || !open) && !chat.querySelector('[data-reading-history]');
+      svg.toggleAttribute('data-loop', above);
       svg.toggleAttribute('data-incoming', clear);
       svg.toggleAttribute('data-positioned', above ? !!port && lane < x : workX > x);
       // Only the inner sheet unfolds. Its layout frame remains the
@@ -105,34 +111,30 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
         ? cable(sourceX, sourceY, requestLane, inputX, inputY)
         : `M${sourceX},${sourceY} L${inputX},${inputY}`;
 
-      for (const path of svg.querySelectorAll('.j-incoming path')) {
-        if (path.getAttribute('d') !== incoming) path.setAttribute('d', incoming);
-      }
+      for (const path of svg.querySelectorAll<SVGPathElement>('.j-incoming path')) place(path, 'd', incoming);
       // Leave both directions legible after the animation, including
       // a paused example or a visitor who prefers reduced motion.
       const [up, across] = svg.querySelectorAll('polyline');
-      up.setAttribute('transform', `translate(${above ? requestLane : inputX} ${(sourceY + inputY) / 2})`);
+      place(up, 'transform', `translate(${above ? requestLane : inputX} ${(sourceY + inputY) / 2})`);
       up.style.visibility = sourceY - inputY < 20 ? 'hidden' : '';
       // A new layer can connect while the mouse is still. Subtract the
       // displacement already present in the measured box exactly once.
       const restX = x - offset.x;
       const restY = y - offset.y;
-      const paths = svg.querySelectorAll('.j-outgoing path');
-      const socket = svg.querySelector('.j-outgoing circle:last-child')!;
+      const paths = svg.querySelectorAll<SVGPathElement>('.j-outgoing path');
+      const socket = svg.querySelector<SVGCircleElement>('.j-outgoing circle:last-child')!;
       offset.route = () => {
         const x = restX + offset.x;
         const y = restY + offset.y;
         const { x: endX, y: endY } = offset.project?.(x, y) ?? { x, y };
         const gutter = above ? lane : (workX + endX) / 2;
         const outgoing = cable(workX, workY, gutter, endX, endY);
-        for (const path of paths) {
-          if (path.getAttribute('d') !== outgoing) path.setAttribute('d', outgoing);
-        }
+        for (const path of paths) place(path, 'd', outgoing);
         const vertical = Math.abs(endY - workY) > 12;
         const direction = vertical ? (endY > workY ? 180 : 0) : -90;
-        across.setAttribute('transform', `translate(${gutter} ${(endY + workY) / 2}) rotate(${direction})`);
-        socket.setAttribute('cx', String(endX));
-        socket.setAttribute('cy', String(endY));
+        place(across, 'transform', `translate(${gutter} ${(endY + workY) / 2}) rotate(${direction})`);
+        place(socket, 'cx', String(endX));
+        place(socket, 'cy', String(endY));
       };
       offset.route();
       const places = [
@@ -140,9 +142,9 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
         [inputX, inputY],
         [workX, workY],
       ];
-      svg.querySelectorAll('.j-incoming circle, .j-outgoing circle:first-of-type').forEach((port, i) => {
-        port.setAttribute('cx', String(places[i][0]));
-        port.setAttribute('cy', String(places[i][1]));
+      svg.querySelectorAll<SVGCircleElement>('.j-incoming circle, .j-outgoing circle:first-of-type').forEach((port, i) => {
+        place(port, 'cx', String(places[i][0]));
+        place(port, 'cy', String(places[i][1]));
       });
     });
     let frame = 0;
@@ -150,12 +152,12 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
-          draw();
           // Translation never fires ResizeObserver. Follow the two sockets
           // only while the desktop work card is travelling with chat.
           if (card.getAnimations?.().some(move =>
             'transitionProperty' in move && move.transitionProperty === 'translate' && move.playState === 'running'
           )) request();
+          draw();
         });
     };
     draw();

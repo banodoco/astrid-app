@@ -26,18 +26,27 @@
   width: 100%;
   height: 100%;
 }
-.j-color-print img + img {
+.j-color-print img + img,
+.j-color-swatch::before {
   opacity: 0;
 }
 .j-color-sample,
 .j-color-swatch {
-  position: absolute;
-  background-color: var(--color);
   --find: calc(var(--wait) + var(--i) * 114ms);
 }
-.j-color-sample {
+.j-color-sample::before,
+.j-color-sample::after,
+.j-color-swatch {
+  position: absolute;
+  background-color: var(--color);
+}
+.j-color-sample::before {
+  content: '';
   left: var(--x);
   top: var(--y);
+}
+.j-color-sample::before,
+.j-color-sample::after {
   translate: -50% -50%;
   border-radius: 50%;
   width: 9.5%;
@@ -49,6 +58,7 @@
 }
 .j-color-swatch {
   --angle: calc(-28deg + var(--i) * 23deg);
+  --rim: inset 0 0 0 1px #fff9e280, inset 0 -2px 2px #5e372842;
   left: 66.5%;
   top: 18%;
   width: 13%;
@@ -57,8 +67,7 @@
   rotate: var(--angle);
   background-image: linear-gradient(transparent 69%, #fbedd8 69%);
   box-shadow:
-    inset 0 0 0 1px #fff9e280,
-    inset 0 -2px 2px #5e372842,
+    var(--rim),
     0 1px 0 #75544d,
     1px 3px 6px #12060977;
   border-radius: min(1.6cqw, 3cqh);
@@ -86,20 +95,40 @@
     }
   }
   .j-color-tool[data-motion='true'] {
-    .j-color-print img + img {
+    /* Fade the next paint in with the photograph. Only opacity and
+       transforms change, so the five chips can keep their painted faces. */
+    .j-color-swatch::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background-image: inherit;
+      background-color: var(--next-color);
+      box-shadow: var(--rim);
+    }
+    .j-color-print img + img,
+    .j-color-swatch::before {
       animation: j-next-print 6400ms ease var(--wait) infinite;
     }
-    .j-color-sample {
-      animation:
-        j-take-sample 3200ms var(--j-rise) var(--find) infinite backwards,
-        j-next-sample 6400ms steps(1) var(--wait) infinite;
+    /* Each ring stays at its own coordinates for the whole two-shot
+       loop. The second sample follows the first by exactly one print. */
+    .j-color-sample::before,
+    .j-color-sample::after {
+      animation: j-take-sample 6400ms var(--j-rise) var(--find) infinite backwards;
+    }
+    .j-color-sample::after {
+      content: '';
+      left: var(--next-x);
+      top: var(--next-y);
+      background-color: var(--next-color);
+      animation-delay: calc(var(--find) + 3200ms);
     }
     .j-color-swatch {
-      animation:
-        j-open-fan 3200ms var(--j-rise) var(--find) infinite backwards,
-        j-next-chip 6400ms ease var(--wait) infinite;
+      animation: j-open-fan 3200ms var(--j-rise) var(--find) infinite backwards;
     }
-    &[data-running='false'] * {
+    &[data-running='false'] *,
+    &[data-running='false'] *::before,
+    &[data-running='false'] *::after {
       animation-play-state: paused;
     }
   }
@@ -114,33 +143,15 @@
       opacity: 1;
     }
   }
-  @keyframes j-next-chip {
-    0%,
-    45%,
-    100% {
-      background-color: var(--color);
-    }
-    50%,
-    95% {
-      background-color: var(--next-color);
-    }
-  }
-  @keyframes j-next-sample {
-    50% {
-      left: var(--next-x);
-      top: var(--next-y);
-      background-color: var(--next-color);
-    }
-  }
   @keyframes j-take-sample {
     0%,
-    74%,
+    37%,
     100% {
       opacity: 0;
       scale: 0.32;
     }
-    9%,
-    61% {
+    4.5%,
+    30.5% {
       opacity: 1;
       scale: 1;
     }

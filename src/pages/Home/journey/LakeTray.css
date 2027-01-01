@@ -338,6 +338,7 @@
     opacity: 1;
     scale: 1.015;
     box-shadow: var(--j-shot-ring);
+    animation-timing-function: step-end;
   }
   94% {
     scale: 1.015;
@@ -352,7 +353,11 @@
   from {
     opacity: 0.78;
   }
-  8%,
+  8% {
+    opacity: 1;
+    color: var(--j-receipt);
+    animation-timing-function: step-end;
+  }
   86% {
     color: var(--j-receipt);
     opacity: 1;

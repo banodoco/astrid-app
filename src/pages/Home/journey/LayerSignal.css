@@ -40,19 +40,29 @@
   stroke: #fff8e9;
   stroke-width: 2;
 }
-/* Put the lamp on the cable side of each layer name. Reserve a
-   clear gutter on narrow phones, including 320px screens. */
-.j-stack:has(.j-cable[data-loop]) .j-layer-button {
-  /* Keep the cable on the outside rail. The socket follows the button. */
-  --inset: min(1.7%, 7px);
-  left: var(--inset);
-  width: calc(92% - var(--inset));
-}
-.j-stack:has(.j-cable[data-loop]) .j-layer-button span {
-  justify-content: flex-start;
-  font-size: clamp(9px, 2.67cqw, 14px);
-  gap: 6px;
-  &::after { order: -1; }
+/* Reserve the cable gutter in the same layout that places .j-work
+   above the stack. The first socket measurement can then use the
+   final button positions without toggling a layout rule on every tab. */
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  @container illustration (width < 430px) or (aspect-ratio < 3/2) {
+    .j-stack .j-layer-button {
+      --inset: min(1.7%, 7px);
+      left: var(--inset);
+      width: calc(92% - var(--inset));
+    }
+    .j-stack .j-layer-button span {
+      justify-content: flex-start;
+      font-size: clamp(9px, 2.67cqw, 14px);
+      gap: 6px;
+      &::after { order: -1; }
+    }
+  }
+  @container illustration (width < 348px) {
+    .j-stage .j-stack[data-layer] .j-runtime {
+      left: calc(20% + 7px);
+      width: calc(73% - 7px);
+    }
+  }
 }
 .j-cable[data-loop] .j-outgoing circle:last-of-type {
   r: 3.75px;
@@ -68,23 +78,6 @@
     stroke-width: 5;
   }
 }
-@container illustration (width < 348px) {
-  /* Make room for the label and its new left socket on narrow phones. */
-  .j-stage .j-stack:has(.j-cable[data-loop]) .j-runtime {
-    left: calc(20% + 7px);
-    width: calc(73% - 7px);
-  }
-}
-
-/* Start the real timeline scan only once the signal has arrived. */
-.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2']) {
-  --scan-start: 0ms;
-  --scan-duration: 700ms;
-  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
-    --scan-start: 90ms;
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   /* The wire, the hinge and the outgoing socket share a single clock.
      The display frame never scales, so measuring it won't move the wire. */

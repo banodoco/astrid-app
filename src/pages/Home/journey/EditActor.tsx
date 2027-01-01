@@ -58,7 +58,9 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
       // rectangle's rightmost corner is no longer the trim handle.
       const current = getComputedStyle(edge);
       const right = edgeOrigin + edgeScale * (parseFloat(current.left) + parseFloat(current.width));
-      hand.style.left = right + 'px';
+      // This callback follows layout. Move only the painted hand, so
+      // measuring the live trim does not trigger a second layout pass.
+      hand.style.translate = right + 'px';
       // The editor can adopt the new out point a frame after the gesture.
       // Keep the fill between the fixed beat and the actual moving edge.
       if (tail) tail.style.width = Math.max(0, right - beat) + 'px';
@@ -180,7 +182,7 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
       cuts.current?.cancel();
       cuts.current = null;
       trim?.disconnect();
-      if (trim) hand?.style.removeProperty('left');
+      if (trim) hand?.style.removeProperty('translate');
       resize.disconnect();
       changes.disconnect();
       timeline.removeEventListener('transitionend', settle);

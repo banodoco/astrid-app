@@ -174,6 +174,10 @@ describe('the illustrated 3D panel', () => {
     expect(svg.style.opacity).not.toBe('0');
     const [target, clips, firstFrame] = vi.mocked(renderStructure).mock.calls[0];
     expect(target).toBe(canvas);
+    expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith(
+      'webgl2',
+      { alpha: true, antialias: true, depth: false },
+    );
     expect(clips).toHaveLength(5);
     firstFrame();
     expect(svg.style.opacity).toBe('0');

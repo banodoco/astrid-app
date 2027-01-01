@@ -43,7 +43,8 @@ export function renderStructure(
   firstFrame: () => void,
   onFailure: () => void,
 ) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, depth: false });
+  renderer.autoClearDepth = false;
   renderer.sortObjects = false;
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-width / 2, width / 2, height / 2, -height / 2, 1, 1000);
@@ -54,6 +55,7 @@ export function renderStructure(
       ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' })
       : new THREE.ImageLoader();
   let loaded = 0;
+  let playing = false;
   let disposed = false;
 
   function toPlane(url: string, index: number) {
@@ -73,6 +75,7 @@ export function renderStructure(
         map.image = image;
         map.needsUpdate = true;
         loaded++;
+        if (playing && loaded === clips.length) renderer.setAnimationLoop(draw);
       },
       undefined,
       onFailure,
@@ -108,7 +111,7 @@ export function renderStructure(
   let elapsed = 0;
   let last = 0;
   function draw(now: number) {
-    if (disposed || loaded !== clips.length) return;
+    if (disposed || !playing) return;
     if (now - last < 1000 / 30 - 2) return;
     last = now;
     // Loading textures is not camera travel. The first draw must match the
@@ -133,6 +136,11 @@ export function renderStructure(
   return {
     resize,
     play(running: boolean) {
+      if (disposed || playing === running) return;
+      playing = running;
+      // The final texture starts the camera if still requested. A slow
+      // download needs no frame callbacks while the SVG is on screen.
+      if (loaded !== clips.length) return;
       start = performance.now() - elapsed;
       renderer.setAnimationLoop(running ? draw : null);
     },

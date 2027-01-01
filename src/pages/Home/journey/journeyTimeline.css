@@ -141,7 +141,12 @@
       :has(.j-illustration[data-live='true'] .j-stack[data-layer='2'] .j-cable:not([data-routing]))
     )
     [data-action-id='music']::before {
-    animation: j-find-beats var(--scan-duration) linear var(--scan-start) backwards;
+    /* Only the music strip needs the scan timing. Switching tabs should
+       not change inherited properties on the entire page. */
+    animation: j-find-beats 700ms linear backwards;
+    @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
+      animation-delay: 90ms;
+    }
   }
   .astrid-public-site[data-journey-scene='extend'][data-journey-paused='true']
     [data-action-id='music']::before {

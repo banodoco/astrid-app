@@ -1228,6 +1228,34 @@ describe('changing illustrations', () => {
 });
 
 describe('lake playback', () => {
+  it('moves the trim pointer with the measured clip edge without repositioning its layout box', () => {
+    const scene = (step: number) => (
+      <div className="astrid-public-site">
+        <div className="astrid-timeline-surface">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div data-action-id={`lake-0${i}`} key={i} style={{ left: 50 * i, width: 50 }} />
+          ))}
+          <div data-action-id="music" style={{ left: 50, width: 280 }} />
+        </div>
+        <JourneyStage director={frame(EDIT, { settled: true, step })} />
+      </div>
+    );
+    const { container, rerender } = render(scene(0));
+    const timeline = container.querySelector<HTMLElement>('.astrid-timeline-surface')!;
+    const actors = container.querySelector('.j-edit-actors')!;
+    vi.spyOn(actors, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200));
+    vi.spyOn(timeline, 'offsetWidth', 'get').mockReturnValue(400);
+    vi.spyOn(timeline, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 80));
+    const first = timeline.querySelector('[data-action-id="lake-01"]')!;
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(45, 50, 25, 16));
+    rerender(scene(1));
+    const hand = container.querySelector<HTMLElement>('.j-hand')!;
+    expect(hand.style.translate).toBe('70px');
+    expect(hand.style.left).toBe('');
+    rerender(scene(2));
+    expect(hand.style.translate).toBe('');
+  });
+
   it.each([0, 2, 5])('moves all five pictures from Gallery to their own timeline clips after %i arrivals', (landed) => {
     const scene = (d: Director) => (
       <div className="astrid-public-site">

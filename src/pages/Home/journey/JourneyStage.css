@@ -21,6 +21,12 @@
   line-height: 1.8;
 }
 /* The editor stack and its extensions */
+/* Pointer parallax moves each plate as one. Its icons, labels and
+   decoded film never need to inherit the frame-by-frame translation. */
+@property --j-drift {
+  syntax: '*';
+  inherits: false;
+}
 .j-agent,
 .j-runtime {
   display: flex;

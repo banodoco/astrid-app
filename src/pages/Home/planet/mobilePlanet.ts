@@ -5,14 +5,14 @@ import { skyState } from '../publicAstridSkyRender';
 // app import of it is served (and intercepted) as a public asset.
 import { breakLength, listeningPose } from './listeningTime.js';
 import { afterFirstDraw } from './firstFrame.js';
+import { loadMobilePlanetMesh, type MobilePlanetMesh } from './mobilePlanetMesh';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
 import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './planetTime';
 
 // The full scene constructs ~19,000 objects on the main thread. This is the
 // same geometry at phone resolution, with ambient shadow and lantern lighting
 // baked by scripts/astrid-landing/bake-mobile-planet.mjs. One draw call, no
-// iframe, float render targets, import map or in-browser mesh processing.
-const meshUrl = new URL('./mobile-planet.bin', import.meta.url).href;
+// iframe, float render targets, import map or in-browser geometry generation.
 const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp?v=3`;
 const vertexShader = `#version 300 es
 layout(location=0) in vec3 position;
@@ -100,12 +100,7 @@ void main() {
   color = vec4(lit + vec3(.024,.014,.026),1.);
 }`;
 
-function prepare(gl: WebGL2RenderingContext, data: ArrayBuffer) {
-  const count = new DataView(data).getUint32(0, true);
-  const indexStart = 4 + count * 12;
-  if (!count || count > 65535 || data.byteLength <= indexStart || (data.byteLength - indexStart) % 6) {
-    throw new Error('Invalid mobile planet mesh');
-  }
+function prepare(gl: WebGL2RenderingContext, { vertices, indices }: MobilePlanetMesh) {
   const program = gl.createProgram();
   if (!program) throw new Error('Unable to allocate planet program');
   for (const [type, source] of [[gl.VERTEX_SHADER, vertexShader], [gl.FRAGMENT_SHADER, fragmentShader]] as const) {
@@ -120,13 +115,12 @@ function prepare(gl: WebGL2RenderingContext, data: ArrayBuffer) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Planet shader failed');
   gl.useProgram(program);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(data, 4, count * 12), gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
   gl.vertexAttribPointer(0, 3, gl.SHORT, false, 12, 0);
   gl.vertexAttribPointer(1, 2, gl.UNSIGNED_BYTE, false, 12, 6);
   gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 12, 8);
   for (const attribute of [0, 1, 2]) gl.enableVertexAttribArray(attribute);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  const indices = new Uint16Array(data, indexStart);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   gl.enable(gl.DEPTH_TEST);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -173,12 +167,12 @@ export function initMobilePlanet(
   let fence: WebGLSync | null = null;
   let cancelFirstDraw: (() => void) | undefined;
   let scene: ReturnType<typeof prepare> | undefined;
-  let mesh: ArrayBuffer | undefined;
+  let mesh: MobilePlanetMesh | undefined;
   let { hours, times } = initial;
   let zoom = planetCamera.zoom, angleOffset = 0;
   let studio: ReturnType<typeof studioOnPlanet> = null;
   let lastYaw: number | undefined, lastZoom: number | undefined;
-  let frame = 0, last = 0, elapsed = 0;
+  let frame = 0, wake = 0, last = 0, elapsed = 0;
   let paused = true, drawn = false, revealed = false;
   let drag: { id: number; x: number; y: number; time: number; active: boolean } | null = null;
   let pending = 0, speed = 0;
@@ -186,12 +180,29 @@ export function initMobilePlanet(
   // visitor starts turning, it stays on its own independent flight path.
   const orbit = (planetAngle(hours) + 122) * radians;
 
-  function schedule() {
-    if (!frame && scene && !paused && !request.signal.aborted) frame = requestAnimationFrame(paint);
+  function schedule(delay = 0) {
+    if (frame || !scene || paused || request.signal.aborted) return;
+    if (wake) {
+      window.clearTimeout(wake);
+      wake = 0;
+    }
+    if (delay > 0) wake = window.setTimeout(schedule, delay);
+    else frame = requestAnimationFrame(paint);
+  }
+  function frameInterval() {
+    const listening = animateStudio && studio && scene?.screenReady &&
+      studioTime >= 3.6 && (studioTime - 3.6) % 31 < breakLength(10);
+    return listening ? 32 : animate ? 80 : 120;
+  }
+  function scheduleIdle(interval: number) {
+    // Wake shortly before the next eligible paint to avoid polling on each
+    // refresh. The frame timestamp still enforces the draw interval.
+    schedule(last + interval - performance.now() - 8);
   }
   function stop() {
     cancelAnimationFrame(frame);
-    frame = speed = pending = last = 0;
+    window.clearTimeout(wake);
+    frame = wake = speed = pending = last = 0;
     if (fence) gl?.deleteSync(fence);
     fence = null;
     cancelFirstDraw?.();
@@ -207,10 +218,8 @@ export function initMobilePlanet(
     if (!scene || !gl || paused || gl.isContextLost()) return;
     const dt = last ? Math.min((now - last) / 1000, .16) : 0;
     // Leave headroom for page scrolling and the sky on high-refresh phones.
-    const listening = animateStudio && studio && scene.screenReady &&
-      studioTime >= 3.6 && (studioTime - 3.6) % 31 < breakLength(10);
-    const interval = listening ? .032 : animate ? .08 : .12;
-    if (revealed && last && !pending && !speed && dt < interval) { schedule(); return; }
+    const interval = frameInterval();
+    if (revealed && last && !pending && !speed && dt < interval / 1000) { scheduleIdle(interval); return; }
     // Keep at most one frame in flight. Otherwise a software GPU or a busy
     // WebKit compositor can strand page input while old frames stack up.
     if (fence) {
@@ -250,7 +259,7 @@ export function initMobilePlanet(
       reel = new Image();
       reel.decoding = 'async';
       reel.fetchPriority = 'low';
-      reel.onload = schedule;
+      reel.onload = () => schedule();
       reel.src = screenUrl;
     }
     if (!scene.screenReady && reel?.complete && reel.naturalWidth) {
@@ -295,7 +304,10 @@ export function initMobilePlanet(
       canvas.setAttribute('aria-valuenow', String(minute / 60));
       canvas.setAttribute('aria-valuetext', label);
     }
-    if (animate && revealed || playing) schedule();
+    if (animate && revealed || playing) {
+      if (pending || speed) schedule();
+      else scheduleIdle(frameInterval());
+    }
   }
 
   canvas.onpointerdown = event => {
@@ -366,9 +378,8 @@ export function initMobilePlanet(
     callbacks.onLost();
   }, { signal: request.signal });
   canvas.addEventListener('webglcontextrestored', mount, { signal: request.signal });
-  void fetch(meshUrl, { signal: request.signal }).then(async response => {
-    if (!response.ok) throw new Error('Planet mesh unavailable');
-    mesh = await response.arrayBuffer();
+  void loadMobilePlanetMesh(request.signal).then(data => {
+    mesh = data;
     mount();
   }).catch(() => { if (!request.signal.aborted) onUnavailable(); });
 

@@ -11,6 +11,7 @@ import { nature, season } from '../../public/living-planet/src/life.js';
 import { finish, lanterns } from '../../public/living-planet/src/details.js';
 import { MeshoptSimplifier as simplifier, MeshoptEncoder as encoder } from 'meshoptimizer';
 import { writeFileSync } from 'node:fs';
+import { writePackedMobilePlanet } from './pack-mobile-planet.mjs';
 
 // The upstream scene also draws 2D textures for sprites. Only the triangle
 // meshes are exported here, so no browser or native canvas is needed.
@@ -226,3 +227,4 @@ for (const [group, part] of outputs.entries()) {
 }
 console.log(total, 'vertices', corners / 3, 'triangles', data.length, 'bytes');
 writeFileSync(new URL('../../src/pages/Home/planet/mobile-planet.bin', import.meta.url), data);
+writePackedMobilePlanet(data);

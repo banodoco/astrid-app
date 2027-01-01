@@ -77,6 +77,12 @@ function buildWorld(epoch: number, eventSequenceStart: number, seed: SeedName = 
         // The commit chain the fixture starts with, so a TF-5 fixture is served at its own history
         // depth; the demo-shaped seeds pass 0, exactly as before.
         priorCommits: seeded.priorCommits,
+        // A seeded timeline's history is exactly the chain above: the head, plus one revision per seeded
+        // commit. `runtimeFixture`'s own default (`parent-old`, the revision the vitest history specs
+        // restore) names no seeded commit, so leaving it in serves one revision the seed never declared —
+        // the App's `composition-revisions` walk reads it back and disagrees with the `commits` walk.
+        // Every timeline this server seeds starts below its head with nothing.
+        priorRevisions: [],
         parentComposition: seeded.parentComposition,
         objects: store,
         recordRequests: false,

@@ -214,6 +214,13 @@ export type RuntimeFixtureOptions = {
    */
   priorRevisions?: Array<{ revisionId: string; createdAt?: string; contentDigest?: string; parentComposition?: FixtureParentComposition }>;
   /**
+   * Accepted commits the instance starts with, below the live head. The default is none: the head's own
+   * bootstrap publication is the chain root, which is what every existing spec already reads. A seeded
+   * instance asks for a depth so the App's `GET …/commits` walk has a real chain to walk — the read Plan
+   * 77's 616-clip seed died on (`list_timeline_commits` did not answer within 300 s).
+   */
+  priorCommits?: number;
+  /**
    * A shared content-addressed object store. Passing one switches every id this fixture mints to the
    * sha256 of the bytes (ingest and media import); without it the vitest defaults apply (constant
    * `MANAGED_OBJECT_ID` for the managed creative, `project-object-N` otherwise).
@@ -301,6 +308,18 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
     { publicationId: 'publication-current', revisionId: headRevisionId, previous: null, intent: 'bootstrap',
       commands: [], undoOf: [], createdAt: FIXTURE_CREATED_AT },
   ];
+  // A seeded commit chain, oldest first, each entry naming the publication it follows. The head moves to
+  // the newest entry so the App's own `previous` walk and head agree with each other.
+  for (let index = 1; index <= (options.priorCommits ?? 0); index += 1) {
+    const revisionId = `seed-c${index}`;
+    const publicationId = `seed-p${index}`;
+    const previous = { revision_id: headRevisionId, publication_id: headPublicationId };
+    // The one built image again: the chain carries addresses, and the fixture only ever reads payloads.
+    addRevision(revisionId, { payload: initialParentComposition, createdAt: nextCreatedAt(), contentDigest: FIXTURE_DIGEST_1 });
+    commits.push({ publicationId, revisionId, previous, intent: 'recorded', commands: [], undoOf: [], createdAt: nextCreatedAt() });
+    headRevisionId = revisionId;
+    headPublicationId = publicationId;
+  }
   /** The parent image each accepted publication published before and after its own effect. */
   const publicationImages = new Map<string, { before: FixtureParentComposition; after: FixtureParentComposition }>();
   let commitSequence = 0;

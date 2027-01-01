@@ -501,6 +501,11 @@ test('TF-2.1 keyboard seek: first and repeated key presses at five kinds of poin
     await mkdir(dirname(manifestPath), { recursive: true });
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-2.1 by kind/key: ${JSON.stringify(groups)}`);
+    t.diagnostic(`TF-2.1 controls: ${JSON.stringify(controlResults)}`);
 
     // Every recorded keyboard seek must have shown the right frame (the pixel
     // proof), landed on the target frame, and had its wrong reference rejected.

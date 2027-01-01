@@ -206,6 +206,10 @@ test('TF-2 drag: redraws and durations across a clip drag, with the two falsifia
       limitations,
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
+    // The manifest stays on the runner; the JUnit report is what the workflow
+    // uploads, so the figures travel in it too (node's junit reporter writes a
+    // diagnostic as a comment into the report it leaves behind).
+    t.diagnostic(`TF-2 drag: redraws ${JSON.stringify(commits)} (median ${summary.medianCommits}, spread ${summary.commitsSpread}); gesture ${JSON.stringify(gestureMs)} ms (median ${summary.medianGestureMs}); settle ${JSON.stringify(settleMs)} ms (median ${summary.medianSettleMs}); controls ${JSON.stringify(controlResults)}`);
 
     assert.equal(records.length, RUNS, `expected ${RUNS} measured drags, got ${records.length}`);
     const noCommits = records.filter((record) => !(record.commits > 0));

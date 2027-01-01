@@ -103,6 +103,27 @@ describe('mounted public Astrid editor write boundary', () => {
     expect(clips[0]).not.toHaveAttribute('data-selected');
   });
 
+  it('publishes the Edit snapshot on a direct link even before the parent query subscribes', async () => {
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const session = createJourneySession(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const read = vi.spyOn(session.example.dataProvider, 'loadTimeline');
+    function Selection() {
+      const selected = useTimelineDataSelector(state => state.selectedClipId);
+      return <output>{selected}</output>;
+    }
+    const view = render(
+      <JourneyContext.Provider value={{section: EDIT, step: 6, paused: true, reduced: true}}>
+        <PublicAstridEditorProvider example={session.example} initialTimelineData={opening}>
+          <PublicAstridInitialSelection />
+          <JourneyPublisher session={session} />
+          <Selection />
+        </PublicAstridEditorProvider>
+      </JourneyContext.Provider>,
+    );
+    await waitFor(() => expect(view.getByRole('status')).toHaveTextContent('lake-01'));
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('starts on resolved clips without a second read, then accepts real selection and chapter changes', async () => {
     const request = vi.fn();
     const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE, request);

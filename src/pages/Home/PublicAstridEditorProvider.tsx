@@ -25,9 +25,12 @@ const EMPTY_SEQUENCE_CATALOG = createVideoEditorSequenceComponentCatalog();
 function createPublicQueryClient(preparedTimelineId?: string): QueryClient {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   if (preparedTimelineId) {
-    // Both queries start with a fresh local snapshot. Leave chapter invalidation,
-    // reconnect and refresh handling with the shared timeline queries.
-    client.setQueryDefaults(timelineQueryKey(preparedTimelineId), {refetchOnMount: false});
+    // A direct chapter link can invalidate the opening cut in the child's
+    // effect before the parent query subscribes. Read that new cut on mount
+    // while still avoiding a duplicate read of the unmodified introduction.
+    client.setQueryDefaults(timelineQueryKey(preparedTimelineId), {
+      refetchOnMount: query => query.state.isInvalidated,
+    });
     client.setQueryDefaults(assetRegistryQueryKey(preparedTimelineId), {refetchOnMount: false});
   }
   return client;

@@ -10,11 +10,13 @@ import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-elem
 import { getAdmittedElementReadiness, refreshAdmittedElements, setAdmittedElementScope } from '@/tools/video-editor/runtime/admitted-elements.ts';
 
 const imageReadinessMock = vi.hoisted(() => ({ enabled: false }));
+const compositionFontSkips: boolean[] = [];
 
 vi.mock('@/tools/video-editor/compositions/TimelineRenderer', async () => {
   const React = await import('react');
   return {
-    TimelineRenderer: () => {
+    TimelineRenderer: ({ skipLocalFonts }: { skipLocalFonts: boolean }) => {
+      compositionFontSkips.push(skipLocalFonts);
       const [ready, setReady] = React.useState(false);
       return imageReadinessMock.enabled
         ? React.createElement('img', { 'data-media-state': ready ? 'ready' : 'pending', onLoad: () => setReady(true) })
@@ -166,6 +168,7 @@ function makeAudioConfig(audioClipCount: number): ResolvedTimelineConfig {
 describe('RemotionPreview', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    compositionFontSkips.length = 0;
     playerListeners.clear();
     playerPropsHistory.length = 0;
     playerHandles.length = 0;
@@ -174,6 +177,31 @@ describe('RemotionPreview', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('uses the delivered config to skip fonts and keeps the loader mounted after a request', () => {
+    const film = makeConfig('film');
+    const title = makeConfig('title');
+    const previewProps = {
+      onTimeUpdate: vi.fn(),
+      playerContainerRef: createRef<HTMLDivElement>(),
+      playerControls: false,
+      canSkipCompositionFonts: (config: ResolvedTimelineConfig) => config === film,
+    };
+    const view = render(<RemotionPreview config={film} {...previewProps} />);
+    expect(compositionFontSkips.at(-1)).toBe(true);
+
+    view.rerender(<RemotionPreview config={title} {...previewProps} />);
+    expect(playerPropsHistory.at(-1)?.config).toBe(film);
+    expect(compositionFontSkips.at(-1)).toBe(true);
+    act(() => vi.advanceTimersByTime(150));
+    expect(playerPropsHistory.at(-1)?.config).toBe(title);
+    expect(compositionFontSkips.at(-1)).toBe(false);
+
+    view.rerender(<RemotionPreview config={film} {...previewProps} />);
+    act(() => vi.advanceTimersByTime(150));
+    expect(playerPropsHistory.at(-1)?.config).toBe(film);
+    expect(compositionFontSkips.at(-1)).toBe(false);
   });
 
   it('never replaces the Player surface while scoped pack preparation is loading: the composition is not gated on it', async () => {

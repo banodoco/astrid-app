@@ -6,8 +6,24 @@ import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogCo
 import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { LIGHT_STUDY_MEDIA } from './content/light-study-v1/media.ts';
+import { LIGHT_STUDY_METADATA } from './content/light-study-v1/metadata.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 import { useHeroFrame } from './useHeroFrame.ts';
+
+const lightStudyMedia: Readonly<Record<string, { videoUrl: string; sha256: string } | undefined>> = LIGHT_STUDY_MEDIA;
+
+function canSkipLightStudyFonts({app, clips, effects}: ResolvedTimelineConfig): boolean {
+  return !app?.shaderPostprocess && !effects && clips.length > 0 && clips.every((clip) => {
+    const media = clip.asset && lightStudyMedia[clip.asset];
+    return media && clip.assetEntry?.type?.startsWith('video/')
+      && clip.assetEntry.src === media.videoUrl && clip.assetEntry.content_sha256 === media.sha256
+      && (!clip.clipType || clip.clipType === 'media')
+      && !clip.elementRef && !clip.generation && !clip.app && !clip.params && !clip.text && !clip.effects
+      && !clip.entrance && !clip.exit && !clip.continuous && !clip.transition;
+  });
+}
 
 function usePublicAstridTimelineObservations() {
   const {silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes} = usePublicAstridExample();
@@ -99,6 +115,8 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = t
       ref={previewRef}
       config={playback}
       silentPreview={silentPreview}
+      // The Light study film is plain video. The editor chrome uses CSS fonts.
+      canSkipCompositionFonts={example.metadata.id === LIGHT_STUDY_METADATA.id ? canSkipLightStudyFonts : undefined}
       firstFrameCover="host"
       // This embedded monitor is sized by the shell, including below the
       // standalone editor's 220px minimum in the Agent background.

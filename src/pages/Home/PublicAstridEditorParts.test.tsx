@@ -3,14 +3,19 @@ import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildTimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import type { ResolvedTimelineClip, ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 import {
   createVideoEditorEffectCatalog,
   EffectCatalogProvider,
 } from '@/tools/video-editor/hooks/useEffectResources.ts';
+import { LIGHT_STUDY_METADATA } from './content/light-study-v1/metadata.ts';
+import { LIGHT_STUDY_REGISTRY, LIGHT_STUDY_TIMELINE } from './content/light-study-v1/timeline.ts';
 import { PublicAstridInspector, PublicAstridPreview } from './PublicAstridEditorParts.tsx';
 
 const mocks = vi.hoisted(() => ({
   onEffectResources: vi.fn(),
+  usePublicAstridExample: vi.fn(),
   useTimelineEditorData: vi.fn(),
 }));
 
@@ -43,7 +48,7 @@ vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx
 }));
 
 vi.mock('./publicAstridExample.tsx', () => ({
-  usePublicAstridExample: () => ({ silentVideoWaveformAssetHashes: { shot: 'verified' } }),
+  usePublicAstridExample: mocks.usePublicAstridExample,
 }));
 
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
@@ -53,10 +58,25 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
 }));
 
 vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', () => ({
-  RemotionPreview: forwardRef<PreviewHandle, { silentPreview: boolean }>(({ silentPreview }, _ref) => (
-    <div data-testid="player" data-silent={silentPreview} />
+  RemotionPreview: forwardRef<PreviewHandle, {
+    config: ResolvedTimelineConfig;
+    silentPreview: boolean;
+    canSkipCompositionFonts?: (config: ResolvedTimelineConfig) => boolean;
+  }>(({ config, silentPreview, canSkipCompositionFonts }, _ref) => (
+    <div data-testid="player" data-silent={silentPreview} data-skip-fonts={canSkipCompositionFonts?.(config) ?? false} />
   )),
 }));
+
+beforeEach(() => {
+  mocks.usePublicAstridExample.mockReturnValue({
+    metadata: LIGHT_STUDY_METADATA,
+    silentVideoWaveformAssetHashes: { shot: 'verified' },
+  });
+});
+
+function renderPreview() {
+  return render(<PublicAstridPreview transportOutlet={null} previewRef={createRef<PreviewHandle>()} playerContainerRef={createRef<HTMLDivElement>()} />);
+}
 
 describe('PublicAstridPreview', () => {
   const shot = { asset: 'shot', assetEntry: { type: 'video/mp4', content_sha256: 'verified' } };
@@ -77,8 +97,37 @@ describe('PublicAstridPreview', () => {
     ['an empty timeline', [], false],
   ] as const)('sets the correct audio policy for %s', (_description, clips, silent) => {
     mocks.useTimelineEditorData.mockReturnValue({ resolvedConfig: { clips } });
-    render(<PublicAstridPreview transportOutlet={null} previewRef={createRef<PreviewHandle>()} playerContainerRef={createRef<HTMLDivElement>()} />);
+    renderPreview();
     expect(screen.getByTestId('player')).toHaveAttribute('data-silent', String(silent));
+  });
+
+  it('skips composition fonts for the authored Light study preview after timeline resolution', async () => {
+    const data = await buildTimelineData(LIGHT_STUDY_TIMELINE, LIGHT_STUDY_REGISTRY, (file) => file);
+    mocks.useTimelineEditorData.mockReturnValue(data);
+    renderPreview();
+    expect(screen.getByTestId('player')).toHaveAttribute('data-skip-fonts', 'true');
+  });
+
+  it.each<[string, Partial<ResolvedTimelineClip>]>([
+    ['text', { clipType: 'text', text: { content: 'Title' } }],
+    ['an effect', { effects: { blur: 1 } }],
+    ['an animation', { elementRef: { kind: 'animation', id: 'flash', revision: 'v1' } }],
+    ['a transition', { transition: { type: 'crossfade', duration: 0.5 } }],
+    ['unverified footage', { asset: 'replacement' }],
+  ])('keeps composition fonts when Light study gains %s', async (_description, change) => {
+    const { resolvedConfig } = await buildTimelineData(LIGHT_STUDY_TIMELINE, LIGHT_STUDY_REGISTRY, (file) => file);
+    resolvedConfig.clips[0] = { ...resolvedConfig.clips[0], ...change };
+    mocks.useTimelineEditorData.mockReturnValue({ resolvedConfig });
+    renderPreview();
+    expect(screen.getByTestId('player')).toHaveAttribute('data-skip-fonts', 'false');
+  });
+
+  it('keeps composition fonts for other public examples', async () => {
+    const data = await buildTimelineData(LIGHT_STUDY_TIMELINE, LIGHT_STUDY_REGISTRY, (file) => file);
+    mocks.useTimelineEditorData.mockReturnValue(data);
+    mocks.usePublicAstridExample.mockReturnValue({ metadata: { id: 'other-example' }, silentVideoWaveformAssetHashes: {} });
+    renderPreview();
+    expect(screen.getByTestId('player')).toHaveAttribute('data-skip-fonts', 'false');
   });
 });
 

@@ -181,7 +181,7 @@ vi.mock('@/tools/video-editor/compositions/AudioAnalysisProvider', async () => {
 });
 
 vi.mock('@/tools/video-editor/compositions/LocalFontFaces.tsx', () => ({
-  LocalFontFaces: () => null,
+  LocalFontFaces: () => <span hidden data-testid="composition-font-loader" />,
 }));
 
 vi.mock('@/tools/video-editor/compositions/VisualClip', () => ({
@@ -461,6 +461,14 @@ describe('TimelineRenderer track lifetime', () => {
 });
 
 describe('TimelineRenderer registered sequences', () => {
+  it('loads composition fonts by default and honors a preview opt-out', () => {
+    const config = buildConfig();
+    const view = render(<TimelineRenderer config={config} skipLocalFonts />);
+    expect(screen.queryByTestId('composition-font-loader')).not.toBeInTheDocument();
+    view.rerender(<TimelineRenderer config={config} />);
+    expect(screen.getByTestId('composition-font-loader')).toBeInTheDocument();
+  });
+
   it('prerolls an incoming text transition and stops at the authored end', async () => {
     const { TextClipSequence } = await vi.importActual<typeof import('@/tools/video-editor/compositions/TextClip.tsx')>(
       '@/tools/video-editor/compositions/TextClip.tsx',

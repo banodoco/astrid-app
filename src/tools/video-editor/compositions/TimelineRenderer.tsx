@@ -1637,7 +1637,7 @@ const VisualTrack: FC<VisualTrackProps> = ({
   );
 };
 
-const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ config }) => {
+const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; skipLocalFonts?: boolean }> = memo(({ config, skipLocalFonts }) => {
   const host = useAstridElementHost();
   const { entries: dynamicSequenceEntries } = useSequenceComponentRegistrySnapshot();
   const clipTypeRegistry = useClipTypeRegistrySnapshot();
@@ -1814,7 +1814,7 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
       totalDurationInFrames={totalDurationInFrames}
       enabled={needsAudioAnalysis}
     >
-      <LocalFontFaces />
+      {!skipLocalFonts && <LocalFontFaces />}
       <AbsoluteFill style={{ backgroundColor: theme.visual.color.bg ?? DEFAULT_THEME.visual.color.bg, overflow: 'hidden' }}>
         <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center' }}>
           <AbsoluteFill style={{ position: 'relative', overflow: 'hidden' }}>
@@ -1854,9 +1854,9 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
   );
 });
 
-export const TimelineRenderer: FC<{ config: ResolvedTimelineConfig; astridElementHost?: AstridElementHost }> = memo(({ config, astridElementHost }) => {
+export const TimelineRenderer: FC<{ config: ResolvedTimelineConfig; astridElementHost?: AstridElementHost; skipLocalFonts?: boolean }> = memo(({ config, astridElementHost, skipLocalFonts }) => {
   const runtime = useContext(VideoEditorRuntimeContext);
   const inheritedHost = useContext(AstridElementHostContext);
   const host = requireAstridElementHost(astridElementHost ?? inheritedHost ?? runtime?.astridElementHost);
-  return <AstridElementHostContext.Provider value={host}><TimelineRendererBody config={config} /></AstridElementHostContext.Provider>;
+  return <AstridElementHostContext.Provider value={host}><TimelineRendererBody config={config} skipLocalFonts={skipLocalFonts} /></AstridElementHostContext.Provider>;
 });

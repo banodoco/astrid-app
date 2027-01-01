@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { STACKED_QUERY } from './publicAstridLayout';
 import { LIGHT_STUDY_LOGICAL_IDS } from './content/light-study-v1/logical-ids';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
@@ -471,7 +471,7 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
  * measured from the projected on-screen boxes every frame so their end dots sit
  * on both the card and the surface they describe, including under parallax.
  */
-export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active = true }: PublicAstridCalloutsProps) {
+export const PublicAstridCallouts = memo(function PublicAstridCallouts({ stageRef, audience, reducedMotion, active = true }: PublicAstridCalloutsProps) {
   const phone = usePhoneLayout();
   const callouts = audience === 'agent' ? ORDERED_AGENT_CALLOUTS : phone ? PHONE_APP_CALLOUTS : ORDERED_APP_CALLOUTS;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -1271,7 +1271,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             </h2>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
-                <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
+                <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} open={openId === callout.id} />
                 <ChapterLink sentence={callout.body} title={callout.phoneTitle} chapter={callout.chapter} />
               </div>
             </div>
@@ -1297,4 +1297,4 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       ))}
     </PublicAstridCalloutLayout>
   );
-}
+});

@@ -909,6 +909,36 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
   expect(view.container.querySelector('article[data-callout="tools"] a[target]')).toBeNull();
 });
 
+it.each([
+  ['app', 'effects', '.astrid-callout-orbit'],
+  ['app', 'timeline', '.astrid-callout-edit'],
+  ['agent', 'community', '.astrid-callout-beats'],
+  ['agent', 'workflows', '.astrid-callout-workflow'],
+] as const)('builds the hidden %s artwork on first disclosure and keeps the %s frame through closing', (audience, id, art) => {
+  phone = true;
+  const { container } = render(<Stage audience={audience} />);
+  const card = container.querySelector(`article[data-callout="${id}"]`)!;
+  const toggle = card.querySelector('button')!;
+  const frame = card.querySelector('.astrid-callout-preview')!;
+  const link = card.querySelector<HTMLAnchorElement>('.astrid-callout-link')!;
+  expect(frame).toBeEmptyDOMElement();
+  expect(link.closest('[inert]')).toHaveAttribute('id', toggle.getAttribute('aria-controls'));
+  // The only network images keep their head start even on a phone.
+  expect(container.querySelector(audience === 'app' ? '.astrid-render-source img' : '.astrid-integration-logos img')).not.toBeNull();
+  act(() => toggle.focus());
+  fireEvent.click(toggle, { detail: 0 });
+  const picture = frame.querySelector(art);
+  expect(picture).toBeInTheDocument();
+  expect(link.closest('[inert]')).toBeNull();
+  act(() => link.focus());
+  fireEvent.keyDown(link, { key: 'Escape' });
+  expect(toggle).toHaveFocus();
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(frame.querySelector(art)).toBe(picture);
+  fireEvent.click(toggle, { detail: 1 });
+  expect(frame.querySelector(art)).toBe(picture);
+});
+
 it('keeps the developing picture on re-entry and advances the gallery across repeated cycles', () => {
   const { container } = render(<Stage />);
   const arrow = container.querySelector('.astrid-render-arrow')!;

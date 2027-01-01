@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type CSSProperties } from 'react';
+import { memo, useId, useRef, useState, type CSSProperties } from 'react';
 import { AudioLines, Repeat2, Scissors, UserRound } from 'lucide-react';
 import { EDITOR_TOUR_MEDIA } from '@/tools/video-editor/tour/tourMedia';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './journey/JourneyContext';
@@ -262,15 +262,22 @@ function IntegrationLogos() {
   );
 }
 
-export function PublicAstridCalloutPreview({ chapter, audience }: { chapter: Chapter; audience: PublicAstridAudience }) {
+export const PublicAstridCalloutPreview = memo(function PublicAstridCalloutPreview({
+  chapter, audience, open = true,
+}: { chapter: Chapter; audience: PublicAstridAudience; open?: boolean }) {
+  // Keep the frame in the disclosure grid from the start. Build its inline
+  // artwork in the opening commit and retain it through the closing animation.
+  // Generate's photos and logos need the network, so start those immediately.
+  const [shown, setShown] = useState(open);
+  if (open && !shown) setShown(true);
   const agent = audience === 'agent';
   // Keep the four tools accessible by name alongside the chapter link.
   if (agent && chapter === GENERATE) return <IntegrationLogos />;
   return (
     <div className="astrid-callout-preview" aria-hidden="true">
-      {chapter === EXTEND && (agent ? <SharedBeats /> : <AmberOrbit />)}
+      {shown && chapter === EXTEND && (agent ? <SharedBeats /> : <AmberOrbit />)}
       {chapter === GENERATE && <LocalRender />}
-      {chapter === EDIT && (agent ? <AgentWorkflow /> : <Edit />)}
+      {shown && chapter === EDIT && (agent ? <AgentWorkflow /> : <Edit />)}
     </div>
   );
-}
+});

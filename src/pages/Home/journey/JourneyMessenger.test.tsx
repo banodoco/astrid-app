@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { fireEvent, render } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { memo, StrictMode } from 'react';
 import { expect, it, vi } from 'vitest';
-import { ConversationContents, ConversationWindow } from './ConversationWindow';
+import { ConversationContents, ConversationWindow, useConversationWindow } from './ConversationWindow';
 import { EXTEND, JourneyContext } from './JourneyContext';
 import { JourneyMessenger } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
@@ -28,6 +28,27 @@ function messenger(section: Director['section'], agentSeen = false) {
     </StrictMode>
   );
 }
+
+it('keeps the conversation asleep through shell updates and publishes a new minimize action', () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  const renders = vi.fn();
+  const Reader = memo(function Reader() {
+    const conversation = useConversationWindow()!;
+    renders(conversation.frame);
+    return <button onClick={conversation.minimizeHero}>Minimize</button>;
+  });
+  const page = (minimizeHero: () => void) => <ConversationWindow minimizeHero={minimizeHero}><Reader /></ConversationWindow>;
+  const view = render(page(first));
+  view.rerender(page(first));
+  expect(renders).toHaveBeenCalledTimes(1);
+  view.rerender(page(second));
+  expect(renders).toHaveBeenCalledTimes(2);
+  expect(renders.mock.calls[0][0]).toBe(renders.mock.calls[1][0]);
+  fireEvent.click(view.getByRole('button', { name: 'Minimize' }));
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledOnce();
+});
 
 it('leaves the opening scroll position alone through mount and read receipts', () => {
   const scroll = vi.spyOn(Element.prototype, 'scrollTop', 'set');

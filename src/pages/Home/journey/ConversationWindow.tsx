@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { PHONE_FOLD_ID } from '../publicAstridPhoneConnector';
 import { moveConversation } from './journeyLaunch';
@@ -37,11 +37,10 @@ export function ConversationWindow({
     element.className = 'j-chat-frame';
     return element;
   });
-  return (
-    <WindowContext.Provider value={{ frame, opening, setOpening, minimizeHero }}>
-      {children}
-    </WindowContext.Provider>
-  );
+  // Loading the editor updates the shell several times. Only wake the
+  // shared log when the conversation or its destination actually changes.
+  const value = useMemo(() => ({ frame, opening, setOpening, minimizeHero }), [frame, opening, minimizeHero]);
+  return <WindowContext.Provider value={value}>{children}</WindowContext.Provider>;
 }
 
 export function ConversationContents({ home = false, children }: { home?: boolean; children: ReactNode }) {

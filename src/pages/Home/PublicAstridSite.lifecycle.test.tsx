@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
 import { visionFixture } from '../../../tests/fixtures/public-vision';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadPublicRoom } from './publicRooms';
 import { PublicAstridSite } from './PublicAstridSite';
+import { usePublicAstridEnvironment } from './publicAstridLifecycle';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 
 const previewLoad = vi.hoisted(() => ({ decoded: true, controls: true }));
@@ -28,13 +29,13 @@ vi.mock('./publicAstridExampleSelection.ts', async (original) => ({
 }));
 vi.mock('./PublicAstridMountedEditor.tsx', async () => {
   const React = await import('react');
-  return { PublicAstridMountedEditor: ({ active, attempt, conversationActive, onConversationReady }: { active: boolean; attempt: number; conversationActive: boolean; onConversationReady: (attempt: number) => void }) => {
+  return { PublicAstridMountedEditor: ({ active, attempt, compactInspector, conversationActive, onConversationReady }: { active: boolean; attempt: number; compactInspector: boolean; conversationActive: boolean; onConversationReady: (attempt: number) => void }) => {
     const [selection, setSelection] = React.useState('first');
     React.useEffect(() => {
       conversationLoad.ready = () => onConversationReady(attempt);
       if (!conversationLoad.defer) conversationLoad.ready();
     }, [attempt, onConversationReady]);
-    return <div data-testid="editor" data-active={active}>
+    return <div data-testid="editor" data-active={active} data-compact-inspector={compactInspector}>
       <button onClick={() => setSelection('second')}>Select second clip</button>
       <span data-testid="selection">{selection}</span>
       <div className="astrid-editor-tilt"><div className="astrid-editor-surfaces">
@@ -185,6 +186,28 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
+  it('keeps the first environment through unchanged startup and pageshow notifications', () => {
+    const renderEnvironment = vi.fn();
+    const { result } = renderHook(() => {
+      const environment = usePublicAstridEnvironment();
+      renderEnvironment(environment);
+      return environment;
+    });
+    const opening = result.current;
+    act(() => window.dispatchEvent(new Event('pageshow')));
+    changeMotion(false);
+    changeVisibility(false);
+    expect(renderEnvironment).toHaveBeenCalledOnce();
+    expect(result.current).toBe(opening);
+    changeMotion(true);
+    expect(result.current.reducedMotion).toBe(true);
+    phone = true;
+    act(() => window.dispatchEvent(new Event('pageshow')));
+    expect(result.current.phone).toBe(true);
+    changeVisibility(true);
+    expect(result.current.visible).toBe(false);
+  });
+
   it('defers a late editor mount in a hidden tab and keeps it mounted after returning', async () => {
     let finish!: () => void;
     editorLoad.pending = new Promise<void>(resolve => { finish = resolve; });
@@ -763,6 +786,19 @@ describe('room scroll snapshot ownership', () => {
     expect(chapter.scrollIntoView).not.toHaveBeenCalled();
     expect(transitions).toHaveLength(0);
     expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('passes the current phone layout to the inspector without resetting the editor on rotation', async () => {
+    phone = true;
+    await mountedHome();
+    const editor = screen.getByTestId('editor');
+    expect(editor).toHaveAttribute('data-compact-inspector', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Select second clip' }));
+    phone = false;
+    act(() => queries.get('(max-width: 640px)')?.forEach(listener => listener()));
+    expect(editor).toHaveAttribute('data-compact-inspector', 'false');
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(screen.getByTestId('selection')).toHaveTextContent('second');
   });
 
   it('restores the visible chapter after rotation even when the URL names an earlier one', async () => {

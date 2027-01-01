@@ -19,13 +19,19 @@ function readEnvironment(): PublicAstridEnvironment {
 
 /** Site subscribes once. Standalone public adapters subscribe only without supplied inputs. */
 export function usePublicAstridEnvironment(supplied?: PublicAstridEnvironment) {
-  const [local, setLocal] = useState(readEnvironment);
+  const [local, setLocal] = useState(() => supplied ?? readEnvironment());
   const standalone = supplied === undefined;
   useEffect(() => {
     if (!standalone) return;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const phone = window.matchMedia('(max-width: 640px)');
-    const update = () => setLocal(readEnvironment());
+    // Recheck after subscribing so a change during mount is not missed.
+    // The usual mount and pageshow events describe the same first frame.
+    const update = () => {
+      const next = readEnvironment();
+      setLocal(current => current.visible === next.visible &&
+        current.reducedMotion === next.reducedMotion && current.phone === next.phone ? current : next);
+    };
     const queries = [motion, phone];
     for (const query of queries) {
       if (query.addEventListener) query.addEventListener('change', update);

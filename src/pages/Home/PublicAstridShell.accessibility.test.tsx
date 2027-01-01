@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
 import { createPublicAstridSkySession } from './publicAstridSkySession';
+import * as publicVision from './publicVisionContent';
 
 const motionPreferenceListeners = new Set<(event: MediaQueryListEvent) => void>();
 let prefersReducedMotion = false;
@@ -163,6 +164,22 @@ describe('PublicAstridShell route announcements', () => {
     expect(readRouteStatus()).toBe(expected);
     expect(announcements.messages).toEqual([expected]);
     announcements.disconnect();
+  });
+
+  it('keeps the intro out of editor startup renders and updates it on an audience switch', async () => {
+    vi.useRealTimers();
+    const version = vi.spyOn(publicVision, 'usePublishedVersion');
+    try {
+      const { rerender } = render(<PublicAstridShell />);
+      await screen.findByRole('button', { name: 'Open Agent' }, { timeout: 4_500 });
+      rerender(<PublicAstridShell />);
+      expect(version).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+      expect(screen.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-pressed', 'true');
+      expect(version).toHaveBeenCalledTimes(2);
+    } finally {
+      version.mockRestore();
+    }
   });
 
   it('keeps one sentence, the shared words and a focused switch in both modes', () => {

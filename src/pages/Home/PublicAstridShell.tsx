@@ -1,7 +1,4 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
-import { ArrowUpRight } from 'lucide-react';
-import { PixelDownIcon } from './PublicAstridPixelIcons';
-import { HeroSubtitle } from './PublicAstridHeroSubtitle';
 import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMotionClock, type PublicAstridMotionTiming } from './publicAstridMotion';
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
@@ -9,23 +6,21 @@ import { isEditorImportFailure, loadEditorPayload } from './publicEditorDelivery
 import { useOpeningFilm } from './useOpeningFilm';
 import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import './PublicAstridHero.css';
-import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
 import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
 import './PublicAstridShell.css';
-import { chapterIds, sceneFor } from './journey/journeyMotion';
-import { GENERATE, JourneyContext } from './journey/JourneyContext';
+import { sceneFor } from './journey/journeyMotion';
+import { JourneyContext } from './journey/JourneyContext';
 import { useJourneyDirector } from './journey/useJourneyDirector';
 import { PendingEditor } from './journey/PendingEditor';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
 import { unreadLabel, useOpeningInbox } from './journey/JourneyMessenger';
 import { ConversationWindow } from './journey/ConversationWindow';
 import { desktopScene, useJourneyPose } from './journey/useJourneyPose';
-import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
+import { PublicAstridIntro, type MinkPose } from './PublicAstridIntro';
 import { usePublicAstridLayoutGlide } from './usePublicAstridLayoutGlide';
 import { usePublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
 import { VISION_PATH } from './publicAstridLinks';
-import { useInPageLink } from './useInPageLink';
 import { usePublicAstridEnvironment, type PublicAstridEnvironment, type PublicAstridLifecycle } from './publicAstridLifecycle';
 import { readPublicAstridExperience, usePublicAstridNavigation, writePublicAstridExperience } from './publicAstridNavigation';
 import {
@@ -45,12 +40,7 @@ import {
 } from './PublicAstridSky.tsx';
 import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
-import { preloadPublicVisionContent, usePublishedVersion } from './publicVisionContent';
-
-const AUDIENCE_CHOICES = [
-  { audience: 'app', label: 'App' },
-  { audience: 'agent', label: 'Agent' },
-] as const;
+import { preloadPublicVisionContent } from './publicVisionContent';
 
 const EDITOR_RELOAD_PENDING_KEY = 'astrid-public-editor-reload-pending';
 /** Bound the wait for the inspector and timeline. The film can decode independently. */
@@ -217,7 +207,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   }, [skySession, visualActive]);
   // Easter egg: clicking the mink turns her to face you, then she moves the sky through a whole day by
   // telekinesis (glowing eyes, psychic rings, a slight levitation) before turning back.
-  const [minkPose, setMinkPose] = useState<'profile' | 'facing' | 'focus'>('profile');
+  const [minkPose, setMinkPose] = useState<MinkPose>('profile');
   const minkTimers = useRef<number[]>([]);
   const minkReplayOwnedRef = useRef(false);
   const replayOperation = useSyncExternalStore(
@@ -254,7 +244,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       window.setTimeout(() => setMinkPose('facing'), PUBLIC_ASTRID_SKY_REPLAY_MS - PUBLIC_ASTRID_SKY_REPLAY_SETTLE_MS),
     );
   }, [visualActive, minkPose, prefersReducedMotion, sky.enabled, skySession, endSkyReplay]);
-  const minkSrc = { profile: '/astrid-mink-provisional.webp', facing: '/astrid-mink-front.png', focus: '/astrid-mink-focus.png' }[minkPose];
   const [routeAnnouncementGeneration, setRouteAnnouncementGeneration] = useState(0);
   const stateRef = useRef(state);
   const motionClockRef = useRef<PublicAstridMotionClock>(null);
@@ -264,11 +253,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const finaleCopyRef = useRef<HTMLDivElement>(null);
   const journeyReady = isPublicAstridReadinessUsable(readiness);
   const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
-  const visionLink = useInPageLink(onOpenVision);
-  const version = usePublishedVersion();
-  const discoverLink = useInPageLink(
-    visualActive ? (keyboard) => journey.goToChapter(GENERATE, keyboard) : undefined,
-  );
   const atHero = journey.section === 1;
   const atFinale = journey.section === 5;
   useEffect(() => {
@@ -762,7 +746,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     <MinkCircle reducedMotion={prefersReducedMotion} size={44} />
   ), [waitingForFilm, delayedFilm, prefersReducedMotion]);
   const openingFrame = atHero ? <PublicAstridEditorFrame appView={appView} filmLoader={filmLoader} /> : null;
-  const openVerifiedResult = useCallback(() => {
+  const switchAudience = useCallback((audience: ExperienceState['audience']) => updateState({ audience }), [updateState]);
+  const returnToApp = useCallback(() => {
     updateState({ audience: 'app' });
   }, [updateState]);
 
@@ -816,71 +801,20 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         {routeStatusMessage}
       </div>
       <JourneyContext.Provider value={journey}>
-      <ConversationWindow minimizeHero={agentView ? () => updateState({ audience: 'app' }) : undefined}>
+      <ConversationWindow minimizeHero={agentView ? returnToApp : undefined}>
       <div className="j-rooms">
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
-        <div className="j-intro">
-          <div className="astrid-hero-copy" ref={heroCopyRef}>
-            <div className="astrid-brand">
-              <button
-                type="button"
-                className="astrid-brand-mink-button"
-                aria-label="Watch a day go by"
-                data-pose={minkPose}
-                onClick={playSkyDay}
-              >
-                {minkPose === 'focus' && <span className="astrid-brand-mink-psychic" aria-hidden="true" />}
-                <span className="astrid-brand-mink-frame">
-                  <img className="astrid-brand-mink" src={minkSrc} alt="" />
-                  {minkPose === 'profile' && <img className="astrid-brand-mink astrid-brand-mink-glint" src="/astrid-mink-glint.png" alt="" />}
-                </span>
-              </button>
-              <span className="astrid-brand-name">Astrid</span>
-              <span className="astrid-visually-hidden">Version {version}</span>
-              <span className="astrid-beta-anchor">
-                <a className="astrid-beta" href={VISION_PATH} aria-label="Vision"
-                  onFocus={preloadPublicVisionContent} onPointerEnter={preloadPublicVisionContent} {...visionLink}>
-                  <span className="astrid-beta-tag" aria-hidden="true">{version}</span>
-                  <span className="astrid-beta-link">
-                    <span className="astrid-beta-link-text">Vision</span>
-                    <ArrowUpRight size={10} strokeWidth={2.2} aria-hidden="true" />
-                  </span>
-                </a>
-              </span>
-            </div>
-            <div className="j-sheet">
-              <nav className="astrid-audience-switch" aria-label="Explore Astrid">
-                {AUDIENCE_CHOICES.map(({ audience, label }) => (
-                  <button
-                    key={audience}
-                    type="button"
-                    data-audience={audience}
-                    aria-label={label}
-                    aria-pressed={state.audience === audience}
-                    onClick={() => updateState({ audience })}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
-              <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
-              <div className="astrid-hero-detail">
-                <HeroSubtitle audience={state.audience} phone={environment.phone} reducedMotion={prefersReducedMotion} onSwitch={(audience) => updateState({ audience })} />
-                <div className="astrid-hero-actions">
-                  {/* Opening a background tab should resume the editor without replaying the button entrance. */}
-                  <PublicAstridHeroCta active={lifecycle === 'active'} />
-                  <a className="j-discover" href={'#' + chapterIds[0]} {...discoverLink}>
-                    Scroll to explore <PixelDownIcon />
-                  </a>
-                </div>
-              </div>
-            </div>
-            <div className="astrid-hero-note">
-              <PublicAstridSocialLinks />
-            </div>
-          </div>
-        </div>
+        <PublicAstridIntro
+          heroCopyRef={heroCopyRef}
+          minkPose={minkPose}
+          playSkyDay={playSkyDay}
+          currentAudience={state.audience}
+          onSwitch={switchAudience}
+          active={lifecycle === 'active'}
+          onOpenVision={onOpenVision}
+          environment={environment}
+        />
         <section className="astrid-showcase" aria-label={atHero ? (appView ? 'App' : 'Agent') : undefined}>
           <div
             className="astrid-editor-stage"
@@ -949,6 +883,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 <Suspense fallback={openingFrame}>
                   <LazyPublicAstridMountedEditor
                     audience={state.audience}
+                    compactInspector={environment.phone}
                     timelineRowHeight={timelineRowHeight}
                     filmLoader={filmLoader}
                     attempt={editorAttempt}
@@ -961,7 +896,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                     onConversationReady={onConversationReady}
                     onInspectorReady={onEditorInspectorReady}
                     onTimelineReady={onEditorTimelineReady}
-                    onOpenVerifiedResult={openVerifiedResult}
+                    onOpenVerifiedResult={returnToApp}
                     preloadConversation={editorRevealed}
                     conversationActive={visualActive && atHero && agentView && editorRevealed}
                   />

@@ -218,7 +218,7 @@ describe('PublicAstridShell route announcements', () => {
       'ComfyUI', 'Wan2GP', 'HyperFrames', 'AI Toolkit',
     ]);
     const card = within(tools.closest('article')!);
-    expect(card.getByRole('link')).toHaveAccessibleName('Open-source tools, go to Generate anywhere');
+    expect(card.getByRole('link')).toHaveAccessibleName('Open-source tools, go to Use open models');
     expect(card.getByRole('link')).toHaveAttribute('href', '#generate');
   });
 

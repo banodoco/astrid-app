@@ -4779,7 +4779,7 @@ test('all three chapter labels share the arrow baseline on a narrow phone', asyn
     await expect(site).toHaveAttribute('data-journey', String(chapter));
     await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 10_000 });
     const label = site.locator('.j-page-index > span').nth(chapter - 2);
-    await expect(label).toHaveText(['Generate anywhere', 'Create together', 'Make it yours'][chapter - 2]);
+    await expect(label).toHaveText(['Use open models', 'Create with agents', 'Customize everything'][chapter - 2]);
     await expect(site.locator('.j-page-links img')).toHaveCount(0);
     const offset = await label.evaluate((node) => {
       const center = (el: Element) => {

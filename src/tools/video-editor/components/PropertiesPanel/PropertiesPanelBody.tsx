@@ -44,6 +44,7 @@ export interface PropertiesPanelBodyProps extends PropertiesPanelProps {
   EffectCreator?: ComponentType<EffectCreatorPanelProps>;
   extensionManager?: ReactNode;
   processDashboard?: ReactNode;
+  compactReadOnly?: boolean;
   ClipInspector?: ComponentType<ClipPanelBodyProps>;
   BulkInspector?: ComponentType<BulkClipPanelProps & {effectResources: VideoEditorEffectCatalog}>;
 }
@@ -54,6 +55,7 @@ function PropertiesPanelComponent({
   VariantPicker,
   EffectCreator,
   extensionManager,
+  compactReadOnly,
   ClipInspector = ClipPanelBody,
   BulkInspector = BulkClipPanelBody,
 }: PropertiesPanelBodyProps) {
@@ -392,6 +394,7 @@ function PropertiesPanelComponent({
           />
         ) : (
           <ClipInspector
+            compactReadOnly={compactReadOnly}
             readOnly={readOnly}
             effectResources={effectResources}
             VariantPicker={VariantPicker}

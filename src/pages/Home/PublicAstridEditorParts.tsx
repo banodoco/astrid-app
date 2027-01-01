@@ -202,7 +202,8 @@ export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
   return null;
 }
 
-export const PublicAstridInspector = memo(function PublicAstridInspector({active, onReady, panel}: {
+export const PublicAstridInspector = memo(function PublicAstridInspector({active, onReady, panel, compact}: {
+  compact?: boolean;
   active: boolean;
   onReady: () => void;
   panel?: typeof PropertiesPanelBody;
@@ -220,7 +221,7 @@ export const PublicAstridInspector = memo(function PublicAstridInspector({active
     )}>
       <InspectorChunkBoundary active={active} onReady={onReady}>
         <div className="astrid-inspector-panel-frame" data-astrid-inspector-ready="true">
-          <Panel hostObservations={hostObservations} effectResources={effectResources} />
+          <Panel hostObservations={hostObservations} effectResources={effectResources} compactReadOnly={compact} />
         </div>
       </InspectorChunkBoundary>
     </Suspense>

@@ -49,6 +49,7 @@ export interface PublicAstridMountedEditorProps {
   initialTimelineData?: TimelineData;
   openingVideo?: PreviewVideoRequest;
   inspectorPanel?: typeof PropertiesPanelBody;
+  compactInspector?: boolean;
   conversationPanel?: typeof PublicAstridScriptedConversation;
   audience: 'app' | 'agent';
   timelineRowHeight?: number;
@@ -147,6 +148,7 @@ export const PublicAstridMountedEditor = memo(function PublicAstridMountedEditor
 function EditorSurfaces({
   session,
   inspectorPanel,
+  compactInspector,
   conversationPanel,
   audience,
   timelineRowHeight = 52,
@@ -224,7 +226,7 @@ function EditorSurfaces({
           aria-label="Inspector"
           aria-hidden={!appView}
         >
-          <PublicAstridInspector active={active} onReady={markInspectorReady} panel={inspectorPanel} />
+          <PublicAstridInspector active={active} onReady={markInspectorReady} panel={inspectorPanel} compact={compactInspector} />
           <PaneSkeleton />
         </aside>
         <section

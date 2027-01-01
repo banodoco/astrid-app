@@ -48,7 +48,11 @@ describe('browser entry classification', () => {
     expect(preview).toContain('transportOutlet={transportOutlet}');
     expect(preview).toContain('previewRef={previewRef}');
     expect(preview).toContain('playerContainerRef={playerContainerRef}');
-    expect(mountedEditor).toContain('<PublicAstridInspector active={active} onReady={markInspectorReady} panel={inspectorPanel} />');
+    const inspector = mountedEditor.match(/<PublicAstridInspector\b[\s\S]*?\/>/)?.[0];
+    expect(inspector).toContain('active={active}');
+    expect(inspector).toContain('onReady={markInspectorReady}');
+    expect(inspector).toContain('panel={inspectorPanel}');
+    expect(inspector).toContain('compact={compactInspector}');
     const timeline = mountedEditor.match(/<PublicAstridTimeline\b[\s\S]*?\/>/)?.[0];
     expect(timeline).toContain('active={active}');
     expect(timeline).toContain('onReady={markTimelineReady}');

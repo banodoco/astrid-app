@@ -25,7 +25,7 @@ import './JourneyDeck.css';
 
 export { JourneyStage } from './JourneyStage';
 
-const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
+const stops = ['Introduction', ...chapters.map(({ tag }) => tag), 'The vision'];
 
 function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void }) {
   const page = d.section === 5 ? 4 : d.section;

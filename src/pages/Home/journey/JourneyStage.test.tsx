@@ -51,6 +51,10 @@ describe('changing illustrations', () => {
 
   it('keeps the complete chapter names and the focused link as the page number rolls', () => {
     const view = render(<JourneyStory director={frame(GENERATE)} />);
+    expect(view.getByRole('link', { name: 'Previous chapter · Introduction' })).toHaveAttribute(
+      'href',
+      '#tour-start',
+    );
     const next = view.getByRole('link', {
       name: 'Next chapter · Create with agents',
     });

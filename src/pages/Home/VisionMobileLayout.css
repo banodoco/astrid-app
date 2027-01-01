@@ -243,13 +243,15 @@
   opacity: 1; background-color: rgba(22, 20, 18, .58);
   animation: none; transition: none;
 }
-/* The old 1 - (1 - t)^3 reveal with time linear along the x axis.
-   The implicit end frame picks up each control's own enabled/focus opacity. */
+/* Use the 1 - (1 - t)^3 curve only when the surface changes opacity.
+   Turning motion back on must not restart a settled dialog's reveal. */
 @media (prefers-reduced-motion: no-preference) {
   .astrid-vision-details[data-ready="true"] > :is(.astrid-vision-details-shell, .astrid-vision-details-navigation) {
-    animation: astrid-vision-surface-in 120ms cubic-bezier(.333333, 1, .666667, 1);
+    transition: opacity 120ms cubic-bezier(.333333, 1, .666667, 1);
   }
-  @keyframes astrid-vision-surface-in { from { opacity: 0; } }
+  .astrid-vision-details[data-ready="true"] > .astrid-vision-details-navigation:is(:hover, :focus-visible) {
+    transition: none;
+  }
 }
 
 /* The marks have different internal SVG whitespace. Offset the art, not the

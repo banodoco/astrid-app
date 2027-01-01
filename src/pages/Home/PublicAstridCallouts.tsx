@@ -556,6 +556,7 @@ export const PublicAstridCallouts = memo(function PublicAstridCallouts({ stageRe
     function draw(time?: number) {
       if (!alive) return;
       frame = 0;
+      if (targetsDirty) observeGeometry();
       const move = moveRef.current;
       const elapsed = move ? performance.now() - move.started : Infinity;
       if (move?.lowerLabel) {
@@ -1144,25 +1145,30 @@ export const PublicAstridCallouts = memo(function PublicAstridCallouts({ stageRe
       }
       if (move?.lowerLabel || trackedChanged || !settled || moving || waitingForLayout || connectorRetracting || connectorAnimating || introDrawing) schedule();
     }
+    // Lazy surfaces can change several times in one frame. Recheck their
+    // targets once, just before drawing, without disconnecting stable boxes.
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
-    const observeGeometry = () => {
-      if (!alive) return;
-      resizeObserver?.disconnect();
-      resizeObserver?.observe(stageElement);
-      stageElement.querySelectorAll('.astrid-editor-surfaces, .astrid-surface, .astrid-callout').forEach((element) => resizeObserver?.observe(element));
-      // Content can resize inside a fixed-size chat panel after the move has ended.
-      // Mutation observation handles arrival; target resize observation handles later layout.
-      for (const callout of callouts) {
-        const selectors = new Set([callout.target, callout.phoneTarget].filter((selector): selector is string => Boolean(selector)));
-        for (const selector of selectors) {
-          stageElement.querySelectorAll(selector).forEach((element) => resizeObserver?.observe(element));
-        }
-      }
+    const selectors = new Set(['.astrid-editor-surfaces', '.astrid-surface', '.astrid-callout']);
+    for (const { target, phoneTarget } of callouts) {
+      if (target) selectors.add(target);
+      if (phoneTarget) selectors.add(phoneTarget);
+    }
+    const selector = [...selectors].join(', ');
+    let observed = new Set<Element>();
+    let targetsDirty = true;
+    function observeGeometry() {
+      targetsDirty = false;
+      if (!resizeObserver) return;
+      const next = new Set<Element>(stageElement.querySelectorAll(selector));
+      next.add(stageElement);
+      for (const element of observed) if (!next.has(element)) resizeObserver.unobserve(element);
+      for (const element of next) if (!observed.has(element)) resizeObserver.observe(element);
+      observed = next;
+    }
+    const mutationObserver = new MutationObserver(() => {
+      targetsDirty = true;
       schedule();
-    };
-      // The lazy editor and conversation arrive after the callouts. Observe structure, never the
-    // inline styles / SVG attributes written by draw(), so this cannot restart its own work.
-    const mutationObserver = new MutationObserver(observeGeometry);
+    });
     mutationObserver.observe(stageElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden', 'data-state', 'data-revealed', 'data-audience'] });
     // Paint the retracted transition state synchronously before the browser can
     // expose the newly committed audience surface/card arrangement.
@@ -1179,7 +1185,7 @@ export const PublicAstridCallouts = memo(function PublicAstridCallouts({ stageRe
         schedule();
       });
     }
-    observeGeometry();
+    schedule();
     const onPointerMove = (event: PointerEvent) => {
       if (reducedMotion || phoneQuery.matches || event.pointerType !== 'mouse') return;
       motion.pointer = { x: event.clientX, y: event.clientY, leaving: false };

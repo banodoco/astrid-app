@@ -21,7 +21,7 @@ import { usePublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
 let frames: Map<number, FrameRequestCallback>;
 let sequence: number;
 let events: string[];
-let resizeObservers: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }>;
+let resizeObservers: Array<{ callback: ResizeObserverCallback; targets: Set<Element>; disconnect(): void }>;
 let mutationCallbacks: MutationCallback[];
 let phone: boolean;
 const originalResizeObserver = window.ResizeObserver;
@@ -68,6 +68,7 @@ beforeEach(() => {
     readonly targets = new Set<Element>();
     constructor(readonly callback: ResizeObserverCallback) { resizeObservers.push(this); }
     observe(target: Element) { this.targets.add(target); }
+    unobserve(target: Element) { this.targets.delete(target); }
     disconnect() { this.targets.clear(); }
   }
   class TestMutationObserver {
@@ -682,6 +683,25 @@ describe('bounded stage passes', () => {
     settle();
     view.rerender(<Stage active={false} />);
     expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
+  });
+
+  it('keeps stable target observations across bursts of changes inside the editor', () => {
+    const view = render(<Stage />);
+    settle();
+    const stage = view.getByTestId('stage');
+    const observer = resizeObservers.find(item => item.targets.has(stage))!;
+    const disconnect = vi.spyOn(observer, 'disconnect');
+    const find = vi.spyOn(stage, 'querySelectorAll');
+    const mutation = mutationCallbacks.at(-1)!;
+    act(() => {
+      for (let n = 0; n < 8; n++) mutation([], {} as MutationObserver);
+    });
+    expect(find).not.toHaveBeenCalled();
+    settle();
+    expect(observer.targets.has(stage)).toBe(true);
+    expect(disconnect).not.toHaveBeenCalled();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it('reads all callout/stage boxes before writes and stops after stable scroll/resize bursts', () => {

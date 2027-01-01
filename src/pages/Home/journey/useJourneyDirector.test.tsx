@@ -78,6 +78,33 @@ describe('stacked chapter deck', () => {
     history.replaceState(null, '', '/');
   });
 
+  it('measures safe areas before committing the phone deck and keeps the measured inset', () => {
+    const { root, session } = setupDeck();
+    const page = root.current;
+    page.style.setProperty('--j-browser-inset', '18px');
+    page.style.setProperty('--j-browser-svh', '7.9px');
+    const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(390);
+    const computed = window.getComputedStyle;
+    const readings: boolean[] = [];
+    vi.stubGlobal('getComputedStyle', (element: Element) => {
+      if (element === page) readings.push(page.hasAttribute('data-chapter-deck'));
+      return computed.call(window, element);
+    });
+    try {
+      renderHook(() => useJourneyDirector(root, session, true, true, true));
+      expect(readings).toEqual([false]);
+      expect(page.hasAttribute('data-chapter-deck')).toBe(true);
+      expect(page.dataset.phoneFit).toBe('tall');
+      expect(page.style.getPropertyValue('--j-held-inset')).toBe('18px');
+      expect(page.style.getPropertyValue('--j-held-svh')).toBe('7.9px');
+      page.style.setProperty('--j-browser-inset', '0px');
+      act(() => window.dispatchEvent(new Event('resize')));
+      expect(page.style.getPropertyValue('--j-held-inset')).toBe('18px');
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it('resolves even a long swipe once on release and ignores a physical scroll offset', () => {
     const { root, session, track, playhead, finale } = setupDeck();
     const view = renderHook(() => useJourneyDirector(root, session, true, true, true));

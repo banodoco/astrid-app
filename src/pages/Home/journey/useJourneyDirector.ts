@@ -633,7 +633,6 @@ export function useJourneyDirector(
     function syncVisibleFrame() {
       if (!deck || (viewport && Math.abs(viewport.scale - 1) > 0.01)) return;
       const layoutWidth = document.documentElement.clientWidth;
-      syncPhoneLayout(layoutWidth);
       const visibleWidth = Math.min(viewport?.width || layoutWidth, window.innerWidth);
       const short = Math.min(screen.width, screen.height);
       const long = Math.max(screen.width, screen.height);
@@ -643,6 +642,7 @@ export function useJourneyDirector(
       const width = turned ? Math.min(short, visibleWidth) : visibleWidth;
       const cropped = width >= 720 && width + 1 < layoutWidth;
       const height = cropped && viewport && viewport.height > width ? viewport.height : 0;
+      syncPhoneLayout(layoutWidth);
       fit('--j-visible-width', cropped ? width + 'px' : '');
       fit('--j-visible-height', height ? height + 'px' : '');
     }
@@ -658,8 +658,13 @@ export function useJourneyDirector(
       if (deck === useDeck) return deck;
 
       deck = useDeck;
+      // The phone's safe area and small viewport are independent of the
+      // deck. Read them before changing the grid so its height and the deck
+      // take effect in one layout. Tablets need the new height for rotation.
+      const fitPhone = deck && window.innerWidth <= 640;
+      if (fitPhone) syncVisibleFrame();
       page.toggleAttribute('data-chapter-deck', deck);
-      if (deck) syncVisibleFrame();
+      if (deck && !fitPhone) syncVisibleFrame();
       // Discard any finger still down across a layout change. A new
       // contact always has a single owner and a single release handler.
       stopSwipes?.();

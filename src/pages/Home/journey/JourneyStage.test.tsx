@@ -30,6 +30,7 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     goToChapter: vi.fn(),
     goHome: vi.fn(),
     prepareRequest: vi.fn(),
+    jumpToSection: vi.fn(),
     moveChapter: vi.fn(),
     compareEdit: vi.fn(),
     replay: vi.fn(),

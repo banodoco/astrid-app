@@ -39,7 +39,6 @@ test('tablet wires wind in before cards cross the editor and reconnect on the ne
     timeout: 60_000,
   });
   const cards = site.locator('.astrid-callouts');
-  const toggle = site.locator('.astrid-audience-switch');
   const connected = () => expect.poll(() => cards.evaluate(root =>
     [...root.querySelectorAll<SVGPathElement>('path[data-callout]')].filter(path =>
       path.dataset.connectorTarget === path.dataset.callout &&
@@ -75,16 +74,16 @@ test('tablet wires wind in before cards cross the editor and reconnect on the ne
         });
         trace.observe(root, { subtree: true, attributes: true, attributeFilter: ['d', 'data-connector-target'] });
       }, audience.toLowerCase());
-      await toggle.getByRole('button', { name: audience, exact: true }).tap();
+      await site.getByRole('button', { name: 'Switch to ' + audience, exact: true }).tap();
       await expect(cards).toHaveAttribute('data-audience', audience.toLowerCase());
       await connected();
       expect(await cards.getAttribute('data-retracted'), `${width} × ${height} to ${audience}`).toBe('true');
       expect(await cards.getAttribute('data-wire-error'), `${width} × ${height} to ${audience}`).toBeNull();
     }
     // Interrupt a crossing. No hidden wire should flash back at full length.
-    await toggle.getByRole('button', { name: 'App', exact: true }).tap();
+    await site.getByRole('button', { name: 'Switch to App', exact: true }).tap();
     await expect(cards.locator('g[opacity="0"] > path[data-callout]')).toHaveCount(3);
-    await toggle.getByRole('button', { name: 'Agent', exact: true }).tap();
+    await site.getByRole('button', { name: 'Switch to Agent', exact: true }).tap();
     await expect(cards).toHaveAttribute('data-audience', 'agent');
     await connected();
   }
@@ -99,10 +98,9 @@ test('tablet cards keep their illustrations, explanations and primary panels vis
   });
   await page.evaluate(() => document.fonts.ready);
   const cards = site.locator('.astrid-callouts > article');
-  const toggle = site.locator('.astrid-audience-switch');
 
   for (const audience of ['app', 'agent']) {
-    if (audience === 'agent') await toggle.getByRole('button', { name: 'Agent' }).tap();
+    if (audience === 'agent') await site.getByRole('button', { name: 'Switch to Agent' }).tap();
     await expect(site.locator('.astrid-callouts')).toHaveAttribute('data-audience', audience);
     await expect(cards).toHaveCount(3);
     // Include both Split View and the viewport left when Safari's controls are open.
@@ -166,6 +164,6 @@ test('tablet cards keep their illustrations, explanations and primary panels vis
       expect(await page.evaluate(() => scrollY)).toBe(0);
     }
   }
-  await toggle.getByRole('button', { name: 'App' }).tap();
+  await site.getByRole('button', { name: 'Switch to App' }).tap();
   await expect(site.locator('.astrid-callouts')).toHaveAttribute('data-audience', 'app');
 });

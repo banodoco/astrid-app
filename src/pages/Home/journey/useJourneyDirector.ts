@@ -11,7 +11,6 @@ import {
   entryLine,
   lastStep,
   nextStep,
-  readingPosition,
   runCountdown,
   sectionAt,
   settleDelay,
@@ -176,8 +175,6 @@ export function useJourneyDirector(
     const turn = !reduced && typeof root.current.animate === 'function'
       ? createVisionTurn(root.current, finale)
       : undefined;
-    const playhead = root.current.querySelector<HTMLElement>('.j-page-rule i');
-    let lastRead: number | undefined;
     let lookingUp = finale.hasAttribute('data-peak');
     let dirty = false;
     let resizing = false;
@@ -234,7 +231,6 @@ export function useJourneyDirector(
       const elapsed = lastFrame === undefined ? Infinity : Math.max(8, Math.min(32, timestamp - lastFrame));
       lastFrame = timestamp;
       if (!landing && !tops.length && current.current === 1 && !location.hash && !window.scrollY) {
-        lastRead = 0;
         return;
       }
       const resized = tops.length > 0 && viewportChanged();
@@ -380,23 +376,6 @@ export function useJourneyDirector(
       const lastStop = box ? y + box.top + Math.min(0, box.height - height) : tops[3];
       const t = Math.max(0, Math.min(1, y / Math.max(1, lastStop)));
       const sky = reduced ? Number(next === 5) : t * t * (3 - 2 * t);
-      if (phone && playhead) {
-        const mark = snap && directed && !directed.smooth ? destinationTop(directed) : y;
-        const read = readingPosition(tops, mark, height, heroOverflow);
-        if (read !== lastRead) {
-          // A link travels to its mark. A moving finger owns the very
-          // next pixel, even while a previous link is still travelling.
-          const jump =
-            !reduced &&
-            !resized &&
-            lastRead !== undefined &&
-            Math.abs(read - lastRead) > 1 &&
-            (Math.abs(mark) < 1 || tops.some((top) => Math.abs(top - mark) < 1));
-          playhead.toggleAttribute('data-jump', jump);
-          playhead.style.setProperty('--read', read + '%');
-          lastRead = read;
-        }
-      }
 
       // Use the live bottom for the mink. Firefox and WebKit can anchor
       // the page to new copy heights one frame before ResizeObserver.
@@ -406,7 +385,7 @@ export function useJourneyDirector(
       setPeak(atPeak);
       // When a flick travels a screen in under 240ms, don't start prints,
       // cuts and messages in each chapter it crosses. Leave room for one
-      // missed scroll event. The column, wordmark, sky and progress line
+      // missed scroll event. The column, wordmark and sky
       // still follow every pixel, and a phone snap lands immediately.
       const crossing = next !== current.current && next !== 1 && next !== 5;
       const atStop = crossing && Math.abs(y - tops[next - 2]) < 1;
@@ -541,12 +520,6 @@ export function useJourneyDirector(
       finale.inert = next !== 5;
       setPeak(next === 5);
       const progress = (next - 1) / chapterIds.length;
-      const read = progress * 100;
-      if (playhead && lastRead !== read) {
-        playhead.toggleAttribute('data-jump', !reduced && lastRead !== undefined);
-        playhead.style.setProperty('--read', read + '%');
-        lastRead = read;
-      }
       const sky = reduced ? Number(next === 5) : progress * progress * (3 - 2 * progress);
       enterChapter(next, sky, true, jump, immediate);
       if (next === 1 && next !== from && track) track.scrollTop = 0;
@@ -675,7 +648,6 @@ export function useJourneyDirector(
         page.removeAttribute('data-brand-pinned');
         updateBrandMask();
         deckHash = location.hash;
-        lastRead = undefined;
         showDeck(pending?.section ?? current.current, pending);
       } else {
         finale.inert = false;
@@ -1360,6 +1332,9 @@ export function useJourneyDirector(
       focusChapter,
       goToChapter(chapter: Chapter, keyboard = false) {
         chapterMove.current?.(chapter, { card: { chapter, keyboard } });
+      },
+      jumpToSection(destination: Section) {
+        if (destination !== section) chapterMove.current?.(destination, { pressed: section });
       },
       moveChapter(direction: -1 | 1, pressed: Section = current.current) {
         stepChapter(pressed, direction);

@@ -53,14 +53,11 @@ describe('stacked chapter deck', () => {
     const { root, session } = setupDirector(true);
     const track = document.createElement('div');
     track.className = 'j-track';
-    const playhead = document.createElement('div');
-    playhead.className = 'j-page-rule';
-    playhead.append(document.createElement('i'));
     const finale = root.current.querySelector<HTMLElement>('#vision')!;
     finale.className = 'j-finale';
-    track.append(playhead, ...Array.from(root.current.children).slice(0, -1));
+    track.append(...Array.from(root.current.children).slice(0, -1));
     root.current.prepend(track);
-    return { root, session, track, playhead: playhead.firstElementChild as HTMLElement, finale };
+    return { root, session, track, finale };
   }
 
   beforeEach(() => {
@@ -78,8 +75,25 @@ describe('stacked chapter deck', () => {
     history.replaceState(null, '', '/');
   });
 
+  it('jumps directly between stops without adding history for the selected chapter', () => {
+    const { root, session } = setupDeck();
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    act(() => view.result.current.jumpToSection(EXTEND));
+    expect(location.hash).toBe('#extend');
+    expect(view.result.current.section).toBe(EXTEND);
+    expect(history.state.astridJourneyFrom).toBe('#tour-start');
+    const entries = history.length;
+    act(() => view.result.current.jumpToSection(EXTEND));
+    expect(history.length).toBe(entries);
+    act(() => view.result.current.jumpToSection(5));
+    expect(view.result.current.section).toBe(5);
+    act(() => view.result.current.jumpToSection(1));
+    expect(location.hash).toBe('#tour-start');
+    expect(history.state.astridJourneyFrom).toBe('#vision');
+  });
+
   it('resolves even a long swipe once on release and ignores a physical scroll offset', () => {
-    const { root, session, track, playhead, finale } = setupDeck();
+    const { root, session, track, finale } = setupDeck();
     const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
     const touch = (type: string, y: number) => {
       const finger = { identifier: 1, clientX: 120, clientY: y };
@@ -97,11 +111,9 @@ describe('stacked chapter deck', () => {
     });
     expect(view.result.current.section).toBe(1);
     expect(location.hash).toBe('');
-    expect(playhead.style.getPropertyValue('--read')).toBe('0%');
     act(() => touch('touchend', 60));
     expect(view.result.current.section).toBe(GENERATE);
     expect(location.hash).toBe('#generate');
-    expect(playhead.style.getPropertyValue('--read')).toBe('25%');
 
     act(() => {
       view.result.current.moveChapter(1, 1);
@@ -1387,39 +1399,22 @@ describe('chapter playback time', () => {
     }
   });
 
-  it('tracks a finger in both directions through the chapter margin and eases only anchor jumps', () => {
+  it('keeps the active mark with its chapter through small reversals at the margin', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 1000);
     vi.stubGlobal('scrollY', 0);
     const { root, session } = setupDirector(true);
-    const bar = document.createElement('div');
-    bar.className = 'j-page-rule';
-    const pointer = document.createElement('i');
-    bar.appendChild(pointer);
-    root.current.appendChild(bar);
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     const scroll = (y: number) => {
       vi.stubGlobal('scrollY', y);
       window.dispatchEvent(new Event('scroll'));
       advance(32);
-      return [
-        view.result.current.section,
-        pointer.style.getPropertyValue('--read'),
-        pointer.hasAttribute('data-jump'),
-      ];
+      return view.result.current.section;
     };
     advance(32);
-    expect(scroll(200)).toEqual([2, '25%', true]);
-    expect(scroll(0)).toEqual([1, '0%', true]);
-    expect(scroll(80)).toEqual([1, '10%', false]);
-    expect(scroll(100)).toEqual([2, '12.5%', false]);
-    expect(scroll(1140)).toEqual([2, '48.5%', false]);
-    expect(scroll(1160)).toEqual([3, '49%', false]);
-    expect(scroll(1140)).toEqual([3, '48.5%', false]);
-    expect(scroll(200)).toEqual([2, '25%', true]);
-    expect(scroll(220)).toEqual([2, '25.5%', false]);
-    expect(scroll(1200)).toEqual([3, '50%', true]);
-    expect(scroll(1200)).toEqual([3, '50%', true]);
+    expect([200, 0, 80, 100, 1140, 1160, 1140, 200, 220, 1200, 1200].map(scroll)).toEqual([
+      2, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3,
+    ]);
     view.unmount();
   });
 

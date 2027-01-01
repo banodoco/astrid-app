@@ -25,7 +25,7 @@ function PublicAstridScriptedConversation(props: ComponentProps<typeof EditorOpe
         <JourneyMessenger waiting={false} d={{
           section: 1, step: 0, active: true, paused: false, reduced: true, playing: false, settled: true,
           take: 0, sends: 0, reading: false, goHome: vi.fn(), focusChapter: vi.fn(), goToChapter: vi.fn(),
-          select: vi.fn(), moveChapter: vi.fn(), prepareRequest: vi.fn(), compareEdit: vi.fn(), pause: vi.fn(), replay: vi.fn(),
+          jumpToSection: vi.fn(), select: vi.fn(), moveChapter: vi.fn(), prepareRequest: vi.fn(), compareEdit: vi.fn(), pause: vi.fn(), replay: vi.fn(),
         }} />
       </ConversationWindow>
     </main>

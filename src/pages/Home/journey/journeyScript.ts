@@ -23,6 +23,9 @@ export const chapters = [
     description: 'You can adapt every layer of Astrid as you work, from runtime to preview.',
   },
 ];
+
+export const chapterNames = ['Introduction', ...chapters.map(({ tag }) => tag), 'The vision'];
+
 // The demo climbs from the local runtime to the picture on screen.
 // This is also the message order, including the opening Agent suggestion.
 export const layers = [

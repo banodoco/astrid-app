@@ -1,7 +1,7 @@
 import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import { describe, expect, it } from 'vitest';
 import { addMessage, delivery } from './journeyMessages';
-import { nextStep, readingPosition, sectionAt, settleDelay, poseDuration } from './journeyMotion';
+import { nextStep, sectionAt, settleDelay, poseDuration } from './journeyMotion';
 
 describe('chapter choreography', () => {
   const tops = [1000, 2450, 3900, 5350];
@@ -9,21 +9,12 @@ describe('chapter choreography', () => {
     expect(sectionAt([427, 427, 427, 427], 427, 760, false, 1)).toBe(1);
     expect(sectionAt([0, 0, 0, 0], 0, 844, true, 4)).toBe(4);
   });
-  it('tracks the opening and all three examples and stops when the whole sheet lifts', () => {
+  it('tracks the opening, all three examples and Vision at their stops', () => {
     const anchors = [220, 1120, 2020, 3820];
-    const sample = (y: number) => readingPosition(anchors, y, 1000);
-    expect(sample(-20)).toBe(0);
-    expect(sample(0)).toBe(0);
-    expect(sample(110)).toBe(12.5);
-    expect(sample(220)).toBe(25);
-    expect(readingPosition(anchors, 75, 1000, 100)).toBe(0);
-    expect(readingPosition(anchors, 160, 1000, 100)).toBe(12.5);
-    expect(sample(670)).toBe(37.5);
-    expect(sample(1120)).toBe(50);
-    expect(sample(2020)).toBe(75);
-    expect(sample(2420)).toBe(87.5);
-    expect(sample(2820)).toBe(100);
-    expect(sample(3820)).toBe(100);
+    const sample = (y: number) => sectionAt(anchors, y, 1000, true, 1, 100);
+    expect([-20, 0, 75, 110, 160].map(sample)).toEqual([1, 1, 1, 1, 1]);
+    expect(anchors.map(sample)).toEqual([GENERATE, EDIT, EXTEND, 5]);
+    expect(sample(2820)).toEqual(EXTEND);
   });
   it('resolves a flick without running through intermediate poses', () => {
     expect(sectionAt(tops, 5400, 1000, false, 1)).toBe(5);

@@ -18,14 +18,19 @@ test.describe('tablet touch layout', () => {
     for (const audience of ['app', 'agent']) {
       if (audience === 'agent') await site.locator('.astrid-audience-phrase').tap();
       await expect(site).toHaveAttribute('data-audience', audience);
-      for (const [width, height] of [[500, 380], [540, 960], [850, 628], [1180, 718], [820, 1078]]) {
+      for (const [width, height] of [
+        [500, 380], [540, 960], [850, 628], [900, 800], [1024, 812], [1180, 718], [820, 1078],
+      ]) {
         await page.setViewportSize({ width, height });
         await expect.poll(() => site.evaluate(root => {
           const text = root.querySelector('.j-sheet .astrid-hero-subtitle')!;
           const copy = text.getBoundingClientRect();
           const action = root.querySelector('.j-sheet .astrid-button')!.getBoundingClientRect();
-          const line = parseFloat(getComputedStyle(text).lineHeight);
-          return Math.abs(copy.height - 2 * line) < 1 && text.scrollWidth <= text.clientWidth &&
+          const style = getComputedStyle(text);
+          const line = parseFloat(style.lineHeight);
+          const fullWidth = innerWidth >= 1024 && innerWidth > innerHeight;
+          return (!fullWidth || parseFloat(style.fontSize) >= 19) &&
+            Math.abs(copy.height - 2 * line) < 1 && text.scrollWidth <= text.clientWidth &&
             action.top - copy.bottom >= (innerHeight < 540 ? 8 : 12);
         }), { message: audience + ' ' + width + '×' + height }).toBe(true);
       }
@@ -41,18 +46,19 @@ test.describe('tablet touch layout', () => {
       timeout: 60_000,
     });
     const next = site.locator('.j-page-links a:last-child');
-    const toggle = site.locator('.astrid-audience-switch');
+    const chapters = site.getByRole('button', { name: /^Chapters,/ });
     for (const [short, long] of tablets) {
       // Model the available height with browser controls open in both orientations.
       for (const [width, height] of [[short, long - 102], [long, short - 102]]) {
         await page.setViewportSize({ width, height });
-        await expect(toggle).toBeInViewport({ ratio: 1 });
+        await expect(site.locator('.astrid-audience-switch')).toBeHidden();
+        await expect(chapters).toBeInViewport({ ratio: 1 });
         await expect(next).toBeInViewport({ ratio: 1 });
         await expect(site.locator('.j-discover')).toBeHidden();
         const fits = await site.evaluate((root) => {
           const box = (s: string) => root.querySelector(s)!.getBoundingClientRect();
           const edge = box('.j-page-rule').top;
-          const controls = [box('.astrid-hero-actions'), box('.astrid-audience-switch'), box('.j-page-links a:last-child')];
+          const controls = [box('.astrid-hero-actions'), box('.j-chapter-trigger'), box('.j-page-links a:last-child')];
           return document.documentElement.scrollWidth <= innerWidth &&
             box('.astrid-editor-stage').bottom < edge &&
             controls.every((r, i) => r.top >= edge && r.bottom <= innerHeight && controls.slice(i + 1).every(
@@ -62,7 +68,7 @@ test.describe('tablet touch layout', () => {
         expect(fits, width + '×' + height).toBe(true);
       }
     }
-    await toggle.getByRole('button', { name: 'Agent' }).tap();
+    await site.getByRole('button', { name: 'Switch to Agent' }).tap();
     await expect(site).toHaveAttribute('data-audience', 'agent');
     // Measure the expanded conversation after it leaves the corner launcher.
     await expect.poll(() => site.evaluate((root) => {
@@ -75,17 +81,29 @@ test.describe('tablet touch layout', () => {
     for (const [i, id] of ['generate', 'edit', 'extend'].entries()) {
       await next.tap();
       await expect(site).toHaveAttribute('data-journey', String(i + 2));
-      await page.setViewportSize(i % 2 ? { width: 1133, height: 642 } : { width: 820, height: 1180 });
-      await expect(site.locator('#' + id + '-title')).toBeInViewport({ ratio: 0.99 });
-      await expect(next).toBeInViewport({ ratio: 1 });
-      await expect.poll(() => site.evaluate((root, chapter) => {
-        const box = (s: string) => root.querySelector(s)!.getBoundingClientRect();
-        const title = box('#' + chapter + ' h2');
-        const copy = box('#' + chapter + ' .j-deck');
-        const above = Math.min(title.top, copy.top) - box('.j-page-rule').bottom;
-        const below = box('.j-page-links a:last-child .j-arrow-face').top - Math.max(title.bottom, copy.bottom);
-        return Math.min(above, below) >= 12 && Math.abs(above - below) < 4;
-      }, id)).toBe(true);
+      for (const [width, height] of [[820, 1180], [1133, 642], [1024, 728]]) {
+        await page.setViewportSize({ width, height });
+        await expect(site.locator('#' + id + '-title')).toBeInViewport({ ratio: 0.99 });
+        await expect(next).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => site.evaluate((root, chapter) => {
+          const box = (s: string) => root.querySelector(s)!.getBoundingClientRect();
+          const title = box('#' + chapter + ' h2');
+          const copy = box('#' + chapter + ' .j-deck');
+          if (innerWidth > innerHeight) {
+            const deck = root.querySelector('#' + chapter + ' .j-deck')!;
+            const style = getComputedStyle(deck);
+            const mark = box('.j-chapter-marks');
+            const range = new Range();
+            range.selectNodeContents(deck);
+            const lines = [...range.getClientRects()].filter(line => line.width > 0);
+            if (parseFloat(style.fontSize) < 19 || lines.length !== 2 ||
+                lines.some(line => line.right > mark.left - 12)) return false;
+          }
+          const above = Math.min(title.top, copy.top) - box('.j-page-rule').bottom;
+          const below = box('.j-page-links a:last-child .j-arrow-face').top - Math.max(title.bottom, copy.bottom);
+          return Math.min(above, below) >= 12 && Math.abs(above - below) < 4;
+        }, id)).toBe(true);
+      }
     }
     await next.tap();
     await expect(site.locator('.j-finale-actions')).toBeInViewport({ ratio: 1 });

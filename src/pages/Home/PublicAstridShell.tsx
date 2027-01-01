@@ -1026,6 +1026,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       />
       </div>
       <JourneyFinale
+        onChooseChapter={atFinale && journey.active ? journey.jumpToSection : undefined}
         onOpenVision={onOpenVision}
         onPlayDay={atFinale ? playSkyDay : undefined}
         copyRef={finaleCopyRef}

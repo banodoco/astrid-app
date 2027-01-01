@@ -1,15 +1,26 @@
-/* The example reads down toward the editor, then back out at the mink.
-   Keep the two message edges open toward the picture. */
-@media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
-  /* Use a swipe's natural scroll path where the stage itself moves.
-     On short phones the hero reaches its sticky position before the
-     request lifts out. The final arrow releases the whole stage. */
-  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #extend:target),
-  :root:has(.astrid-public-site[data-journey='4'] .j-finale:target) {
+.j-page-index {
+  display: none;
+}
+
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
+  /* Only the overflow of a tall introduction is free to scroll. A
+     chapter change puts controls at their final hit targets immediately.
+     Carry the remaining motion in the type and the sky. */
+  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #generate:target) {
     scroll-behavior: smooth;
   }
+  /* The outgoing editor remains painted while Vision moves in below it.
+     Only the newly landed chapter takes taps. */
+  [data-journey='5']:not([data-chapter-deck]) .j-story :is(.j-note, .j-page-links a, .j-page-links button) {
+    pointer-events: none;
+  }
   .j-page-rule i[data-jump] {
-    transition: transform 360ms cubic-bezier(0.27, 0.12, 0.18, 1);
+    transition: transform var(--j-page-turn);
+  }
+  .j-page-rule i[data-jump]::after {
+    transition:
+      right var(--j-page-turn),
+      scale 160ms var(--j-rise);
   }
   .j-page-rule i::after {
     transform-origin: center 3px;
@@ -19,42 +30,34 @@
     scale: 1 0.8;
     transition-duration: 70ms;
   }
-  .j-page-links a::before {
+  .j-arrow-face {
     transition: scale 160ms var(--j-rise);
   }
-  .j-page-links a svg {
-    transition: translate 160ms var(--j-rise);
-  }
   .j-page-links a:first-of-type {
-    --j-press: -1px;
+    transition: color 180ms var(--j-rise);
   }
-  .j-page-links a:active svg {
-    translate: 0 var(--j-press, 1px);
-    transition-duration: 70ms;
-  }
-  .j-page-links a:active::before {
+  .j-page-links a:active .j-arrow-face {
     scale: 0.95;
     transition-duration: 70ms;
   }
-  .j-story .j-machines,
-  .j-story .j-tabs {
-    animation: j-join 425ms var(--j-rise) 155ms backwards;
-  }
-  .j-story .j-machines[data-cloud='true'] div:last-child > span {
-    animation: j-peek 250ms var(--j-rise) 340ms backwards;
-  }
-  .j-stage .j-edit .j-history {
-    --dock: 0 -24px;
-    --hinge: center top;
-    --shut: inset(0 0 100% round 14px);
-  }
 
-  /* Park the next note below the paper and the previous one above.
-     Both edges then reverse from the current pixel, even in browsers
-     without @starting-style or transitions from display: none. */
   .astrid-public-site[data-journey] {
-    --j-page-turn: 445ms cubic-bezier(0.44, 0, 0.18, 1);
-    --j-ink-shift: translate var(--j-page-turn), clip-path var(--j-page-turn);
+    --j-page-turn: 445ms cubic-bezier(0.37, 0.06, 0.2, 1);
+  }
+  [data-journey='3'] .j-page-index {
+    --j-turn: 2;
+  }
+  :is([data-journey='4'], [data-journey='5']) .j-page-index {
+    --j-turn: 3;
+  }
+  #generate .j-note {
+    --j-place: 1;
+  }
+  #edit .j-note {
+    --j-place: 2;
+  }
+  #extend .j-note {
+    --j-place: 3;
   }
   .astrid-public-site:not([data-reading]) .j-chapter[data-present='false'] > .j-page-range {
     display: block;
@@ -67,107 +70,80 @@
   .j-chapter[data-present='false']:not([data-held]) .j-copy > :not(.j-note) {
     display: none;
   }
-  .j-sheet,
-  .j-story .j-note {
-    translate: 0 0;
-    clip-path: inset(0 -8px);
+  .astrid-public-site:not([data-reading]) .j-chapter .j-copy {
+    overflow: clip;
+  }
+  /* The moving type shares one clip. Once it lands, leave the text in
+     its original grid cell without a transformed layer over the rule. */
+  .astrid-public-site[data-journey]:not([data-reading]) .j-track[data-sheet-moving] :is(.j-sheet, .j-note) {
+    --j-offset: calc((var(--j-place, 0) - var(--j-turn)) * 100%);
+    translate: 0 var(--j-offset);
+    clip-path: inset(calc(-1 * var(--j-offset)) -8px var(--j-offset));
     visibility: visible;
-    transition: var(--j-ink-shift);
   }
-  .j-chapter[data-present='false'] .j-note {
-    visibility: hidden;
-    translate: 0 100%;
-    clip-path: inset(0 -8px 100%);
-    transition: none;
+  /* The links tuck away first. On return let the brand lead the row,
+     without holding the header offscreen through a quick reversal. */
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-note {
+    --pull-brand: 255ms cubic-bezier(0.39, 0, 0.21, 1);
   }
-  .j-chapter[data-present='false']:has(~ [data-present='true']) .j-note,
-  .astrid-public-site[data-journey]:not([data-journey='1']) .j-sheet {
-    translate: 0 -100%;
-    clip-path: inset(100% -8px 0);
+  .astrid-public-site[data-journey='1'][data-journey-from] .astrid-brand {
+    --pull-brand: 360ms cubic-bezier(0.25, 0.56, 0.17, 1) 55ms;
   }
-  /* Only the last page may leave, even on a quick multi-chapter flick. */
-  :is(
-      [data-journey-from='2'] #extend,
-      [data-journey-from='3'] #generate,
-      :is([data-journey-from='4'], [data-journey-from='5']) #edit
-    )[data-present='false']
-    .j-note,
-  .astrid-public-site[data-journey]:not([data-journey='1']) .j-sheet {
-    transition:
-      var(--j-ink-shift),
-      visibility 0s 445ms;
-  }
-  /* The day/night wipe already includes the old and new ink. */
-  :root[data-journey-exposure] .j-story .j-chapter .j-note,
-  [data-reading] .j-story .j-note {
-    transition: none !important;
-  }
-  /* Slide up from behind Next after the opening action clears the corner. */
-  .j-page-links a:first-of-type {
-    transition:
-      translate 300ms var(--j-rise) 150ms,
-      scale 280ms var(--j-rise) 150ms,
-      visibility 0s 150ms;
-  }
-  [data-journey='1'] .j-page-links a:first-of-type {
-    translate: 75% 0;
-    scale: 0.54;
-    transition:
-      translate 180ms ease-in,
-      scale 180ms ease-in,
-      visibility 0s 180ms;
-  }
-  .j-page-links a:last-of-type {
-    z-index: 1;
-  }
-  [data-journey='1'] #extend .j-copy {
+  [data-journey='1'] #generate .j-copy {
     opacity: 1;
     translate: none;
     transition: none;
   }
-}
-@keyframes j-join {
-  from {
-    translate: 0 -10px;
-    clip-path: inset(0 0 100% round 14px);
-  }
-  to {
-    translate: 0 0;
-    clip-path: inset(-10px round 14px);
-  }
-}
 
-/* Capture the paper, its ink and the old pose as a single opaque picture.
-   The new image remains live under the advancing edge. Scope every override
-   to this one transition so audience, Vision and ambient dusk stay separate. */
-:root[data-journey-exposure]
-  :is(.astrid-editor-tilt, .astrid-callouts, .astrid-agent-launcher, [data-astrid-rider]) {
-  view-transition-name: none;
-}
-/* The earlier words are already on the old paper. Suppress the second
-   copy so a moving baseline cannot double up at the travelling edge. */
-:root[data-journey-exposure] .j-chapter[data-present='false'] .j-note {
-  visibility: hidden;
-}
-:root[data-journey-exposure]::view-transition {
-  pointer-events: none;
-}
-:root[data-journey-exposure]::view-transition-group(root),
-:root[data-journey-exposure]::view-transition-old(root),
-:root[data-journey-exposure]::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root[data-journey-exposure]::view-transition-new(root) {
-    animation: j-expose 340ms cubic-bezier(0.35, 0, 0.21, 1) both;
-  }
-}
-@keyframes j-expose {
-  from {
-    clip-path: inset(var(--j-slit) 0 calc(100% - var(--j-slit)) 0);
-  }
-  to {
-    clip-path: inset(0);
+  /* Roll complete labels in equal grid tracks. On iOS a fractional
+     line box can round differently from the distance travelled. Keep
+     each pair of digits, slash and tag on a single text baseline. */
+  @media (height > 350px) {
+    .astrid-public-site:not([data-reading]) {
+      .j-note .j-eyebrow {
+        clip-path: inset(100%);
+      }
+      .j-chapter .j-copy {
+        /* Reserve the last baseline, even as the next title slides in. */
+        clip-path: inset(0 -8px calc(var(--j-base) + var(--j-cap) / 2 + 14px));
+      }
+      .j-page-index {
+        position: absolute;
+        left: calc(var(--j-gutter) + 4px);
+        bottom: calc(var(--j-base) + var(--j-cap) / 2);
+        translate: 0 50%;
+        display: grid;
+        grid-auto-rows: 100%;
+        align-items: center;
+        /* WebKit snaps each grid track to CSS pixels but translates the
+           strip by the fractional line height. One whole-pixel pitch
+           prevents 0.5px of drift per turn at a 375px viewport. */
+        height: 20px;
+        overflow: clip;
+        white-space: pre;
+        font: 400 clamp(11px, 2.9vw, 14px) / 1.5 var(--j-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
+      }
+      .j-page-index > span {
+        display: flex;
+        align-items: center;
+        height: 100%;
+        translate: 0 min(0%, (1 - var(--j-turn, 0)) * 100%);
+      }
+      &[data-journey='1'] .j-page-index {
+        visibility: hidden;
+      }
+      .j-track[data-sheet-moving] .j-page-index {
+        translate: 0 calc(50% + (1 - clamp(0, var(--j-turn), 1)) * var(--j-foot));
+        visibility: visible;
+      }
+      @media (width < 375px) {
+        .j-page-index {
+          font-size: 10px;
+        }
+      }
+    }
   }
 }

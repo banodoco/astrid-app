@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { VisionMarkdown } from './VisionMarkdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
+import { latestPublishedRelease } from './publicVisionHighlights';
 import { VisionRoadmapSigil } from './VisionRoadmapSigil';
 import './VisionRoadmap.css';
 
@@ -11,7 +12,7 @@ type Target =
 type Interaction = 'hover' | 'tap' | 'keyboard';
 type OpenTarget = { target: Target; anchor: HTMLButtonElement; mode: Interaction };
 type OpenRelease = { release: PublicVisionRoadmapRelease; anchor: HTMLButtonElement; mode: Interaction };
-const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+const isPhone = () => window.matchMedia('(max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse)))').matches;
 const canHover = () => !isPhone() && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 
@@ -59,7 +60,7 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
       <ReleaseMark release={release} />
       <span className="astrid-roadmap-release-copy">
         <span>R{release.number} — {release.title}</span>
-        <span className="astrid-roadmap-meta">{release.kind} · {release.state === 'Final' ? 'Final brief' : 'Draft'}</span>
+        <span className="astrid-roadmap-meta">{release.kind} · {release.state === 'Final' ? 'Final brief' : release.state}</span>
       </span>
       <span className="astrid-roadmap-release-chevron" aria-hidden="true">›</span>
     </button>
@@ -93,9 +94,9 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
   if (target.kind === 'release') {
     const release = target.release;
     return <>
-      <p className="astrid-roadmap-meta">Release {release.number} · {release.kind} · {release.state === 'Final' ? 'Final brief' : 'Draft'} · toward {milestone.version}</p>
+      <p className="astrid-roadmap-meta">Release {release.number} · {release.kind} · {release.state === 'Final' ? 'Final brief' : release.state} · toward {milestone.version}</p>
       <h3>{release.title}</h3>
-      <ReactMarkdown>{release.highlightMarkdown}</ReactMarkdown>
+      <VisionMarkdown>{release.highlightMarkdown}</VisionMarkdown>
       <ProjectLinks ids={release.projectIds} projects={projects} title="Included projects" />
       <a className="astrid-roadmap-source" href={release.githubUrl} target="_blank" rel="noreferrer">Read release brief ↗</a>
     </>;
@@ -113,9 +114,9 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
         <ProjectLinks ids={completed} projects={projects} title={`Completed projects (${completed.length})`} />
         <ProjectLinks ids={targets} projects={projects} title={`Targeted projects (${targets.length})`} targeted />
       </div>}
-      <ReactMarkdown>{milestone.aimMarkdown}</ReactMarkdown>
+      <VisionMarkdown>{milestone.aimMarkdown}</VisionMarkdown>
       <h4>How we will prove it</h4>
-      <ReactMarkdown>{milestone.proofMarkdown}</ReactMarkdown>
+      <VisionMarkdown>{milestone.proofMarkdown}</VisionMarkdown>
     </>}
     {milestone.releases.length > 0 && <>
       <h4>{target.kind === 'group' ? 'In release order' : 'Releases toward ' + milestone.version}</h4>
@@ -126,9 +127,49 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
   </>;
 }
 
+// Horizontal scrolling only moves the thumb. Keep it independent of the
+// timeline so dragging it does not rebuild every milestone and its handlers.
+function RoadmapScrollControl({ scroll, visible }: { scroll: RefObject<HTMLDivElement>; visible: boolean }) {
+  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 100 });
+  useEffect(() => {
+    const element = scroll.current;
+    if (!visible || !element) return;
+    const measure = () => {
+      const { scrollWidth, clientWidth, scrollLeft } = element;
+      const max = Math.max(0, Math.round(scrollWidth - clientWidth));
+      const value = clamp(Math.round(scrollLeft), 0, max);
+      const thumb = Math.min(100, 100 * clientWidth / Math.max(1, scrollWidth));
+      setOverflow(previous => previous.max === max && previous.value === value && previous.thumb === thumb
+        ? previous : { max, value, thumb });
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(element);
+    if (element.firstElementChild) observer?.observe(element.firstElementChild);
+    element.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      element.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [scroll, visible]);
+
+  if (!overflow.max) return null;
+  return <div className="astrid-roadmap-scroll-control">
+    <span aria-hidden="true">‹</span>
+    <input type="range" min={0} max={overflow.max} value={overflow.value}
+      aria-label="Scroll roadmap horizontally"
+      style={{ '--scroll-thumb': overflow.thumb + '%' } as CSSProperties}
+      onChange={event => { if (scroll.current) scroll.current.scrollLeft = Number(event.currentTarget.value); }} />
+    <span aria-hidden="true">›</span>
+  </div>;
+}
+
 /** All positions are version intervals, not a calendar or a publication forecast. */
-export function VisionRoadmap({ milestones, projects }: {
+export const VisionRoadmap = memo(function VisionRoadmap({ milestones, projects, visible = true }: {
   milestones: PublicVisionMilestone[]; projects: PublicVisionProject[];
+  visible?: boolean;
 }) {
   const root = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -143,7 +184,7 @@ export function VisionRoadmap({ milestones, projects }: {
   const primaryPlacement = useRef<{ side: 'left' | 'right'; topLimit: number; bottomLimit: number; childWidth: number } | null>(null);
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [secondary, setSecondary] = useState<OpenRelease | null>(null);
-  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 100 });
+  const showingDetails = open !== null;
 
   function cancelClose() {
     window.clearTimeout(closeTimer.current);
@@ -294,31 +335,16 @@ export function VisionRoadmap({ milestones, projects }: {
   }, [secondary]);
 
   useEffect(() => {
-    const element = scroll.current;
-    if (!element) return;
-    const measure = () => {
-      const max = Math.max(0, Math.round(element.scrollWidth - element.clientWidth));
-      setOverflow({ max, value: clamp(Math.round(element.scrollLeft), 0, max),
-        thumb: Math.min(100, 100 * element.clientWidth / Math.max(1, element.scrollWidth)) });
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    observer?.observe(element);
-    if (element.firstElementChild) observer?.observe(element.firstElementChild);
-    element.addEventListener('scroll', measure, { passive: true });
-    window.addEventListener('resize', measure);
-    return () => {
-      observer?.disconnect();
-      element.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
-
-  useEffect(() => {
+    if (!visible) {
+      if (active.current) dismiss();
+      return;
+    }
+    // These global listeners only keep an open card positioned or dismiss
+    // it. Pointer type for the first activation is captured on the section.
+    if (!showingDetails) return;
     const contains = (element: HTMLElement | null | undefined, target: EventTarget | null) =>
       target instanceof Node && !!element?.contains(target);
     const outside = (event: globalThis.PointerEvent) => {
-      pointer.current = event.pointerType;
       const node = event.target;
       const marker = node instanceof Element && node.closest('.astrid-roadmap-milestone, .astrid-roadmap-release, .astrid-roadmap-group');
       if (!contains(popover.current, node) && !contains(releasePopover.current, node) &&
@@ -358,7 +384,7 @@ export function VisionRoadmap({ milestones, projects }: {
     };
     // Event handlers operate on live refs, not render-time state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [visible, showingDetails]);
 
   const bindings = (target: Target) => ({
     'aria-expanded': !!open && keyFor(open.target) === keyFor(target),
@@ -376,14 +402,16 @@ export function VisionRoadmap({ milestones, projects }: {
     },
     onReleaseActivate: activateRelease,
   };
-  const projectMap = new Map(projects.map(project => [project.id, project]));
-  // A roadmap stage is not a claim about the installed product's semantic version:
-  // it names the version interval the roadmap has reached (last finished milestone → next).
-  const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'));
+  const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects]);
+  const latest = latestPublishedRelease(milestones);
+  // Older feeds with no release record can only show a milestone interval.
+  const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state !== 'Draft'));
   const nextMilestone = nextIndex < 0 ? undefined : milestones[nextIndex];
   const currentStage = nextIndex < 0 ? milestones.at(-1)?.version ?? '0.0' : nextIndex === 0 ? '0.0' : milestones[nextIndex - 1].version;
 
-  return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap" data-details-open={!!open || undefined} aria-labelledby="astrid-vision-roadmap-title">
+  return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap"
+    onPointerDownCapture={event => { pointer.current = event.pointerType; }}
+    data-details-open={showingDetails || undefined} aria-labelledby="astrid-vision-roadmap-title">
     <div className="astrid-vision-section-head" data-reveal>
       <p className="astrid-vision-eyebrow" data-index="03">Roadmap</p>
       <h2 id="astrid-vision-roadmap-title">Our path to 1.0</h2>
@@ -399,7 +427,7 @@ export function VisionRoadmap({ milestones, projects }: {
         {milestones.map((milestone, index) => {
           const target: Target = { kind: 'milestone', milestone };
           const releases = milestone.releases;
-          const complete = releases.some(release => release.kind !== 'patch' && release.state === 'Final');
+          const complete = releases.some(release => release.kind !== 'patch' && release.state !== 'Draft');
           const progress = complete ? 'complete' : milestone.version === nextMilestone?.version ? 'current' : 'future';
           return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version}
             data-has-targets={milestone.targetedProjectIds.length > 0 || undefined} data-has-releases={releases.length > 0 || undefined}
@@ -448,17 +476,12 @@ export function VisionRoadmap({ milestones, projects }: {
         })}
       </div>
     </div>
-    {overflow.max > 0 && <div className="astrid-roadmap-scroll-control">
-      <span aria-hidden="true">‹</span>
-      <input type="range" min={0} max={overflow.max} value={overflow.value}
-        aria-label="Scroll roadmap horizontally"
-        style={{ '--scroll-thumb': overflow.thumb + '%' } as CSSProperties}
-        onChange={event => { if (scroll.current) scroll.current.scrollLeft = Number(event.currentTarget.value); }} />
-      <span aria-hidden="true">›</span>
-    </div>}
+    <RoadmapScrollControl scroll={scroll} visible={visible} />
     <div className="astrid-roadmap-stage">
       <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current state:</span>
-      <span className="astrid-roadmap-stage-value">{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</span>
+      <span className="astrid-roadmap-stage-value">
+        {latest?.version ?? <>{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</>}
+      </span>
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" data-covered={!!secondary || undefined}
@@ -493,4 +516,4 @@ export function VisionRoadmap({ milestones, projects }: {
       </div>
     </div>}
   </section>;
-}
+});

@@ -16,6 +16,10 @@ vi.mock('./publicAstridSkyRender', async (original) => {
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); retainedCaches.length = 0; });
 
+// The twinkle clock only runs while stars are on screen, so pin a night clock
+// (01:00 local) and keep the timer count independent of when the suite runs.
+const NIGHT = (() => { const at = new Date(); at.setHours(1, 0, 0, 0); return at.getTime(); })();
+
 describe('F08 Site disposal evidence', () => {
   it('releases populated moon/star/mask caches and four image buffers on every disposal', () => {
     const owner = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: true, phone: false } });
@@ -45,7 +49,11 @@ describe('F08 Site disposal evidence', () => {
     expect(retainedCaches).toHaveLength(1);
   });
 
-  it('returns timers, frames, active root and owned listeners to zero over five mounts', () => {
+  it.each([
+    { reducedMotion: true, phone: false, timers: 1 },
+    { reducedMotion: false, phone: true, timers: 1 },
+    { reducedMotion: false, phone: false, timers: 2 },
+  ])('releases sky timers and listeners over five mounts (reduced=$reducedMotion, phone=$phone)', ({ reducedMotion, phone, timers }) => {
     vi.useFakeTimers();
     const frames = new Map<number, FrameRequestCallback>();
     let sequence = 0;
@@ -55,7 +63,7 @@ describe('F08 Site disposal evidence', () => {
     const removeWindow = vi.spyOn(window, 'removeEventListener');
     const addDocument = vi.spyOn(document, 'addEventListener');
     const removeDocument = vi.spyOn(document, 'removeEventListener');
-    const owner = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: true, phone: false } });
+    const owner = createPublicAstridSkySession({ environment: { visible: true, reducedMotion, phone }, now: () => NIGHT });
     const root = document.createElement('main');
     const reading = document.createElement('p');
     reading.textContent = 'Disposable reading root';
@@ -69,8 +77,10 @@ describe('F08 Site disposal evidence', () => {
       owner.subscribeGeometry(notify);
       owner.subscribeParallax(notify);
       owner.subscribeControls(notify);
-      expect(vi.getTimerCount()).toBe(2);
-      expect(frames.size).toBe(1);
+      // The clock always runs. Only animated desktop skies twinkle.
+      expect(vi.getTimerCount()).toBe(timers);
+      // Geometry needs one frame, and the sky reveal needs another.
+      expect(frames.size).toBe(reducedMotion ? 1 : 2);
       const stale = [...frames.values()];
       owner.destroy();
       expect(vi.getTimerCount()).toBe(0);

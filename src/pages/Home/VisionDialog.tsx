@@ -207,21 +207,9 @@ export function VisionDialog({ title, eyebrow, identity, className = '', childre
         attempts += 1;
         if (stableFrames >= 2 || attempts >= 12) {
           dialog.dataset.ready = 'true';
-          // Animate only the inner panel and its controls. The native
-          // backdrop stays at one fixed shade throughout preparation/reveal.
-          const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-          let startedAt: number | null = null;
-          let progress = 0;
-          const advance = (time: number) => {
-            if (disposed || !dialog.isConnected || !dialog.open) return;
-            startedAt ??= time;
-            progress = motion.matches ? 1 : Math.min(1, Math.max(progress, (time - startedAt) / 120));
-            const eased = 1 - (1 - progress) ** 3;
-            dialog.style.setProperty('--vision-open-progress', String(eased));
-            if (progress < 1) frame = window.requestAnimationFrame(advance);
-          };
-          if (motion.matches) dialog.style.setProperty('--vision-open-progress', '1');
-          else frame = window.requestAnimationFrame(advance);
+          // Set the final opacity once. CSS fades only the inner surfaces,
+          // without invalidating every catalog row on each frame.
+          dialog.style.setProperty('--vision-open-progress', '1');
         } else frame = window.requestAnimationFrame(reveal);
       };
       frame = window.requestAnimationFrame(reveal);

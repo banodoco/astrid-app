@@ -1,3 +1,5 @@
+import { STACKED_QUERY } from './publicAstridLayout';
+
 import { useEffect, type RefObject } from 'react';
 
 /** The landing pieces that change place when the layout switches, found inside the landing grid. */
@@ -11,7 +13,6 @@ const GLIDING_PIECES = [
   '.astrid-showcase',
 ] as const;
 /** Mirrors the tablet and phone breakpoints in PublicAstridShell.css. */
-const STACKED_QUERY = '(max-width: 1099px)';
 const PHONE_QUERY = '(max-width: 640px)';
 const GLIDE_ID = 'astrid-layout-glide';
 const GLIDE_MS = 520;

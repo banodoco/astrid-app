@@ -185,6 +185,28 @@ describe('public Astrid sky geometry', () => {
     geometry.destroy();
   });
 
+  it('ignores Vision sky transforms while still measuring simultaneous text changes', () => {
+    const root = document.createElement('main');
+    root.innerHTML = '<div class="astrid-sky"><canvas></canvas></div><h1>Vision</h1>';
+    const read = vi.spyOn(root.querySelector('h1')!, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 20, 12));
+    const sky = { target: root.querySelector('canvas')! } as MutationRecord;
+    const copy = { target: root.querySelector('h1')! } as MutationRecord;
+    const geometry = createPublicAstridSkyGeometry();
+    geometry.setViewport(20, 20);
+    geometry.mount();
+    geometry.registerRoot(root, 'h1', 'vision');
+    paint();
+    read.mockClear();
+    const changed = FakeMutationObserver.instances.at(-1)!.callback;
+    changed([sky], {} as MutationObserver);
+    paint();
+    expect(read).not.toHaveBeenCalled();
+    changed([sky, copy], {} as MutationObserver);
+    paint();
+    expect(read).toHaveBeenCalledOnce();
+    geometry.destroy();
+  });
+
   it('uses element viewport rects as the documented jsdom fallback when Range rects are unavailable', () => {
     const root = document.createElement('main');
     const reading = document.createElement('p');

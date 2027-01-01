@@ -10,11 +10,13 @@ import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-elem
 import { getAdmittedElementReadiness, refreshAdmittedElements, setAdmittedElementScope } from '@/tools/video-editor/runtime/admitted-elements.ts';
 
 const imageReadinessMock = vi.hoisted(() => ({ enabled: false }));
+const compositionFontSkips: boolean[] = [];
 
 vi.mock('@/tools/video-editor/compositions/TimelineRenderer', async () => {
   const React = await import('react');
   return {
-    TimelineRenderer: () => {
+    TimelineRenderer: ({ skipLocalFonts }: { skipLocalFonts: boolean }) => {
+      compositionFontSkips.push(skipLocalFonts);
       const [ready, setReady] = React.useState(false);
       return imageReadinessMock.enabled
         ? React.createElement('img', { 'data-media-state': ready ? 'ready' : 'pending', onLoad: () => setReady(true) })
@@ -166,6 +168,7 @@ function makeAudioConfig(audioClipCount: number): ResolvedTimelineConfig {
 describe('RemotionPreview', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    compositionFontSkips.length = 0;
     playerListeners.clear();
     playerPropsHistory.length = 0;
     playerHandles.length = 0;
@@ -174,6 +177,31 @@ describe('RemotionPreview', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('uses the delivered config to skip fonts and keeps the loader mounted after a request', () => {
+    const film = makeConfig('film');
+    const title = makeConfig('title');
+    const previewProps = {
+      onTimeUpdate: vi.fn(),
+      playerContainerRef: createRef<HTMLDivElement>(),
+      playerControls: false,
+      canSkipCompositionFonts: (config: ResolvedTimelineConfig) => config === film,
+    };
+    const view = render(<RemotionPreview config={film} {...previewProps} />);
+    expect(compositionFontSkips.at(-1)).toBe(true);
+
+    view.rerender(<RemotionPreview config={title} {...previewProps} />);
+    expect(playerPropsHistory.at(-1)?.config).toBe(film);
+    expect(compositionFontSkips.at(-1)).toBe(true);
+    act(() => vi.advanceTimersByTime(150));
+    expect(playerPropsHistory.at(-1)?.config).toBe(title);
+    expect(compositionFontSkips.at(-1)).toBe(false);
+
+    view.rerender(<RemotionPreview config={film} {...previewProps} />);
+    act(() => vi.advanceTimersByTime(150));
+    expect(playerPropsHistory.at(-1)?.config).toBe(film);
+    expect(compositionFontSkips.at(-1)).toBe(false);
   });
 
   it('never replaces the Player surface while scoped pack preparation is loading: the composition is not gated on it', async () => {
@@ -194,11 +222,29 @@ describe('RemotionPreview', () => {
     expect(player.parentElement).not.toHaveStyle({visibility:'hidden'});
   });
 
+  it('leaves the first picture to the host poster while still reporting decoded frames', async () => {
+    imageReadinessMock.enabled = true;
+    const playerContainerRef = createRef<HTMLDivElement>();
+    render(
+      <RemotionPreview config={makeConfig('host-poster')} onTimeUpdate={vi.fn()}
+        playerContainerRef={playerContainerRef} firstFrameCover="host" />,
+    );
+    expect(screen.queryByTestId('preview-first-frame-cover')).not.toBeInTheDocument();
+    const image = document.querySelector('img[data-media-state]')!;
+    expect(image).toHaveAttribute('data-media-state', 'pending');
+    expect(playerContainerRef.current).not.toHaveAttribute('data-astrid-preview-frame-ready', 'true');
+    await act(async () => { image.dispatchEvent(new Event('load')); });
+    await act(async () => { vi.advanceTimersByTime(20); });
+    expect(playerContainerRef.current).toHaveAttribute('data-astrid-preview-frame-ready', 'true');
+    expect(screen.queryByTestId('preview-first-frame-cover')).not.toBeInTheDocument();
+  });
+
   it('marks an image-only timeline ready after its still decodes and paints', async () => {
     imageReadinessMock.enabled = true;
     const playerContainerRef = createRef<HTMLDivElement>();
     render(<RemotionPreview config={makeConfig('still-only')} onTimeUpdate={vi.fn()} playerContainerRef={playerContainerRef} />);
 
+    expect(screen.getByTestId('preview-first-frame-cover')).toBeInTheDocument();
     const image = document.querySelector('img[data-media-state]');
     expect(image).toHaveAttribute('data-media-state', 'pending');
     expect(playerContainerRef.current).not.toHaveAttribute('data-astrid-preview-frame-ready', 'true');

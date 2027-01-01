@@ -2,7 +2,7 @@
 
 import type { FC, PropsWithChildren } from 'react';
 import * as composition from '@banodoco/timeline-composition';
-import { useEffect } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -23,6 +23,7 @@ afterEach(() => vi.restoreAllMocks());
 // ---------------------------------------------------------------------------
 
 let currentFrame = 0;
+const FrameContext = createContext<number | null>(null);
 let currentEnvironment = {
   isRendering: false,
   isClientSideRendering: false,
@@ -52,7 +53,7 @@ vi.mock('remotion', async () => ({
   ),
   Internals: {useTimelinePosition: () => 0},
   interpolate: () => 0.5,
-  useCurrentFrame: () => currentFrame,
+  useCurrentFrame: () => useContext(FrameContext) ?? currentFrame,
   useRemotionEnvironment: () => currentEnvironment,
   useVideoConfig: () => ({ fps: 30, width: 1920, height: 1080 }),
 }));
@@ -231,6 +232,18 @@ describe('VisualClip transition rendering', () => {
     };
     previewSurfaceInstances.length = 0;
     vi.restoreAllMocks();
+  });
+
+  it('keeps placement and sizing stable while the playback clock advances', () => {
+    const place = vi.spyOn(composition, 'resolveClipPlacement');
+    const visual = <VisualClip clip={mediaClip()} track={track} fps={30} />;
+    const preview = (frame: number) => <FrameContext.Provider value={frame}>{visual}</FrameContext.Provider>;
+    const view = render(preview(0));
+    expect(place).toHaveBeenCalled();
+    place.mockClear();
+    view.rerender(preview(1));
+    view.rerender(preview(2));
+    expect(place).not.toHaveBeenCalled();
   });
 
   it('renders clip-local shader preview in browser mode and updates current clip time and frame', () => {

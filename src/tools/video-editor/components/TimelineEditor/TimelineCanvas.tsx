@@ -141,6 +141,7 @@ export interface TimelineCanvasProps {
   scaleSplitCount: number;
   startLeft: number;
   rowHeight: number;
+  readOnlyTrackHeights?: Readonly<Record<string, number>>;
   minScaleCount: number;
   maxScaleCount: number;
   selectedTrackId: string | null;
@@ -154,6 +155,7 @@ export interface TimelineCanvasProps {
   onRemoveTrack: (trackId: string) => void;
   onTrackDragEnd: (event: DragEndEvent, lanes?: readonly DataLaneView[]) => void;
   readOnly?: boolean;
+  observeViewportBeforePaint?: boolean;
   showReadOnlyTrackName?: boolean;
   trackSensors: ReturnType<typeof useSensors>;
   onCursorDrag: (time: number) => void;
@@ -229,6 +231,7 @@ export interface TimelineCanvasProps {
  *  plus 4px above and below tall, so the buttons take layout space instead of covering a track. */
 const TOOL_CLUSTER_FOOTER_HEIGHT_PX = 24 + 4 * 2;
 const FOLLOW_PLAYHEAD_CONTROL_WIDTH = 28;
+const MAX_EMBEDDED_RULER_INTERVALS = 64;
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 const MENU_VIEWPORT_MARGIN = 8;
@@ -351,6 +354,8 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   onRemoveTrack,
   onTrackDragEnd,
   readOnly = false,
+  observeViewportBeforePaint = false,
+  readOnlyTrackHeights,
   showReadOnlyTrackName = false,
   trackSensors,
   onCursorDrag,
@@ -460,6 +465,14 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   // reading it during render would publish stale selection).
   const timelineSelection = useTimelineSelectionStore(runtime?.agentSelectionOwner);
   useRenderDiagnostic('TimelineCanvas');
+
+  // A short public cut can mount all its clips and ticks without forcing
+  // layout in a ref callback. Virtual windows and overlay portals still
+  // need their synchronous measurements, as do hosts without an observer.
+  const renderAllTicks = observeViewportBeforePaint && readOnly
+    && !runtime?.timelineOverlaysEnabled && !laneDataForDisplay?.dataLanes.length
+    && maxScaleCount * Math.max(1, scaleSplitCount) <= MAX_EMBEDDED_RULER_INTERVALS;
+  const observeViewport = renderAllTicks && typeof ResizeObserver !== 'undefined';
 
   const setScrollContainer = useCallback((node: HTMLDivElement | null) => {
     scrollContainerRef.current = node;
@@ -646,7 +659,6 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     retimeMode: activeRetime,
     onSourceLimitExceeded: retimeEnabled ? setRetimeOffer : undefined,
   });
-  const actionHeight = Math.max(12, rowHeight - ACTION_VERTICAL_MARGIN * 2);
   // Only the same visible lanes that DataLaneList mounts may affect viewport
   // geometry. Their temporal extent expands scrollable canvas space without
   // changing the project's authoritative duration or export range.
@@ -658,7 +670,8 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     tracks, lanes: laneDataForDisplay?.dataLanes,
     placement: mountedEditorData?.data?.resolvedConfig?.app?.timelineDataLanePlacement,
     mediaRowHeight: rowHeight,
-  }), [tracks, laneDataForDisplay?.dataLanes, mountedEditorData?.data?.resolvedConfig?.app?.timelineDataLanePlacement, rowHeight]);
+    trackHeights: readOnly ? readOnlyTrackHeights : undefined,
+  }), [tracks, laneDataForDisplay?.dataLanes, mountedEditorData?.data?.resolvedConfig?.app?.timelineDataLanePlacement, rowHeight, readOnly, readOnlyTrackHeights]);
   useLayoutEffect(() => {
     const node = scrollContainerRef.current;
     if (!node) return;
@@ -672,14 +685,14 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     [mountedDataLanes],
   );
   useLayoutEffect(() => {
-    const node = overlayScrollContainer;
+    const node = observeViewport ? scrollContainerRef.current : overlayScrollContainer;
     if (!node) return;
     const dataItems = (laneDataForDisplay?.dataLanes ?? []).flatMap((lane) =>
       lane.items.map((view) => ({ laneId: lane.laneId, itemId: view.item.id })));
     const layoutKey = JSON.stringify([runtime?.timelineId, pixelsPerSecond,
       rowLayout.rows.map((row) => [row.sortableId, row.top, row.height])]);
     return publishMarqueePlane(node, { layoutKey, dataItems, clipIds: rows.flatMap((row) => row.actions.map((action) => action.id)) });
-  }, [overlayScrollContainer, laneDataForDisplay, rowLayout, pixelsPerSecond, runtime?.timelineId, rows]);
+  }, [observeViewport, overlayScrollContainer, laneDataForDisplay, rowLayout, pixelsPerSecond, runtime?.timelineId, rows]);
 
   useEffect(() => {
     // Hidden lanes are an explicit removal from selection, even while their
@@ -831,28 +844,34 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     if (!container) {
       return;
     }
-    const viewportSnapshot = {
-      scrollLeft: container.scrollLeft,
-      scrollTop: container.scrollTop,
-      viewportWidth: container.clientWidth,
-      viewportHeight: container.clientHeight,
-      totalWidth,
-      totalHeight: scrollContentHeight,
+    const publishViewport = () => {
+      const { scrollLeft, scrollTop, clientWidth, clientHeight } = container;
+      const viewport = {
+        scrollLeft, scrollTop, viewportWidth: clientWidth, viewportHeight: clientHeight,
+        totalWidth, totalHeight: scrollContentHeight,
+      };
+      overlayStores.viewport.update(viewport);
+      overlayStores.frameTime.publish({
+        timestamp: typeof performance === 'undefined' ? Date.now() : performance.now(),
+        scrollLeft, scrollTop,
+      });
+      // Keep ctx.creative.timelineView live even without overlay portals.
+      timelineViewStore?.publishSurface(panelId, { viewport, geometry: overlayGeometry, surfaceMounted: true });
+      if (observeViewport && latestScrollMetricsRef.current.viewportWidth !== clientWidth) {
+        latestScrollMetricsRef.current = { scrollLeft, scrollTop, viewportWidth: clientWidth };
+        // The absolutely positioned Follow button cannot resize the scroller.
+        // Commit its visibility before the first paint and after rotations.
+        flushSync(() => setViewportWidth(clientWidth));
+      }
     };
-    overlayStores.viewport.update(viewportSnapshot);
-    overlayStores.frameTime.publish({
-      timestamp: typeof performance === 'undefined' ? Date.now() : performance.now(),
-      scrollLeft: container.scrollLeft,
-      scrollTop: container.scrollTop,
-    });
-    // This surface's own layout entry stays live regardless of the overlay flag
-    // so `ctx.creative.timelineView` keeps a truthful per-surface picture.
-    runtime?.timelineViewStore?.publishSurface(panelId, {
-      viewport: viewportSnapshot,
-      geometry: overlayGeometry,
-      surfaceMounted: true,
-    });
-  }, [overlayScrollContainer, overlayStores, runtime, scrollContentHeight, totalWidth, overlayGeometry, panelId]);
+    if (!observeViewport) {
+      publishViewport();
+      return;
+    }
+    const observer = new ResizeObserver(publishViewport);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [observeViewport, overlayScrollContainer, overlayStores, timelineViewStore, scrollContentHeight, totalWidth, overlayGeometry, panelId]);
   const rowResizePreview = useMemo(
     () => rows.map<Readonly<Record<string, ResizeOverride>>>((row) => {
       let previewForRow: Record<string, ResizeOverride> | null = null;
@@ -909,11 +928,11 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         left: timeToPixel(start),
         top: (rowLayout.trackRects.get(group.rowId)?.top ?? 0) + ACTION_VERTICAL_MARGIN,
         width: Math.max((end - start) * pixelsPerSecond, 1),
-        height: actionHeight,
+        height: Math.max(12, (rowLayout.trackRects.get(group.rowId)?.height ?? rowHeight) - ACTION_VERTICAL_MARGIN * 2),
         ...(group.canonicalIdentity ? { canonicalIdentity: group.canonicalIdentity } : {}),
       }];
     });
-  }, [actionHeight, activeTaskClipIds, finalVideoMap, pixelsPerSecond, resizePreviewSnapshot, rowLayout, rowHeight, rows, tracks, shotGroups, staleShotGroupIds, timeToPixel]);
+  }, [activeTaskClipIds, finalVideoMap, pixelsPerSecond, resizePreviewSnapshot, rowLayout, rowHeight, rows, tracks, shotGroups, staleShotGroupIds, timeToPixel]);
   const [hoveredShotGroupKey, setHoveredShotGroupKey] = useState<string | null>(null);
   const updateHoveredShotGroup = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch') return;
@@ -1392,6 +1411,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         unusedTrackCount={unusedTrackCount}
         onClearUnusedTracks={isTouch ? undefined : onClearUnusedTracks}
         compactLabels={isTouch}
+        renderAllTicks={renderAllTicks}
         gutterAction={canFollowPlayhead && (
           <button
             type="button"
@@ -1410,12 +1430,12 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         )}
       />
       <div
-        ref={setRulerOverlayRoot}
+        ref={observeViewport ? undefined : setRulerOverlayRoot}
         data-testid="timeline-extension-ruler-overlay-root"
         className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[30px] overflow-hidden"
       >
         <div
-          ref={setRulerOverlayStrip}
+          ref={observeViewport ? undefined : setRulerOverlayStrip}
           data-testid="timeline-extension-ruler-overlay-strip"
           className="pointer-events-none absolute left-0 top-0 h-full"
           style={{ width: totalWidth }}
@@ -1489,7 +1509,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         onShotGroupOpen={onShotGroupOpen}
       />
       <div
-        ref={setScrollContainer}
+        ref={observeViewport ? scrollContainerRef : setScrollContainer}
         data-timeline-row-layout="managed"
         data-device-class={deviceClass}
         className={`${EDIT_AREA_CLASS} timeline-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain overscroll-x-contain bg-background/70`}
@@ -1624,7 +1644,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
             trackSensors={trackSensors}
           />
           <div
-            ref={setContentOverlayRoot}
+            ref={observeViewport ? undefined : setContentOverlayRoot}
             data-testid="timeline-extension-content-overlay-root"
             className="pointer-events-none absolute inset-0 z-20"
           />

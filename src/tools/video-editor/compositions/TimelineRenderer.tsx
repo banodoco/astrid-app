@@ -25,7 +25,7 @@ import { wrapWithClipEffects } from '@/tools/video-editor/effects/index.tsx';
 import { useOptionalEffectRegistryContext } from '@/tools/video-editor/effects/registry/index.ts';
 import { AudioReactiveColourSequence } from '@/tools/video-editor/compositions/AudioReactiveColour.tsx';
 import { RenderedClipSequence, VisualClip, VisualClipSequence } from '@/tools/video-editor/compositions/VisualClip.tsx';
-import { clipCopySelection } from '@/tools/video-editor/lib/clipCopyClient.ts';
+import { clipCopySelection } from '@/tools/video-editor/lib/clipCopyPreview.ts';
 import { ClipTransition, clipSequenceTiming } from '@/tools/video-editor/compositions/ClipTransition.tsx';
 import { UnknownClipPlaceholderSequence } from '@/tools/video-editor/compositions/UnknownClipPlaceholder.tsx';
 import { resolveTimelineRenderTheme } from '@/tools/video-editor/compositions/installed-themes.ts';
@@ -61,7 +61,7 @@ import {
 } from '@/tools/video-editor/lib/timeline-domain.ts';
 import type { LiveDataRegistry, LiveDataRegistrySnapshot } from '@/tools/video-editor/runtime/liveDataRegistry.ts';
 import type { LiveChannelDescriptor, LiveChannelMetadata, LiveSample, LiveSource } from '@astrid/editor-sdk';
-import { PostprocessShaderPreviewCanvas } from '@/tools/video-editor/shaders/preview/PostprocessShaderPreviewCanvas.tsx';
+import { PostprocessShaderPreviewCanvas, type PostprocessShaderPreviewCanvasProps } from '@/tools/video-editor/shaders/preview/PostprocessShaderPreviewCanvas.tsx';
 import { useShaderEffectRegistrySnapshot } from '@/tools/video-editor/shaders/registry/index.ts';
 import { boundCanonicalConfigClips } from '@/tools/video-editor/lib/canonicalRenderBounds.ts';
 import { resolveEndSpanningLayerPreviewParams } from '@/tools/video-editor/sequences/components/EndSpanningLayerSequence.tsx';
@@ -1637,14 +1637,20 @@ const VisualTrack: FC<VisualTrackProps> = ({
   );
 };
 
-const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ config }) => {
+// Subscribe only the shader layer to the clock. The composition tree,
+// registries and audio providers are independent of the current frame.
+function TimedPostprocessShader({ fps, ...props }: Omit<PostprocessShaderPreviewCanvasProps, 'frame' | 'timeSeconds'> & { fps: number }) {
+  const frame = useCurrentFrame();
+  return <PostprocessShaderPreviewCanvas {...props} timeSeconds={frame / fps} frame={frame} />;
+}
+
+const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; skipLocalFonts?: boolean }> = memo(({ config, skipLocalFonts }) => {
   const host = useAstridElementHost();
   const { entries: dynamicSequenceEntries } = useSequenceComponentRegistrySnapshot();
   const clipTypeRegistry = useClipTypeRegistrySnapshot();
   const admission = useSyncExternalStore(subscribeAdmittedElements, getAdmittedElementSelection, getAdmittedElementSelection);
   const runtime = useContext(VideoEditorRuntimeContext);
   const environment = useRemotionEnvironment();
-  const frame = useCurrentFrame();
   const liveDataRegistry = runtime?.liveDataRegistry;
   const liveRegistrySnapshot = useSyncExternalStore(
     (listener) => liveDataRegistry?.subscribe(listener).dispose ?? (() => {}),
@@ -1704,10 +1710,7 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
       return groups;
     }, { regular: {}, effectLayers: {}, all: {} });
   }, [renderConfig]);
-  // Memoized on purpose: this component re-renders on every frame during
-  // playback (useCurrentFrame above), and `liveBindingRecordsByClip` is a
-  // dependency of the `visualContent` memo. A fresh Map per frame invalidated
-  // that memo and re-rendered every track and clip on every frame.
+  // Keep the visualContent dependency stable across unrelated registry updates.
   const liveBindingRecordsByClip = useMemo(() => {
     const scan = scanTimelineLiveBindings(renderConfig as TimelineConfig, {
       sources: liveSourceSnapshotsFromRegistry(liveRegistrySnapshot),
@@ -1814,7 +1817,7 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
       totalDurationInFrames={totalDurationInFrames}
       enabled={needsAudioAnalysis}
     >
-      <LocalFontFaces />
+      {!skipLocalFonts && <LocalFontFaces />}
       <AbsoluteFill style={{ backgroundColor: theme.visual.color.bg ?? DEFAULT_THEME.visual.color.bg, overflow: 'hidden' }}>
         <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center' }}>
           <AbsoluteFill style={{ position: 'relative', overflow: 'hidden' }}>
@@ -1823,11 +1826,10 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
               <UnsupportedPostprocessShaderExportBody shaderId={postprocessShader.shaderId} />
             ) : null}
             {renderBrowserPostprocessPreview && postprocessShader && postprocessRecord ? (
-              <PostprocessShaderPreviewCanvas
+              <TimedPostprocessShader
                 shader={postprocessShader}
                 record={postprocessRecord}
-                timeSeconds={frame / fps}
-                frame={frame}
+                fps={fps}
                 width={compositionWidth}
                 height={compositionHeight}
                 testId="timeline-postprocess-shader-preview"
@@ -1854,9 +1856,9 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
   );
 });
 
-export const TimelineRenderer: FC<{ config: ResolvedTimelineConfig; astridElementHost?: AstridElementHost }> = memo(({ config, astridElementHost }) => {
+export const TimelineRenderer: FC<{ config: ResolvedTimelineConfig; astridElementHost?: AstridElementHost; skipLocalFonts?: boolean }> = memo(({ config, astridElementHost, skipLocalFonts }) => {
   const runtime = useContext(VideoEditorRuntimeContext);
   const inheritedHost = useContext(AstridElementHostContext);
   const host = requireAstridElementHost(astridElementHost ?? inheritedHost ?? runtime?.astridElementHost);
-  return <AstridElementHostContext.Provider value={host}><TimelineRendererBody config={config} /></AstridElementHostContext.Provider>;
+  return <AstridElementHostContext.Provider value={host}><TimelineRendererBody config={config} skipLocalFonts={skipLocalFonts} /></AstridElementHostContext.Provider>;
 });

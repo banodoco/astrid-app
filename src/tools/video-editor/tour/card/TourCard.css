@@ -47,3 +47,18 @@
 }
 
 .editor-tour-card .pixel-underline-mark { color: hsl(var(--primary)); }
+
+/* Details open above the result. Folding restores the measured position below it. */
+[data-editor-tour-card-host]:has([data-editor-tour-details="open"]) {
+  --tour-expanded-top: max(6px, env(safe-area-inset-top));
+}
+
+/* The runner measures the editor at rest and moves the spotlight the same distance. */
+[data-shell-layout="touch"][data-editor-tour-rest="in"] {
+  transform: translateY(var(--tour-result-offset, 0px));
+  transition: transform 460ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-shell-layout="touch"][data-editor-tour-rest="in"] { transition: none; }
+}

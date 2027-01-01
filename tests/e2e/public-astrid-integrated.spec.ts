@@ -59,14 +59,16 @@ test.afterEach(async ({ page }, info) => {
 test('A01/A02/A03/A10/A13 production entries and repeated retained-state history', async ({ page }, info) => {
   // Four settled-editor entries plus twelve animated page transitions: more than the 30s default allows. Hang ceiling only.
   test.setTimeout(120_000);
-  // Match the actual lazy entries in both Vite dev and a production preview.
+  // The production editor carries the example in its own lazy module. Dev
+  // and a production recovery can still use the two original entries.
+  const packedEditor = /\/assets\/preview-editor-[a-f0-9]+\.js$/;
   // publicAstridExampleSelection is lightweight metadata shared with the shell.
   const editorModule = /\/(?:PublicAstridMountedEditor\.tsx|assets\/PublicAstridMountedEditor-[\w-]+\.js)$/;
   const exampleModule = /\/(?:content\/light-study-v1\/public-example\.ts|assets\/public-example-[\w-]+\.js)$/;
   const editorRuntimeRequests: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (editorModule.test(path) || exampleModule.test(path)) editorRuntimeRequests.push(path);
+    if (packedEditor.test(path) || editorModule.test(path) || exampleModule.test(path)) editorRuntimeRequests.push(path);
   });
   await page.goto('/vision');
   await surface(page, 'vision');
@@ -91,8 +93,13 @@ test('A01/A02/A03/A10/A13 production entries and repeated retained-state history
     await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 30_000 });
     await shot(page, info, `entry-${label}`);
   }
-  expect(editorRuntimeRequests.some((path) => editorModule.test(path))).toBe(true);
-  expect(editorRuntimeRequests.some((path) => exampleModule.test(path))).toBe(true);
+  if (await page.locator('meta[name="astrid-editor"]').count()) {
+    expect(editorRuntimeRequests.length).toBeGreaterThan(0);
+    expect(editorRuntimeRequests.every((path) => packedEditor.test(path))).toBe(true);
+  } else {
+    expect(editorRuntimeRequests.some((path) => editorModule.test(path))).toBe(true);
+    expect(editorRuntimeRequests.some((path) => exampleModule.test(path))).toBe(true);
+  }
   const editor = page.locator('.astrid-editor-stage');
   await editor.evaluate((element) => element.setAttribute('data-f08-identity', 'retained'));
   for (let trip = 0; trip < 3; trip += 1) {
@@ -116,7 +123,7 @@ test('A01/A02/A03/A10/A13 production entries and repeated retained-state history
     await page.getByRole('link', { name: 'Astrid home' }).click();
     await surface(page, 'home');
   }
-  await page.getByRole('button', { name: 'App', exact: true }).click();
+  await page.getByRole('button', { name: 'Switch to App' }).click();
   await expect(page.locator('main.astrid-public-site')).toHaveAttribute('data-audience', 'app');
   await shot(page, info, 'returned-app');
 });

@@ -1,7 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { legacyVisionFixture } from '../fixtures/public-vision';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
+
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its WebGL
+// loop on the host thread and starves the frame and geometry traces these
+// non-planet specs measure. Hold the embed for the whole spec and release it
+// afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
 test('pillars and principles open current gaps with correctly linked GitHub project plans', async ({ page, request }) => {
   const response = await request.get(FEED);
@@ -24,7 +37,7 @@ test('pillars and principles open current gaps with correctly linked GitHub proj
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     for (const kind of ['pillar', 'principle'] as const) {
-      const entry = (kind === 'pillar' ? content.pillars : content.principles)[0];
+      const entry = displayedSubject((kind === 'pillar' ? content.pillars : content.principles)[0]);
       const trigger = page.getByRole('button', { name: 'Explore ' + entry.title + ': gaps and projects' });
       await trigger.click();
       const modal = page.getByRole('dialog', { name: entry.title });
@@ -75,7 +88,7 @@ test('pillar and principle detail scroll edges blur only when more content remai
   await page.setViewportSize({ width: 390, height: 780 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
 
-  for (const subject of [content.pillars[0], content.principles[0]]) {
+  for (const subject of [content.pillars[0], content.principles[0]].map(displayedSubject)) {
     await page.getByRole('button', { name: 'Explore ' + subject.title + ': gaps and projects' }).click();
     const dialog = page.getByRole('dialog', { name: subject.title });
     const viewport = dialog.locator('.astrid-vision-details-scroll');
@@ -115,7 +128,7 @@ test('a dialog can be dismissed via its close button and returns focus to the ca
     headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(content),
   }));
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  const trigger = page.getByRole('button', { name: 'Explore ' + content.pillars[0].title + ': gaps and projects' });
+  const trigger = page.getByRole('button', { name: 'Explore ' + displayedSubject(content.pillars[0]).title + ': gaps and projects' });
   await trigger.focus();
   await page.keyboard.press('Enter');
   const modal = page.getByRole('dialog');
@@ -217,7 +230,7 @@ test('mobile modal keeps the X fixed, scrolls within the panel and closes from t
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
   // This principle has many related gaps/projects, ensuring the dialog must scroll.
   const trigger = page.getByRole('button', {
-    name: 'Explore ' + content.principles.find((item: { id: string }) => item.id === 'in-the-creators-control').title + ': gaps and projects',
+    name: 'Explore ' + displayedSubject(content.principles.find((item: { id: string }) => item.id === 'in-the-creators-control')).title + ': gaps and projects',
   });
   await trigger.click();
   const dialog = page.getByRole('dialog');
@@ -270,8 +283,8 @@ test('first touch outside the dialog only dismisses it and cannot click through 
       headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(content),
     }));
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-    const title = content.principles.find(p => p.id === 'in-the-creators-control')?.title
-      ?? content.principles[0].title;
+    const { title } = displayedSubject(content.principles.find(p => p.id === 'in-the-creators-control')
+      ?? content.principles[0]);
     const opener = page.getByRole('button', { name: 'Explore ' + title + ': gaps and projects' });
     await opener.tap();
     const dialog = page.getByRole('dialog');
@@ -475,14 +488,32 @@ test('principle details cue sits bottom-left on the copy edge, with the sigil on
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     const cards = page.locator('.astrid-vision-standards-list > li');
+    await expect(cards).toHaveCount(4);
+    // One round-trip per width instead of five boundingBox probes per card: on a
+    // contended host the serial probes could not finish inside the 30s budget even
+    // though every box was correct. The rects are exactly the values the probes
+    // returned, so each assertion below still measures what it always did.
+    const rects = await cards.evaluateAll(nodes => nodes.map(card => {
+      const box = (selector?: string) => {
+        const el = selector ? card.querySelector(selector) : card;
+        if (!el) return null;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none') return null;
+        const rect = el.getBoundingClientRect();
+        return rect.width === 0 && rect.height === 0 ? null : rect.toJSON();
+      };
+      return {
+        card: box(),
+        arrow: box('.astrid-vision-principle-corner'),
+        title: box('h3'),
+        copy: box('.astrid-vision-principle-statement, .astrid-vision-markdown'),
+        sigil: box('.astrid-vision-principle-sigil'),
+      };
+    }));
     for (let index = 0; index < 4; index++) {
       const card = cards.nth(index);
       const arrow = card.locator('.astrid-vision-principle-corner');
-      const cardBounds = await card.boundingBox();
-      const arrowBounds = await arrow.boundingBox();
-      const titleBounds = await card.locator('h3').boundingBox();
-      const copyBounds = await card.locator('.astrid-vision-principle-statement, .astrid-vision-markdown').boundingBox();
-      const sigilBounds = await card.locator('.astrid-vision-principle-sigil').boundingBox();
+      const { card: cardBounds, arrow: arrowBounds, title: titleBounds, copy: copyBounds, sigil: sigilBounds } = rects[index];
       expect(cardBounds).not.toBeNull();
       expect(arrowBounds).not.toBeNull();
       // Same left edge as the title, close to the card's bottom edge.

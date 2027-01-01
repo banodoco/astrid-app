@@ -375,6 +375,7 @@ function renderCanvas(params?: {
   onOpenElementCreationPrompt?: React.ComponentProps<typeof TimelineCanvas>['onOpenElementCreationPrompt'];
   onOpenExtensionManager?: React.ComponentProps<typeof TimelineCanvas>['onOpenExtensionManager'];
   readOnly?: boolean;
+  observeViewportBeforePaint?: boolean;
   onAddTrack?: React.ComponentProps<typeof TimelineCanvas>['onAddTrack'];
   onClearUnusedTracks?: React.ComponentProps<typeof TimelineCanvas>['onClearUnusedTracks'];
   unusedTrackCount?: number;
@@ -467,6 +468,7 @@ function renderCanvas(params?: {
       onOpenElementCreationPrompt={params?.onOpenElementCreationPrompt}
       onOpenExtensionManager={params?.onOpenExtensionManager}
       readOnly={params?.readOnly}
+      observeViewportBeforePaint={params?.observeViewportBeforePaint}
       postprocessShader={params?.postprocessShader}
       onSelectPostprocessShader={params?.onSelectPostprocessShader}
       onEditAreaPointerDown={params?.onEditAreaPointerDown}
@@ -543,6 +545,79 @@ afterEach(() => {
 });
 
 describe('TimelineCanvas DOM contract', () => {
+  it('mounts the embedded clips and ruler without forcing layout and sizes Follow before paint', () => {
+    const observers = new Map<Element, () => void>();
+    const original = window.ResizeObserver;
+    window.ResizeObserver = class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { observers.set(target, this.notify); }
+      notify = () => this.callback([], this);
+      unobserve(target: Element) { observers.delete(target); }
+      disconnect() {
+        for (const [node, callback] of observers) if (callback === this.notify) observers.delete(node);
+      }
+    };
+    const reads: string[] = [];
+    const getters = (['clientWidth', 'clientHeight', 'scrollLeft', 'scrollTop'] as const).map((key) =>
+      vi.spyOn(Element.prototype, key, 'get').mockImplementation(function (this: Element) {
+        if (this.matches(`${EDIT_AREA_SELECTOR}, [data-testid="timeline-ruler"]`)) reads.push(key);
+        return 0;
+      }),
+    );
+    try {
+      const timelineRef = createRef<TimelineCanvasHandle>();
+      const { container, unmount } = renderCanvas({ timelineRef, readOnly: true, observeViewportBeforePaint: true, startLeft: 40 });
+      const scroller = container.querySelector<HTMLElement>(EDIT_AREA_SELECTOR)!;
+      expect(timelineRef.current?.target).toBe(scroller);
+      expect(screen.getByText('clip')).toBeInTheDocument();
+      expect(screen.getByTestId('timeline-ruler-labels').children).toHaveLength(4);
+      expect(reads).toEqual([]);
+      act(() => timelineRef.current?.setTime(1));
+      expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ transform: 'translateX(140px)' });
+
+      const notify = observers.get(scroller)!;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 140 });
+      act(() => {
+        notify();
+        // Check before act flushes batched work, as the browser would at paint.
+        expect(screen.getByRole('button', { name: 'Follow playhead' })).toBeInTheDocument();
+      });
+      const follow = screen.getByRole('button', { name: 'Follow playhead' });
+      fireEvent.click(follow);
+      expect(follow).toHaveAttribute('aria-pressed', 'true');
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 600 });
+      act(notify);
+      expect(screen.queryByRole('button', { name: 'Follow playhead' })).toBeNull();
+      unmount();
+      expect(observers.has(scroller)).toBe(false);
+    } finally {
+      getters.forEach((getter) => getter.mockRestore());
+      window.ResizeObserver = original;
+    }
+  });
+
+  it('measures a read-only embed immediately without ResizeObserver and recovers from zero width', () => {
+    const original = window.ResizeObserver;
+    window.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+    let width = 0;
+    const getter = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    try {
+      renderCanvas({
+        readOnly: true, observeViewportBeforePaint: true, startLeft: 40,
+        row: { ...row, actions: [{ ...action, end: 9 }] },
+      });
+      expect(getter).toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Follow playhead' })).toBeNull();
+      width = 140;
+      fireEvent(window, new Event('resize'));
+      expect(screen.getByRole('button', { name: 'Follow playhead' })).toBeInTheDocument();
+      expect(screen.getByTestId('timeline-ruler-labels')).toHaveTextContent('0:09');
+    } finally {
+      getter.mockRestore();
+      window.ResizeObserver = original;
+    }
+  });
+
   it('marks the edit area with the touch mechanism the stylesheet keys on', () => {
     const { container } = renderCanvas({ deviceClass: 'phone', interactionMode: 'move' });
     const editArea = container.querySelector(EDIT_AREA_SELECTOR);

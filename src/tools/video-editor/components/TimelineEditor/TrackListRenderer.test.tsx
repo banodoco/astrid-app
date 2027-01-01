@@ -178,6 +178,12 @@ describe('TrackListRenderer', () => {
     ]);
     expect(sortableRows[0].style.height).toBe('40px');
     expect(sortableRows[2].style.height).toBe('56px');
+    for (const row of [sortableRows[0], sortableRows[2]]) {
+      const label = row.querySelector('[data-track-label]');
+      expect(label).toHaveClass('h-full', 'items-center');
+      expect(label).not.toHaveClass('border-b');
+      expect(row).toHaveClass('border-b');
+    }
   });
 
   it('partitions overlapping minimum-width text hit targets while leaving generic clips alone', () => {

@@ -1,3 +1,28 @@
+/* These public-page faces follow the full Inter declarations in index.css.
+   The same glyphs and metrics cover the opening copy. Any other character
+   in the live feed can still use the original face for that weight. */
+@font-face {
+  font-family: Inter;
+  src: url('./hero-fonts/Inter-Regular-Public.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
+}
+@font-face {
+  font-family: Inter;
+  src: url('./hero-fonts/Inter-Medium-Public.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
+}
+@font-face {
+  font-family: Inter;
+  src: url('./hero-fonts/Inter-Bold-Public.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
+}
+
 /* The pixel sky sits behind the whole landing grid and never takes input. Its three layers are drawn a
    little larger than the window so their parallax shift never reveals an edge. */
 .astrid-sky {
@@ -20,6 +45,22 @@
   position: absolute;
   image-rendering: pixelated;
   will-change: transform;
+}
+/* Only the sun or moon travels to Vision. Its full pixel grid stays
+   registered with the clouds and stars, including the phone's bleed. */
+.astrid-sky-disc {
+  position: absolute;
+  inset: 0;
+}
+.astrid-public-site[data-journey="5"] .astrid-sky-disc {
+  inset: var(--disc-y, 0px) auto auto var(--disc-x, 0px);
+  width: var(--disc-size, 100%);
+  height: var(--disc-size, 100%);
+  overflow: clip;
+}
+.astrid-public-site[data-journey="5"] .astrid-sky-disc canvas {
+  margin-left: calc(-1 * var(--disc-x, 0px));
+  margin-top: calc(-1 * var(--disc-y, 0px));
 }
 .astrid-public-site .astrid-landing-grid { position: relative; z-index: 1; }
 
@@ -77,12 +118,18 @@
 }
 
 
-/* Pixel type, used sparingly for the page's "system" voice: the install line and the BETA tag. Departure
+/* Pixel type, used sparingly for the page's "system" voice: the install line and the release number. Departure
    Mono (SIL Open Font License, public/fonts/departure-mono) is drawn on an 11px grid, so it is set at 11px. */
 @font-face {
   font-family: "Departure Mono";
   src: url("/fonts/departure-mono/DepartureMono-Regular.woff2") format("woff2");
   font-display: swap;
+}
+@font-face {
+  font-family: "Departure Mono";
+  src: url("./hero-fonts/DepartureMono-Cue.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+0020-007E,U+00A0,U+00A9,U+00B0,U+00B7,U+00D7,U+2010-2027,U+2032-2033,U+2039-203A,U+2190-2199,U+2212;
 }
 .astrid-public-site[data-pixel-mono] .astrid-install-command code {
   font-family: "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace;

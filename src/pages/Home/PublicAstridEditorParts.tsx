@@ -1,12 +1,31 @@
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { PreviewMediaFailurePolicyProvider, useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
+import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
-import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineDataSelector, useTimelineStoreApi, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { LIGHT_STUDY_MEDIA } from './content/light-study-v1/media.ts';
+import { LIGHT_STUDY_METADATA } from './content/light-study-v1/metadata.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
+import { useHeroFrame } from './useHeroFrame.ts';
+
+const lightStudyMedia: Readonly<Record<string, { videoUrl: string; sha256: string } | undefined>> = LIGHT_STUDY_MEDIA;
+
+function isPlainLightStudy({app, clips, effects}: ResolvedTimelineConfig): boolean {
+  return !app?.shaderPostprocess && !effects && clips.length > 0 && clips.every((clip) => {
+    const media = clip.asset && lightStudyMedia[clip.asset];
+    return media && clip.assetEntry?.type?.startsWith('video/')
+      && clip.assetEntry.src === media.videoUrl && clip.assetEntry.content_sha256 === media.sha256
+      && (!clip.clipType || clip.clipType === 'media')
+      && !clip.elementRef && !clip.generation && !clip.app && !clip.params && !clip.text && !clip.effects
+      && !clip.entrance && !clip.exit && !clip.continuous && !clip.transition;
+  });
+}
 
 function usePublicAstridTimelineObservations() {
   const {silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes} = usePublicAstridExample();
@@ -60,7 +79,8 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
  * Mount these siblings under one PublicAstridEditorProvider. The heavy parts are memoised: they read their
  * data from context, so switching App/Agent (which re-renders the mounted editor) doesn't re-render them.
  */
-export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet, previewRef, playerContainerRef}: {
+export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = true, transportOutlet, previewRef, playerContainerRef}: {
+  atHero?: boolean;
   transportOutlet: HTMLElement | null;
   // The standalone public surface owns its player handles; the mount point creates them
   // once and shares them with the playback coordinator.
@@ -68,8 +88,14 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   playerContainerRef: RefObject<HTMLDivElement>;
 }) {
   const example = usePublicAstridExample();
-  const {resolvedConfig} = useTimelineEditorData();
-  const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  const resolvedConfig = useTimelineDataSelector(data => data.resolvedConfig);
+  const store = useTimelineStoreApi();
+  // The timeline already seeks this player through its handle. Read the clock
+  // when mounting and the current focus policy on each frame without rendering
+  // the player again for every playhead tick or clip selection.
+  const onTimeUpdate = useCallback((time: number) => {
+    store.getState().playback.onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time);
+  }, [store]);
   // The staged homepage editor hosts one player: it is the focused panel, so its
   // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
   useStandalonePreviewPanelFocus();
@@ -84,21 +110,40 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
     if (resolvedConfig && !hasSeparateSoundtrack) hero.current = resolvedConfig;
   }, [resolvedConfig, hasSeparateSoundtrack]);
   const playback = hasSeparateSoundtrack ? hero.current : resolvedConfig;
-  if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  useHeroFrame(playerContainerRef, atHero, !!playback);
   // A silent film should play even on a device with no audio output. Only
   // opt in when every clip still matches the example's verified files.
-  const silentPreview = playback.clips.length > 0 && playback.clips.every((clip) => {
+  const silentPreview = !!playback?.clips.length && playback.clips.every((clip) => {
     const hash = clip.asset && example.silentVideoWaveformAssetHashes[clip.asset];
     return hash && clip.assetEntry?.type?.startsWith('video/') && clip.assetEntry.content_sha256 === hash;
   });
-  return (
+  const lightStudy = example.metadata.id === LIGHT_STUDY_METADATA.id;
+  const policy = useOptionalPreviewMediaFailure();
+  const previewPolicy = useMemo(() => {
+    // Let Remotion present the verified H.264 High 3.1 files directly on
+    // the video plane. A canvas copy of every 720p frame is costly on phones.
+    // Retain the host's fallback and retry policy for every other composition.
+    if (!policy?.enabled || policy.preferNativeVideo || !lightStudy || !silentPreview || !playback
+      || playback.output.fps !== 30 || !isPlainLightStudy(playback)
+      || playback.clips.some(clip => (clip.speed ?? 1) !== 1 || clip.keyframes || clip.hold)
+      || typeof document === 'undefined'
+      || !document.createElement('video').canPlayType('video/mp4; codecs="avc1.64001f"')) return policy;
+    return {...policy, preferNativeVideo: true};
+  }, [lightStudy, playback, policy, silentPreview]);
+  if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  const player = (
     <RemotionPreview
       ref={previewRef}
       config={playback}
       silentPreview={silentPreview}
-      initialTime={currentTime}
-      currentTime={currentTime}
-      onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
+      // The Light study film is plain video. The editor chrome uses CSS fonts.
+      canSkipCompositionFonts={lightStudy ? isPlainLightStudy : undefined}
+      firstFrameCover="host"
+      // This embedded monitor is sized by the shell, including below the
+      // standalone editor's 220px minimum in the Agent background.
+      minHeightPx={0}
+      initialTime={store.getState().playback.currentTime}
+      onTimeUpdate={onTimeUpdate}
       playerContainerRef={playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome
@@ -106,34 +151,49 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
       playerControls={false}
     />
   );
+  return <PreviewMediaFailurePolicyProvider policy={previewPolicy}>{player}</PreviewMediaFailurePolicyProvider>;
 });
 
-export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight}: {
+export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight, trackHeights}: {
   active: boolean;
   onReady: () => void;
   rowHeight: number;
+  trackHeights?: Readonly<Record<string, number>>;
 }) {
   const hostObservations = usePublicAstridTimelineObservations();
   useEffect(() => {
     if (active) onReady();
   }, [active, onReady]);
   // Use real, taller rows for the close-up so the labels retain their proportions.
-  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} />;
+  return (
+    <TimelineEditorCoreBody
+      hostObservations={hostObservations}
+      rowHeight={rowHeight}
+      readOnlyTrackHeights={trackHeights}
+      gestureZoom={false}
+      observeViewportBeforePaint
+    />
+  );
 });
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */
 export function PublicAstridInitialSelection() {
-  const {resolvedConfig, selectedClipId} = useTimelineEditorData();
-  // The owner-bound op, not the owner-less store call: the editor swaps in its own selection
-  // slice when it takes ownership, which silently dropped a selection made without the owner
-  // and left the inspector (and the Effects callout's connector target) empty until a click.
-  const selectClip = useTimelineOpsSelector(ops => ops.selectClip);
+  const store = useTimelineStoreApi();
+  const firstClipId = useTimelineDataSelector(({resolvedConfig, selectedClipId}) => {
+    // The journey replaces the opening shots with lake footage on the same track.
+    if (resolvedConfig?.clips.some(clip => clip.id === selectedClipId)) return undefined;
+    return resolvedConfig?.clips[0]?.id;
+  });
   useEffect(() => {
-    const firstClip = resolvedConfig?.clips[0];
-    if (!firstClip || selectedClipId) return;
-    const frame = window.requestAnimationFrame(() => selectClip(firstClip.id));
-    return () => window.cancelAnimationFrame(frame);
-  }, [resolvedConfig, selectedClipId, selectClip]);
+    if (!firstClipId) return;
+    // The parent resets selection in its mount effect. Let it finish, then use
+    // its owner-bound op before the next paint, unless the selection changed.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) store.getState().ops.selectClip(firstClipId);
+    });
+    return () => { cancelled = true; };
+  }, [firstClipId, store]);
   return null;
 }
 
@@ -158,9 +218,17 @@ export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
   return null;
 }
 
-export const PublicAstridInspector = memo(function PublicAstridInspector({active, onReady}: {active: boolean; onReady: () => void}) {
+export const PublicAstridInspector = memo(function PublicAstridInspector({active, onReady, panel, compact}: {
+  compact?: boolean;
+  active: boolean;
+  onReady: () => void;
+  panel?: typeof PropertiesPanelBody;
+}) {
   const hostObservations = usePublicAstridTimelineObservations();
   const effectResources = useRequiredEffectCatalog();
+  // The packed editor already contains the real panel. Only the split entry
+  // needs to suspend and wait for a separate module.
+  const Panel = panel ?? LazyPropertiesPanelBody;
   return (
     <Suspense fallback={(
       <div className="astrid-inspector-loading" data-astrid-inspector-ready="false" role="status" aria-live="polite">
@@ -169,7 +237,7 @@ export const PublicAstridInspector = memo(function PublicAstridInspector({active
     )}>
       <InspectorChunkBoundary active={active} onReady={onReady}>
         <div className="astrid-inspector-panel-frame" data-astrid-inspector-ready="true">
-        <LazyPropertiesPanelBody hostObservations={hostObservations} effectResources={effectResources} />
+          <Panel hostObservations={hostObservations} effectResources={effectResources} compactReadOnly={compact} />
         </div>
       </InspectorChunkBoundary>
     </Suspense>

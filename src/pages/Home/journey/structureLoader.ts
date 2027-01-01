@@ -1,6 +1,8 @@
 // Test the destination surface itself. Some browsers expose OffscreenCanvas
 // but only support WebGL on the page. Three reuses this same WebGL2 context.
 export async function loadStructure(canvas: HTMLCanvasElement | OffscreenCanvas) {
-  if (!canvas.getContext('webgl2', { alpha: true, antialias: true })) return undefined;
+  // All surfaces draw in illustration order, including translucent edges.
+  // Keep antialiasing without allocating a multisampled depth buffer.
+  if (!canvas.getContext('webgl2', { alpha: true, antialias: true, depth: false })) return undefined;
   return (await import('./StructureViewScene')).renderStructure;
 }

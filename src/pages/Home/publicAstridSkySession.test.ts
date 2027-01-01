@@ -21,6 +21,57 @@ function SessionProbe({ value, onSession }: { value: PublicAstridEnvironment; on
 describe('public Astrid sky session', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('animates the reveal and twinkle without recalculating the clock or palette', () => {
+    vi.useFakeTimers();
+    const session = createPublicAstridSkySession({ environment: { ...environment, phone: true }, performanceNow: () => 0 });
+    try {
+      session.mount();
+      session.setManualHours(1);
+      const start = session.getSnapshot();
+      const raster = vi.fn();
+      const move = vi.fn();
+      session.subscribeRaster(raster);
+      session.subscribeParallax(move);
+      vi.advanceTimersByTime(2000);
+      expect(move).toHaveBeenCalled();
+      expect(session.getSnapshot().reveal).toBeCloseTo(1 - (1 - 2000 / 2700) ** 3);
+      expect(session.getSnapshot().reveal).toBeLessThan(1);
+      vi.advanceTimersByTime(720);
+      expect(raster).not.toHaveBeenCalled();
+      expect(session.getSnapshot().reveal).toBe(1);
+      expect(session.getSnapshot().tick).toBe(0);
+      expect(session.getSnapshot().times).toBe(start.times);
+      expect(session.getSnapshot().palette).toBe(start.palette);
+      const phoneTimers = vi.getTimerCount();
+
+      session.setEnvironment(environment);
+      const desktop = session.getSnapshot();
+      expect(vi.getTimerCount()).toBe(phoneTimers + 1);
+      vi.advanceTimersByTime(500);
+      expect(session.getSnapshot().tick).toBe(1);
+      expect(session.getSnapshot().palette).toBe(desktop.palette);
+      session.setManualHours(12);
+      expect(vi.getTimerCount()).toBe(phoneTimers);
+      raster.mockClear();
+      vi.advanceTimersByTime(1800);
+      expect(raster).not.toHaveBeenCalled();
+      expect(session.getSnapshot().tick).toBe(1);
+      session.setManualHours(1);
+      expect(vi.getTimerCount()).toBe(phoneTimers + 1);
+      vi.advanceTimersByTime(500);
+      expect(session.getSnapshot().tick).toBe(2);
+      session.setEnvironment({ ...environment, phone: true });
+      expect(vi.getTimerCount()).toBe(phoneTimers);
+      vi.advanceTimersByTime(500);
+      expect(session.getSnapshot().tick).toBe(2);
+      session.setManualHours(12);
+      expect(session.getSnapshot().hours).toBe(12);
+    } finally {
+      session.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the depth of the sky at the same time on fast and slow displays', () => {
     const queue: FrameRequestCallback[] = [];
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => queue.push(f));
@@ -130,6 +181,14 @@ describe('public Astrid sky session', () => {
       expect(instant.startViewTransition).not.toHaveBeenCalled();
       expect(instant.page.dataset.theme).toBe('dark');
       instant.session.destroy();
+
+      vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+        matches: query.includes('pointer: coarse'),
+      } as MediaQueryList));
+      const touch = crossing(false);
+      expect(touch.startViewTransition).not.toHaveBeenCalled();
+      expect(touch.page.dataset.theme).toBe('dark');
+      touch.session.destroy();
     } finally {
       delete (document as { startViewTransition?: unknown }).startViewTransition;
       vi.useRealTimers();

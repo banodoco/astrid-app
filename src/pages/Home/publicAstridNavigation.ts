@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { isStackedLayout } from './publicAstridLayout';
 import { flushSync } from 'react-dom';
-import { finishPublicTransition } from './publicAstridTransition';
+import { finishPublicTransition, needsLiveControls, prepareLiveWorld, type roomTransition } from './publicAstridTransition';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
 import type { PublicAstridExperience } from './publicAstridMotion';
 
@@ -41,7 +42,8 @@ function skipQuietly(transition: PublicViewTransition | undefined) {
  * without inserting a duplicate badge or changing either page's layout. */
 function prepareBrandBeta(origin: DOMRect, minkOrigin: DOMRect) {
   const home = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
-  const word = home?.querySelector('.astrid-brand-name')?.getBoundingClientRect();
+  const pinned = home?.hasAttribute('data-brand-pinned') && !isStackedLayout();
+  const word = home?.querySelector(pinned ? '.j-home-word' : '.astrid-brand-name')?.getBoundingClientRect();
   const beta = home?.querySelector('.astrid-beta')?.getBoundingClientRect();
   const mink = home?.querySelector<HTMLElement>('.astrid-brand-mink:not(.astrid-brand-mink-glint)');
   const minkBox = mink?.getBoundingClientRect();
@@ -82,6 +84,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
   const environmentRef = useRef(environment);
   environmentRef.current = environment;
   const operationRef = useRef(0);
+  const world = useRef<Animation>();
   const mountedRef = useRef(true);
   const pendingRef = useRef<{ id: number; commit: () => void; transition?: PublicViewTransition; committed: boolean } | null>(null);
   const markerOwnerRef = useRef<number | null>(null);
@@ -104,6 +107,8 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
 
   const invalidate = useCallback(() => {
     operationRef.current += 1;
+    world.current?.cancel();
+    world.current = undefined;
     const pending = pendingRef.current;
     pendingRef.current = null;
     if (pending) {
@@ -112,8 +117,24 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     }
   }, [clearMarker]);
 
-  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: 'shared' | 'brand' | 'sheet' = 'shared') => {
+  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: ReturnType<typeof roomTransition> = 'shared') => {
     invalidate();
+    if (!mountedRef.current) return;
+    const doc = document as TransitionDocument;
+    const inputs = environmentRef.current;
+    // Keep the entire destination live on touch. A snapshot receives the
+    // press on <html>, then can disappear before release. The portal, sky
+    // and real links can all stay in place during the CSS entrance.
+    if (!page || !inputs.visible || inputs.reducedMotion) {
+      flushSync(commit);
+      return;
+    }
+    if (!doc.startViewTransition || needsLiveControls()) {
+      const travel = presentation === 'finale' ? prepareLiveWorld(page === 'vision') : undefined;
+      flushSync(commit);
+      world.current = travel?.();
+      return;
+    }
     const id = operationRef.current;
     let wordmarkOrigin: DOMRect | null = null;
     let minkOrigin: DOMRect | null = null;
@@ -125,16 +146,6 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       flushSync(commit);
       if (markerOwnerRef.current === id && wordmarkOrigin && minkOrigin) prepareBrandBeta(wordmarkOrigin, minkOrigin);
     };
-    const doc = document as TransitionDocument;
-    const inputs = environmentRef.current;
-    // The sky already supplies the same palette to App and Agent. A
-    // document capture for this switch freezes the controls until it
-    // ends. Keep the two views of the editor live, including on desktop.
-    if (!page || !inputs.visible || inputs.reducedMotion || !doc.startViewTransition) {
-      apply();
-      pendingRef.current = null;
-      return;
-    }
     markerOwnerRef.current = id;
     document.documentElement.dataset.astridPageTransition = page;
     document.documentElement.dataset.astridPageTransitionStyle = presentation;
@@ -179,6 +190,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
 
   useEffect(() => {
     if (environment.visible && !environment.reducedMotion) return;
+    world.current?.cancel();
     const pending = pendingRef.current;
     if (!pending) return;
     invalidate();

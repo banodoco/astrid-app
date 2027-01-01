@@ -1,11 +1,126 @@
+/* The tool mirrors the gain of the live music strip. Leave the beat
+   flags full height so they continue to mark the original positions. */
+.j-edit .j-rhythm {
+  background-image: linear-gradient(118deg, #fff2, transparent 37%, #ff8a400b);
+  box-shadow:
+    inset 0 1px 0 #ffffff35,
+    inset 0 -1px 0 #10090112,
+    var(--j-shadow);
+}
+.j-edit .j-rhythm strong svg {
+  color: var(--j-receipt);
+}
+/* A direct link can arrive before the real music track. Keep the
+   extension parked until its first frame can use the live scale. */
+[data-journey-ready='false']:not([data-astrid-readiness='error']) + .j-stage .j-edit .j-rhythm {
+  translate: var(--park, 100vw 0);
+}
+/* Register the three saved marks with the score below. */
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  .j-stage .j-edit .j-rhythm {
+    grid-template-columns: auto;
+    align-content: center;
+  }
+  .j-edit .j-edit-score {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
+    left: var(--edit-zero, 152px);
+    width: var(--edit-width, calc(100% - 157px));
+  }
+  .j-edit .j-edit-score .j-wave {
+    display: block;
+    margin: 0;
+  }
+  .j-edit-score span {
+    position: absolute;
+    top: 100%;
+    translate: -50% 0;
+    font: 12px/1.1 var(--j-mono);
+    color: var(--j-ink);
+    white-space: nowrap;
+  }
+  .j-edit .j-rhythm small {
+    margin: 0;
+  }
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (height < 570px) {
+  .j-edit-score span {
+    display: none;
+  }
+}
+.j-edit .j-bars {
+  transform-origin: 0 36px;
+  scale: 1 var(--edit-volume, 1);
+}
+.j-original-level {
+  opacity: 0;
+}
+/* Leave the initial peaks in pencil while the editor pulls the envelope
+   down. The handle sits on the same edge as the pointer in both layouts. */
+.j-gain {
+  position: absolute;
+  width: var(--edit-span);
+  translate: -50% -50%;
+  height: 1px;
+  background: var(--j-receipt);
+  opacity: 0;
+}
+.j-gain::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  translate: -50% -50%;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--j-receipt);
+  border-radius: 50%;
+  background: var(--astrid-panel);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-edit[data-edit='4'] .j-original-level {
+    --gain-opacity: 0.24;
+    animation: j-gain-drag 1380ms ease-out;
+  }
+  .j-gain {
+    animation: j-gain-drag 1380ms ease-out;
+  }
+  [data-live='true'] .j-edit[data-edit='4'] .j-bars {
+    transition: scale 480ms var(--j-ease);
+  }
+  [data-live='true'] .j-edit[data-edit='3'] .j-beat path {
+    animation: j-mark-beat 610ms ease-out var(--hit);
+  }
+  [data-live='true'] .j-edit[data-edit='3'] .j-edit-score span {
+    animation: j-beat-time 610ms ease-out var(--hit);
+  }
+}
+@keyframes j-gain-drag {
+  0%,
+  77% {
+    opacity: var(--gain-opacity, 1);
+  }
+}
+@keyframes j-beat-time {
+  0%,
+  52% {
+    color: var(--j-receipt);
+  }
+}
+@keyframes j-mark-beat {
+  0%,
+  52% {
+    fill: var(--j-orange);
+    stroke: var(--j-orange);
+    filter: drop-shadow(0 0 3px #ff7a2ead);
+  }
+}
+
 .j-edit-actors {
   position: absolute;
   inset: 0;
   pointer-events: none;
   --drag: 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
-  --pixel: var(--edit-unit);
-  --perch: calc(var(--edit-middle) - 12 * var(--pixel));
-  --rise: calc(var(--edit-rail) - var(--edit-source));
 }
 .j-edit-actors:not([data-ready]) {
   visibility: hidden;
@@ -13,9 +128,24 @@
 .j-edit-actors[data-paused='true'] * {
   animation-play-state: paused !important;
 }
-.j-hand {
+/* The exposed strip is exactly the space between neighbouring clips.
+   The left edge follows the trim and the right edge closes with Astrid. */
+.j-trim-gap {
   position: absolute;
   left: var(--edit-first);
+  width: max(0px, var(--edit-incoming) - var(--edit-first));
+  top: var(--edit-rail);
+  height: var(--edit-depth);
+  background: repeating-linear-gradient(-45deg, #ff7a2e45 0 2px, #ff7a2e12 2px 8px);
+  box-shadow: inset 0 0 0 1px #ff7a2e88;
+  transition:
+    left var(--drag),
+    width var(--drag);
+}
+.j-hand {
+  position: absolute;
+  left: 0;
+  translate: var(--edit-first);
   top: var(--edit-rail);
 }
 .j-pointer {
@@ -30,6 +160,7 @@
   left: 18px;
   top: 19px;
   padding: 3px 9px;
+  white-space: nowrap;
   background: var(--j-orange);
   color: #271810;
   border-radius: 3px 12px 12px;
@@ -49,15 +180,15 @@
   border-radius: 12px 12px 12px 3px;
 }
 .j-edit-actors:is([data-cue='3'], [data-cue='4']) .j-hand {
-  left: var(--edit-music);
-  top: var(--edit-level);
+  top: 0;
+  translate: var(--edit-music) var(--edit-level);
 }
 [data-cue='4'] .j-hand {
   /* Same timing as the waveform in journeyTimeline.css. */
-  transition: top 480ms var(--j-ease);
+  transition: translate 480ms var(--j-ease);
 }
 .j-edit-actors:is([data-cue='5'], [data-cue='6']) .j-hand {
-  left: var(--edit-last);
+  translate: var(--edit-last);
 }
 .j-edit-actors:is([data-cue='5'], [data-cue='6']) .j-pointer span {
   left: auto;
@@ -78,7 +209,8 @@
 .j-edit-actors:is([data-cue='3'], [data-cue='5']) .j-pointer {
   animation: j-approach 520ms var(--j-ease) calc(var(--edit-dwell) - 680ms) both;
 }
-.j-edit-actors:is([data-cue='1'], [data-cue='4'], [data-cue='6']) .j-pointer {
+.j-edit-actors:is([data-cue='1'], [data-cue='4']) .j-pointer,
+.j-edit-actors[data-cue='6'] .j-pointer svg {
   animation:
     j-press 720ms both,
     j-release 320ms ease-in 1060ms forwards;
@@ -87,7 +219,7 @@
   --withdraw: 26px -18px;
 }
 [data-cue='6'] .j-pointer {
-  --withdraw: 8px -20px;
+  --withdraw: -18px 12px;
 }
 .j-edit-actors[data-cue='2'] .j-hand,
 .j-edit-actors[data-reduced='true']:is([data-cue='3'], [data-cue='5']) .j-hand {
@@ -124,181 +256,124 @@
   }
 }
 
-.j-mink-anchor {
+/* Both cursors use the tip as their hotspot. The orange pointer travels
+   with the real seam, pauses to commit each cut, then yields to the editor. */
+.j-agent-cursor {
   position: absolute;
-  left: var(--perch);
   top: var(--edit-rail);
-  font-size: var(--pixel);
+  left: var(--edit-incoming);
+  translate: -2px -2px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px #1f120a66);
 }
-.j-mink-sit,
-.j-mink-dash,
-.j-notice,
-.j-snip {
+.j-agent-cursor svg {
+  display: block;
+  transform-origin: 2px 2px;
+}
+.j-agent-cursor span {
   position: absolute;
-  image-rendering: pixelated;
+  top: 18px;
+  left: 16px;
+  background: #ff872f;
+  color: #281505;
+  padding: 3px 8px;
+  font:
+    650 12px/1.2 system-ui,
+    sans-serif;
+  border-radius: 3px 12px 12px;
 }
-.j-mink-sit {
-  width: 32em;
-  height: 32em;
-  left: -16em;
-  bottom: -7em;
-  transform-origin: center 25em;
-  background: url(/astrid-mink-front.png) center / contain no-repeat;
-}
-.j-notice {
-  left: 25em;
-  top: 3em;
-  width: 3em;
-  height: 10em;
-  background: linear-gradient(var(--j-orange) 70%, transparent 70% 80%, var(--j-orange) 80%);
-  animation: j-notice 0.7s steps(3) both;
-}
-@keyframes j-notice {
-  from {
-    translate: 0 4em;
-  }
-  30%,
-  99% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-.j-mink-dash {
-  font-size: var(--edit-stride);
-  width: 81em;
-  height: 44em;
-  right: -5em;
-  bottom: -1em;
-  background: url('../../../shared/components/MinkRunner/astrid-mink-run.png') 0 0 / 1100% 100% no-repeat;
-  animation:
-    j-stride 0.77s steps(11),
-    j-hide 0.52s steps(1) forwards;
-}
-@keyframes j-stride {
-  to {
-    background-position-x: -891em;
-  }
-}
-@keyframes j-hide {
-  to {
-    opacity: 0;
-  }
-}
-.j-edit-actors:is([data-cue='0'], [data-cue='1']) {
-  --perch: var(--edit-watch);
-}
-.j-edit-actors:is([data-cue='0'], [data-cue='1'], [data-cue='6']) .j-mink-anchor {
-  top: var(--edit-source);
-}
-[data-cue='0'] .j-mink-sit {
-  animation: j-surface 360ms steps(6) both;
-}
-@keyframes j-surface {
-  from {
-    translate: 0 16em;
-    clip-path: inset(0 0 23em);
-  }
-  to {
-    translate: 0 0;
-    clip-path: inset(0 0 7em);
-  }
-}
-
-/* Load the feet, take off, absorb the landing. Horizontal travel stays
-   independent of the vertical arc. Reverse the same leap to return home. */
-@keyframes j-vault {
-  12% {
-    transform: translateX(0);
-  }
-  14% {
-    translate: 0 0;
-    scale: 1 0.82;
-    animation-timing-function: ease-out;
-  }
-  64% {
-    translate: 0 calc(var(--rise) - 5em);
-    scale: 1;
-    animation-timing-function: ease-in;
-  }
-  86% {
-    scale: 1 0.84;
-  }
-  86%,
-  100% {
-    translate: 0 var(--rise);
-    transform: translateX(var(--across));
-  }
-}
-[data-cue='1'] .j-mink-anchor {
-  --across: calc(var(--edit-carry) - var(--edit-watch));
-  animation: j-vault 640ms linear calc(var(--edit-dwell) - 740ms) forwards;
-}
-/* The clip boxes and their rider start together when the editor adopts
-   the new positions, even if it takes a frame to publish them. */
-[data-cue='2'] .j-mink-anchor {
-  left: var(--edit-carry);
+[data-cue='2'] .j-agent-cursor {
   transition: left var(--drag);
-  --across: calc(var(--edit-first) - var(--edit-carry) - 10em);
-  --rise: 0px;
-  animation: j-vault 420ms linear calc(var(--edit-dwell) - 520ms) forwards;
+  animation: j-pickup var(--edit-credit) both;
 }
-[data-cue='2'] .j-mink-dash {
-  scale: -1 1;
-  right: auto;
-  left: -40em;
+[data-cue='3'] .j-agent-cursor {
+  left: var(--edit-cutC);
 }
-.j-edit-actors:is([data-cue='2'], [data-cue='5']) .j-mink-sit {
-  animation: j-arrive 0.52s steps(1);
+[data-cue='3'] .j-cut-pass {
+  animation: j-cursor-cuts 1520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
-[data-cue='5'] .j-mink-anchor {
+.j-cut-pass span {
+  animation: j-cursor-release 270ms var(--j-ease) 1700ms forwards;
+}
+@keyframes j-cursor-release {
+  to {
+    opacity: 0;
+    translate: 3px 8px;
+  }
+}
+.j-cut-pass svg {
+  animation:
+    j-cut-press 500ms var(--j-ease) 200ms 3,
+    j-cursor-release 270ms var(--j-ease) 1700ms forwards;
+}
+[data-cue='5'] .j-agent-cursor {
   left: var(--edit-middle);
   transition: left var(--drag);
+  animation: j-pickup var(--edit-credit) both;
 }
-.j-edit-actors[data-cue='5'][data-reduced='false'] .j-mink-anchor {
-  left: var(--perch);
-  top: var(--edit-source);
-  --across: 12em;
-  animation: j-vault 640ms linear calc(var(--edit-dwell) - 1480ms) reverse backwards;
+[data-cue='5'] .j-agent-cursor span {
+  left: auto;
+  right: 24px;
+  border-radius: 12px 3px 12px 12px;
 }
-@keyframes j-arrive {
+@keyframes j-pickup {
   from {
+    opacity: 0.75;
+    translate: 4px 2px;
+  }
+  8%,
+  78% {
+    opacity: 1;
+    translate: -2px -2px;
+  }
+  to {
     opacity: 0;
+    translate: 4px 12px;
   }
 }
-
-/* Share the opening edge's motion, then bound 220 ms between each
-   landing. After the last mark, turn back to the middle for the retime. */
-[data-cue='3'] .j-mink-anchor {
-  left: var(--edit-first);
-  transition: left 320ms cubic-bezier(0.2, 0.7, 0.2, 1) 200ms;
-  animation: j-bounds 1.5s cubic-bezier(0.28, 0, 0.56, 1) 0.52s both;
+@keyframes j-cut-press {
+  0%,
+  62% {
+    scale: 0.85;
+  }
+  78% {
+    scale: 1.08;
+  }
+  to {
+    scale: 1;
+  }
 }
-[data-cue='3'] .j-mink-sit {
-  left: -26em;
-  --across: calc(var(--edit-middle) - var(--edit-last));
-  --rise: 0px;
-  animation:
-    j-cut-pose 0.5s steps(1) 0.52s 2,
-    j-vault 460ms linear 2240ms forwards;
+/* 200 ms to approach, then 320 ms to drag each shared edge.
+   beatCuts.ts synchronises the native clip handles to this animation. */
+@keyframes j-cursor-cuts {
+  0% {
+    left: var(--edit-incoming);
+  }
+  13.1579% {
+    left: var(--edit-beforeA);
+  }
+  34.2105% {
+    left: var(--edit-cutA);
+  }
+  46.0526% {
+    left: var(--edit-beforeB);
+  }
+  67.1053% {
+    left: var(--edit-cutB);
+  }
+  78.9474% {
+    left: var(--edit-beforeC);
+  }
+  100% {
+    left: var(--edit-cutC);
+  }
 }
-[data-cue='4'] .j-mink-anchor {
-  left: calc(var(--edit-middle) - 10em);
-}
-[data-cue='3'] .j-mink-dash {
-  opacity: 0;
-  animation:
-    j-stride 0.5s steps(11) 0.52s 2,
-    j-bound 0.5s steps(1) 0.52s 2;
-}
-.j-snip {
-  width: 5em;
-  height: 7em;
-  left: 24em;
-  top: 15em;
-  opacity: 0;
-  animation: j-flash 0.5s steps(1) 0.52s 3;
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  .j-edit-actors:is([data-cue='3'], [data-cue='4']) .j-pointer span {
+    left: auto;
+    right: 28px;
+    border-radius: 12px 3px 12px 12px;
+  }
 }
 .j-blade {
   position: absolute;
@@ -306,23 +381,90 @@
   height: var(--edit-guide);
   width: 2px;
   margin-left: -1px;
+  animation: j-clear-guides 420ms ease-in 2240ms forwards;
+}
+@keyframes j-clear-guides {
+  to {
+    opacity: 0;
+  }
+}
+.j-blade::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: var(--j-orange);
   box-shadow: 0 0 0 1px #311b0c55;
   transform-origin: bottom;
   opacity: 0;
-  animation: j-guide 320ms var(--j-ease) forwards;
+  animation: j-guide 320ms var(--j-ease) var(--hit) forwards;
+}
+/* Meet the rising guide at the cut, then follow it down into Music.
+   The compact layout starts at the cut because its score is in Music. */
+.j-blade::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -2px;
+  width: 6px;
+  height: 6px;
+  background: #fff8cc;
+  box-shadow:
+    0 0 0 1px var(--j-orange),
+    0 0 8px 3px #ff7a2e;
+  opacity: 0;
+  --glint: j-cut-glint 440ms ease-out calc(var(--hit) + 320ms);
+  animation: var(--glint);
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  .j-blade::after {
+    animation:
+      j-beat-drop 320ms ease-in var(--hit),
+      var(--glint);
+  }
+}
+@keyframes j-beat-drop {
+  from {
+    translate: 0 calc(-1 * var(--edit-drop));
+    scale: 0.6;
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    scale: 1.4;
+  }
+}
+.j-edit-actors[data-paused='true'] .j-blade::before,
+.j-edit-actors[data-paused='true'] .j-blade::after,
+[data-journey-paused='true'] .j-edit .j-edit-score span,
+[data-journey-paused='true'] .j-edit .j-beat :is(path, circle) {
+  animation-play-state: paused !important;
+}
+@keyframes j-cut-glint {
+  from {
+    opacity: 1;
+    scale: 1.4;
+  }
+  75%,
+  to {
+    translate: 0 calc(var(--edit-guide) - 3px);
+  }
+  75% {
+    opacity: 1;
+  }
 }
 .j-blade-first {
-  left: var(--edit-first);
-  animation-delay: 200ms;
+  left: var(--edit-cutA);
+  --i: 0;
 }
 .j-blade-middle {
-  left: var(--edit-middle);
-  animation-delay: 700ms;
+  left: var(--edit-cutB);
+  --i: 1;
 }
 .j-blade-last {
-  left: var(--edit-last);
-  animation-delay: 1200ms;
+  left: var(--edit-cutC);
+  --i: 2;
 }
 @keyframes j-guide {
   from {
@@ -334,115 +476,16 @@
     opacity: 0.88;
   }
 }
-@keyframes j-flash {
-  0%,
-  42% {
-    opacity: 1;
-  }
-  56% {
-    opacity: 0;
-  }
-}
-@keyframes j-cut-pose {
-  56% {
-    opacity: 0;
-  }
-}
-@keyframes j-bound {
-  56% {
-    opacity: 1;
-    translate: 0 0;
-    animation-timing-function: ease-out;
-  }
-  78% {
-    translate: 0 -8em;
-    animation-timing-function: ease-in;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
-@keyframes j-bounds {
-  0%,
-  18.666% {
-    translate: 0 0;
-  }
-  33.333%,
-  52% {
-    translate: calc(var(--edit-middle) - var(--edit-first)) 0;
-  }
-  66.667%,
-  100% {
-    translate: calc(var(--edit-last) - var(--edit-first)) 0;
-  }
-}
-.j-edit-actors[data-reduced='true'][data-cue='3'] .j-mink-anchor {
-  left: var(--edit-last);
-}
 .j-edit-actors[data-reduced='true'] * {
   animation: none !important;
   transition: none !important;
 }
-.j-edit-actors[data-reduced='false'] .j-mink-sit::after {
-  content: '';
-  position: absolute;
-  left: 13em;
-  top: 12em;
-  width: 2em;
-  height: 1em;
-  background: #ff7a2e;
-  box-shadow: 5em 0 #ff7a2e;
-  opacity: 0;
-  animation: j-blink 4s steps(1) infinite;
-}
-.j-edit-actors[data-paused='true'] .j-mink-sit::after {
-  animation-play-state: paused;
-}
-/* Watch the last trim. Nod once after the new edge and its history
-   entry arrive, then face forward as the pointer lets go. */
-.j-edit-actors[data-cue='6'][data-reduced='false'] .j-mink-sit {
-  animation: j-nod 1500ms steps(1) 100ms;
-}
-@keyframes j-nod {
-  from,
-  to {
-    background-image: url(/astrid-mink-provisional.webp);
-  }
-  8% {
-    scale: 1 1.125;
-  }
-  32% {
-    scale: 1;
-  }
-  39% {
-    scale: 1 0.81;
-  }
-  48% {
-    scale: 1 0.94;
-  }
-  56% {
-    scale: 1 1.06;
-  }
-  65% {
-    scale: 1;
-  }
-}
-@keyframes j-blink {
-  90% {
-    opacity: 1;
-  }
-  93.5% {
-    opacity: 0;
-  }
-}
-
 /* These guides line up with the live action boxes, including on resize. */
 .j-stretch {
   position: absolute;
   top: calc(var(--edit-rail) - 7px);
-  left: calc(var(--edit-first) + 4px);
-  width: calc(var(--edit-middle) - var(--edit-first) - 8px);
+  left: calc(var(--edit-retimeStart) + 4px);
+  width: calc(var(--edit-last) - var(--edit-retimeStart) - 8px);
   height: 6px;
   border: 1.5px solid var(--j-orange);
   border-bottom: 0;
@@ -458,6 +501,7 @@
   border-radius: 4px;
   background: var(--astrid-panel);
   font: 12px var(--j-mono);
+  white-space: nowrap;
 }
 .j-crossfade {
   position: absolute;
@@ -466,10 +510,16 @@
   left: calc(var(--edit-middle) - var(--edit-fade));
   top: var(--edit-rail);
   border: 1px dashed var(--j-orange);
-  background: linear-gradient(to bottom right, #ff7a2e66 48%, var(--j-orange) 49% 51%, #ff7a2e18 52%);
+  background: linear-gradient(to right, #ff7a2e38, #ff7a2e12 50%, #ff7a2e38);
   transition:
     left var(--drag),
     width var(--drag);
+}
+.j-crossfade svg {
+  width: 100%;
+  height: 100%;
+  stroke: var(--j-orange);
+  stroke-width: 1.5;
 }
 /* Draw the bracket along the moving clip. Unfold the overlap from its
    incoming seam only once that seam has arrived. */
@@ -493,11 +543,15 @@
     scale: 0 1;
   }
 }
-@media (max-width: 1099px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .j-edit-actors:not([data-cue='3'], [data-cue='4']) .j-pointer span {
     top: -17px;
     padding: 2px 6px;
     font-size: 10px;
+  }
+  .j-agent-cursor span {
+    font-size: 10px;
+    padding: 2px 6px;
   }
   .j-stretch {
     top: calc(var(--edit-rail) - 3px);
@@ -516,59 +570,114 @@
   }
 }
 
-/* The extra second is the last twenty-eighth of the actual score.
-   The orange fill grows with the same clock as the trim handle. */
+/* Hold the last beat still as the picture extends into the dying note.
+   The score above and the music lane below share the same interval. */
 .j-tail {
   position: absolute;
   top: var(--edit-rail);
-  left: calc(var(--edit-last) - var(--edit-span) / var(--score-seconds));
-  width: calc(var(--edit-span) / var(--score-seconds));
+  left: var(--edit-beat);
+  width: var(--edit-hold);
   height: var(--edit-depth);
   background: linear-gradient(to right, #ff782b22, #ff782b66);
   border-left: 1.5px dashed var(--j-orange);
   border-right: 2px solid var(--j-orange);
   border-radius: 0 6px 6px 0;
-  transform-origin: left center;
 }
-.j-tail span {
+.j-note-decay {
   position: absolute;
-  top: -23px;
-  right: 0;
-  white-space: nowrap;
-  font: 600 12px/1.2 system-ui;
-  color: #271810;
-  background: var(--j-orange);
-  padding: 2px 7px;
-  border-radius: 10px 10px 2px 10px;
+  inset: 0 auto 0 calc(100% - var(--edit-hold));
+  width: var(--edit-hold);
+  background: linear-gradient(to right, #ff782b45, #ff782b0d);
+  border-right: 2px solid var(--j-orange);
 }
-@media (width < 1100px) {
-  .j-tail span {
-    font-size: 10px;
-    top: -18px;
-    padding: 2px 6px;
+.j-edit-actors .j-note-decay {
+  inset: calc(var(--edit-rail) + var(--edit-guide)) auto auto var(--edit-beat);
+  height: calc(var(--edit-score) - var(--edit-guide) - 2px);
+}
+[data-journey-paused='true'] .j-edit :is(.j-original-level, .j-note-decay) {
+  animation-play-state: paused !important;
+}
+/* Keep one name pinned to the handle. Unfold the extra second at
+   the end of the drag, then let just the arrow withdraw. */
+.j-pointer b {
+  display: inline-block;
+  vertical-align: bottom;
+  white-space: pre;
+  overflow: hidden;
+  font: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-edit .j-note-decay {
+    animation: j-ring-out var(--edit-note) linear var(--edit-credit) backwards;
+  }
+  .j-pointer b {
+    animation: j-trim-result 320ms var(--j-ease) var(--edit-credit) backwards;
   }
 }
-
-/* Follow the handle as the final second is added. The receipt appears
-   when the pointer leaves and stays put on the finished cut. */
-@media (prefers-reduced-motion: no-preference) {
-  .j-edit-actors[data-cue='6'][data-reduced='false'] .j-tail {
-    animation: j-overlap var(--drag) backwards;
-    span {
-      animation: j-trim-result 260ms var(--j-rise) 1140ms backwards;
-    }
+@keyframes j-ring-out {
+  from {
+    width: 0;
+    background-color: #ff782b80;
+  }
+  to {
+    width: var(--edit-hold);
+    background-color: transparent;
   }
 }
 @keyframes j-trim-result {
   from {
-    translate: 0 6px;
-    clip-path: inset(100% 0 0 0 round 5px);
+    max-width: 0;
+    opacity: 0;
   }
   to {
-    translate: 0;
-    clip-path: inset(0 round 5px);
+    max-width: 4em;
+    opacity: 1;
   }
 }
-.j-edit-actors[data-cue='6'][data-reduced='true'] .j-pointer span {
-  display: none;
+
+/* On a tall phone, use the space freed by the duplicate row to show
+   the actual cut markers directly above the lane they control. */
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  @container illustration (height >= 270px) {
+    .j-stage .j-edit .j-rhythm {
+      display: block;
+      inset: 11% 1% auto;
+      height: 16%;
+      width: auto;
+      padding: 0;
+      border-radius: 10px;
+    }
+    .j-edit .j-rhythm small,
+    .j-edit .j-score-label {
+      display: none;
+    }
+    .j-edit .j-rhythm strong {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: var(--edit-zero, 12%);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 2px;
+      font: 600 clamp(8px, 2.45cqw, 11px)/1.1 var(--j-sans, sans-serif);
+      letter-spacing: -0.035em;
+      white-space: nowrap;
+    }
+    .j-edit .j-edit-score {
+      position: absolute;
+      inset: 12% auto 13%;
+      left: var(--edit-zero, 12%);
+      width: var(--edit-width, 86%);
+    }
+    .j-edit .j-edit-score span {
+      display: none;
+    }
+    .j-edit .j-wave {
+      display: block;
+      margin: 0;
+      width: 100%;
+      height: 100%;
+    }
+  }
 }

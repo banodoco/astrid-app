@@ -42,12 +42,12 @@ export const PUBLIC_ASTRID_SKY_PIXEL = 6;
 /** The pale App page needs a lighter touch than the dark Agent page for the sky to feel equally present. */
 export const PUBLIC_ASTRID_SKY_DEFAULT_INTENSITY: Record<PublicAstridSkyTheme, number> = { light: 0.3, dark: 0.45 };
 /** The sky is empty this long either side of night, so the sun has set before the moon rises. */
-const MOON_TWILIGHT_HOURS = 0.75;
+export const MOON_TWILIGHT_HOURS = 0.75;
 /** On the arc path the sun's radius as a share of the viewport height: a disc 236% of the screen height,
  *  tuned in review. */
 export const ARC_RADIUS = 1.18;
 /** Height of the arc's top, as a share of the viewport height: high enough to clear the editor. */
-const ARC_PEAK = 0.07;
+export const ARC_PEAK = 0.07;
 /** Sun and moon radius as a share of the viewport height. */
 export const SKY_RADIUS = 1.25;
 const SYNODIC_MONTH_DAYS = 29.530588853;
@@ -487,25 +487,32 @@ function blendPalette(darkness: number): SkyPalette {
 
 /** Moon tones, in the order the pre-drawn moon texture refers to them. */
 const MOON_TONES = ['moonHighlight', 'moonLit', 'moonLimb', 'moonCraterShadow', 'moonMare', 'moonShadow'] as const;
-/** A stand-in palette whose moon tones are numbered markers, so the moon can be drawn once as tone slots
- *  and coloured with whatever the blended palette is at draw time. */
-const MOON_MARKERS = Object.fromEntries(MOON_TONES.map((tone, i) => [tone, [i + 1, 0, 0]])) as unknown as SkyPalette;
+/** Each texture byte selects a tone in the current palette. Zero is outside the disc. */
+const MOON_MARKERS = Object.fromEntries(MOON_TONES.map((tone, i) => [tone, i + 1])) as Record<typeof MOON_TONES[number], number>;
+
+// Keep each feature's original index when selecting just those that touch a row.
+function moonFeatures(circles: readonly [number, number, number][]) {
+  return circles.map(([x, y, radius], index) => ({ x, y, radius, index }));
+}
 
 /** Lunar seas, roughly where they sit on the real near side (x right, y down, radius 1). */
-const MARIA: ReadonlyArray<readonly [number, number, number]> = [
+const MARIA = moonFeatures([
   [-0.36, -0.44, 0.27], [0.14, -0.4, 0.17], [0.31, -0.06, 0.2], [0.67, -0.3, 0.11],
   [-0.63, 0.02, 0.31], [-0.17, 0.44, 0.17], [0.55, 0.22, 0.13], [-0.03, 0.12, 0.1],
-];
+]);
+const MARE_BASE = 0.82;
+const MARE_VARIATION = 0.36;
+const MARE_MAX = MARE_BASE + MARE_VARIATION;
 
 /** Named craters at roughly their real positions: Tycho, Copernicus, Kepler, Plato, Aristarchus,
  *  Langrenus, Petavius, Clavius, Grimaldi, Theophilus, Albategnius, Ptolemaeus and a few small ones. */
-const CRATERS: ReadonlyArray<readonly [number, number, number]> = [
+const CRATERS = moonFeatures([
   [-0.12, 0.7, 0.07], [-0.33, -0.03, 0.075], [-0.56, -0.07, 0.045], [-0.15, -0.73, 0.055],
   [-0.68, -0.29, 0.035], [0.79, 0.14, 0.06], [0.68, 0.43, 0.065], [-0.07, 0.86, 0.075],
   [-0.86, 0.04, 0.055], [0.33, 0.3, 0.055], [0.03, 0.36, 0.06], [-0.06, 0.24, 0.065],
   [0.46, -0.56, 0.035], [0.21, 0.6, 0.045], [-0.42, 0.52, 0.04], [0.56, -0.1, 0.03],
   [-0.3, 0.3, 0.03], [0.1, -0.15, 0.025],
-];
+]);
 
 function hash(i: number, j: number): number {
   let n = (i * 374761393 + j * 668265263) | 0;
@@ -558,36 +565,17 @@ export interface PublicAstridSkyRenderInput {
   showEnvironment?: boolean;
   /** Per pixel, how far to quiet the sky behind the page's text: 0 (not at all) to QUIET_LEVELS. */
   quiet?: Uint8Array;
+  /** Keep the moon intact when the final headline is centred on it.
+   * Stars and clouds still soften behind the words. */
+  preserveMoonDetail?: boolean;
+  /** Normalised camera position on the scroll from the hero to the closing panel. */
+  centre?: { x: number; y: number };
+  /** Keep one map of the lunar surface across a continuous change of scale. */
+  moonMapRadius?: number;
+  /** Fraction of the low sun still illuminating the single disc at twilight. */
+  twilightSun?: number;
   /** The moon's size relative to the sun's (1 = the same, as in the real sky). */
   moonScale?: number;
-}
-
-function moonPixel(nx: number, ny: number, distance: number, outline: number, phase: number, palette: SkyPalette): Rgb {
-  if (distance > 1 - outline) return palette.moonLimb;
-  const waxing = phase < 0.5;
-  const limb = Math.sqrt(Math.max(0, 1 - ny * ny));
-  const terminatorX = (waxing ? 1 : -1) * Math.cos(2 * Math.PI * phase) * limb;
-  const towardSun = waxing ? nx - terminatorX : terminatorX - nx;
-  if (towardSun <= 0) return palette.moonShadow;
-
-  // Sunlight comes from the lit side; crater walls facing it light up, the opposite walls fall into shadow.
-  const lightX = waxing ? 1 : -1;
-  for (const [cx, cy, r] of CRATERS) {
-    const dx = nx - cx;
-    const dy = ny - cy;
-    const d = Math.hypot(dx, dy);
-    if (d > r) continue;
-    const facing = (dx * lightX + dy * 0.35) / r;
-    if (d > r * 0.72) return facing > 0.15 ? palette.moonHighlight : facing < -0.15 ? palette.moonCraterShadow : palette.moonLit;
-    return facing > 0.35 ? palette.moonCraterShadow : palette.moonMare;
-  }
-
-  const wobble = 0.82 + 0.36 * noise(nx * 6 + 11, ny * 6 + 3);
-  const inMare = MARIA.some(([mx, my, mr]) => Math.hypot(nx - mx, ny - my) < mr * wobble);
-  // Volume: one stepped band along the rim and another along the terminator.
-  const nearEdge = distance > 0.9 || towardSun < 0.1;
-  if (inMare) return nearEdge ? palette.moonCraterShadow : palette.moonMare;
-  return nearEdge ? palette.moonLimb : palette.moonLit;
 }
 
 /** Clouds sit on a loop just over one viewport wide (so few are ever off-screen), spaced evenly and
@@ -773,19 +761,6 @@ interface MoonTexture {
 }
 const MARE_FEATURE = 1 + CRATERS.length;
 
-/** The crater or sea a lit pixel of the moon belongs to, matching moonPixel's choices. */
-function moonFeature(nx: number, ny: number, distance: number, outline: number, phase: number): number {
-  if (distance > 1 - outline) return 0;
-  const waxing = phase < 0.5;
-  const limb = Math.sqrt(Math.max(0, 1 - ny * ny));
-  const terminatorX = (waxing ? 1 : -1) * Math.cos(2 * Math.PI * phase) * limb;
-  if ((waxing ? nx - terminatorX : terminatorX - nx) <= 0) return 0;
-  const crater = CRATERS.findIndex(([cx, cy, r]) => Math.hypot(nx - cx, ny - cy) <= r);
-  if (crater >= 0) return 1 + crater;
-  const wobble = 0.82 + 0.36 * noise(nx * 6 + 11, ny * 6 + 3);
-  const mare = MARIA.findIndex(([mx, my, mr]) => Math.hypot(nx - mx, ny - my) < mr * wobble);
-  return mare >= 0 ? MARE_FEATURE + mare : 0;
-}
 /** One current texture/field/mask, owned by the Site's renderer, never a module singleton. */
 export interface PublicAstridSkyRasterCache {
   moon: MoonTexture | null;
@@ -808,14 +783,58 @@ function moonTexture(radius: number, phase: number, cache: PublicAstridSkyRaster
   const outline = 1.5 / radius;
   const tones = new Uint8Array(size * size);
   const features = new Uint8Array(size * size);
+  const lightX = phase < 0.5 ? 1 : -1;
+  const phaseX = lightX * Math.cos(2 * Math.PI * phase);
+
+  // Record the feature when choosing its tone. Reject distant shapes by their
+  // bounds, keeping the exact distance test for pixels near a wall or coast.
+  function litTone(
+    nx: number, ny: number, index: number, nearEdge: boolean,
+    craters: typeof CRATERS, seas: typeof MARIA,
+  ) {
+    for (const crater of craters) {
+      const r = crater.radius;
+      const dx = nx - crater.x;
+      if (Math.abs(dx) > r) continue;
+      const dy = ny - crater.y;
+      const d = Math.hypot(dx, dy);
+      if (d > r) continue;
+      features[index] = 1 + crater.index;
+      // The crater wall facing the sun lights up, the opposite wall falls into shadow.
+      const facing = (dx * lightX + dy * 0.35) / r;
+      if (d > r * 0.72) {
+        if (facing > 0.15) return MOON_MARKERS.moonHighlight;
+        return facing < -0.15 ? MOON_MARKERS.moonCraterShadow : MOON_MARKERS.moonLit;
+      }
+      return facing > 0.35 ? MOON_MARKERS.moonCraterShadow : MOON_MARKERS.moonMare;
+    }
+
+    let wobble: number | undefined;
+    for (const sea of seas) {
+      const dx = nx - sea.x;
+      if (Math.abs(dx) >= sea.radius * MARE_MAX) continue;
+      wobble ??= MARE_BASE + MARE_VARIATION * noise(nx * 6 + 11, ny * 6 + 3);
+      if (Math.hypot(dx, ny - sea.y) >= sea.radius * wobble) continue;
+      features[index] = MARE_FEATURE + sea.index;
+      return nearEdge ? MOON_MARKERS.moonCraterShadow : MOON_MARKERS.moonMare;
+    }
+    return nearEdge ? MOON_MARKERS.moonLimb : MOON_MARKERS.moonLit;
+  }
+
   for (let ty = 0; ty < size; ty++) {
+    const ny = (ty + 0.5 - half) / radius;
+    const terminatorX = phaseX * Math.sqrt(Math.max(0, 1 - ny * ny));
+    const craters = CRATERS.filter(crater => Math.abs(ny - crater.y) <= crater.radius);
+    const seas = MARIA.filter(sea => Math.abs(ny - sea.y) < sea.radius * MARE_MAX);
     for (let tx = 0; tx < size; tx++) {
       const nx = (tx + 0.5 - half) / radius;
-      const ny = (ty + 0.5 - half) / radius;
       const distance = Math.hypot(nx, ny);
       if (distance >= 1) continue;
-      tones[ty * size + tx] = moonPixel(nx, ny, distance, outline, phase, MOON_MARKERS)[0];
-      features[ty * size + tx] = moonFeature(nx, ny, distance, outline, phase);
+      const index = ty * size + tx;
+      const towardSun = lightX * (nx - terminatorX);
+      if (distance > 1 - outline) tones[index] = MOON_MARKERS.moonLimb;
+      else if (towardSun <= 0) tones[index] = MOON_MARKERS.moonShadow;
+      else tones[index] = litTone(nx, ny, index, distance > 0.9 || towardSun < 0.1, craters, seas);
     }
   }
   cache.moon = { key, size, tones, features };
@@ -843,8 +862,7 @@ const QUIET_FULL_SHARE = 0.5;
  *  Stepped finely so the sky only redraws a thing when its share has really moved. */
 const quietShare = (sum: number, count: number) => (count ? Math.round(Math.min(1, sum / count / QUIET_FULL_SHARE) * 12) / 12 : 0);
 
-/** Builds the moon texture ahead of time (it takes ~100ms on large screens), so the first moon frame of
- *  a replay doesn't stutter. */
+/** Build the moon texture ahead of time so the first moon frame of a replay doesn't stutter. */
 export function preparePublicAstridSkyMoon(rows: number, phase: number, size: number, moonScale = 1, cache = createPublicAstridSkyRasterCache()): void {
   moonTexture(size * rows * moonScale, phase, cache);
 }
@@ -912,6 +930,27 @@ function starField(columns: number, rows: number, cache: PublicAstridSkyRasterCa
 /** About one star in eight twinkles on its own slow cycle, stepping between a few flat levels rather
  *  than fading, so it reads as pixel animation. */
 const TWINKLE_LEVELS = [1, 1, 1, 1, 0.75, 0.45, 0.75, 1, 1, 1, 1, 1] as const;
+/** In fractions of the raster, before reveal and whole-pixel rounding.
+ *  Both resting frames and the moving camera share these same tracks. */
+export function skyDiscCentre(
+  state: PublicAstridSkyState,
+  path: PublicAstridSkyRenderInput['path'],
+  radius: number,
+  lift: number,
+) {
+  const below = 1 + radius;
+  if (state.body === 'none') return { x: 0.6, y: below + radius };
+  if (path === 'arc') {
+    const angle = Math.PI * state.progress;
+    return {
+      x: 0.5 - 0.55 * Math.cos(angle),
+      y: below - (below - ARC_PEAK + lift) * Math.sin(angle),
+    };
+  }
+  const top = state.body === 'moon' ? 0.55 : -0.6;
+  return { x: 0.6, y: below + (top - below - lift) * Math.max(0, state.altitude) };
+}
+
 /** The visible disc also changes the amount of sky left for the clouds and stars. */
 export function skyBodyVisible({ state, showSun, showMoon }: PublicAstridSkyRenderInput): boolean {
   return state.body === 'sun' ? showSun !== false : state.body === 'moon' && showMoon !== false;
@@ -919,6 +958,11 @@ export function skyBodyVisible({ state, showSun, showMoon }: PublicAstridSkyRend
 
 /** How much darkening it takes a star to go from invisible to fully out. */
 const STAR_EMERGE = 0.25;
+
+// At the horizon the body switches to the lunar texture. Use the exact
+// last solar colours there, even when the clouds have changed to mauve.
+const horizon = blendPalette(DIMMING_BEFORE_SUNSET_HOURS / (DIMMING_BEFORE_SUNSET_HOURS + DARK_AFTER_SUNSET_HOURS));
+const horizonHeart = mix(horizon.sunLow, horizon.sunHigh, 0.35);
 
 /**
  * Paints the sky into an RGBA buffer, one entry per art pixel. Pixels outside the sky stay
@@ -943,24 +987,13 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   const radius = (input.size ?? (arc ? ARC_RADIUS : SKY_RADIUS)) * rows * (state.body === 'moon' ? input.moonScale ?? 1 : 1);
   const bodyVisible = skyBodyVisible(input);
   // On the horizon the disc sits wholly below the viewport, so it rises up from the bottom edge and
-  // sinks back out of view instead of vanishing. Positions are whole art pixels so edges never shimmer.
-  const below = rows + radius;
-  let centreX: number;
-  let centreY: number;
-  if (state.body === 'none') {
-    centreX = Math.round(0.6 * columns);
-    centreY = Math.round(below + radius);
-  } else if (arc) {
-    // Rises lower left, climbs the open left side, crosses above the editor at its top, sets on the right.
-    const angle = Math.PI * state.progress;
-    centreX = Math.round((0.5 - 0.55 * Math.cos(angle)) * columns);
-    centreY = Math.round(below - (below - ARC_PEAK * rows) * Math.sin(angle) + (1 - reveal) * 0.22 * rows - lift * rows * Math.sin(angle));
-  } else {
-    // The sun climbs until it is mostly cropped off the top; the moon peaks lower so its face stays legible.
-    const top = state.body === 'moon' ? 0.55 * rows : -0.6 * rows;
-    centreX = Math.round(0.6 * columns);
-    centreY = Math.round(below + (top - below) * Math.max(0, state.altitude) + (1 - reveal) * 0.22 * rows - lift * rows * Math.max(0, state.altitude));
-  }
+  // sinks back out of view instead of vanishing. During a glide the camera
+  // already aligned both endpoints. Sample its exact disc on the pixel grid.
+  const centre = input.centre ?? skyDiscCentre(state, input.path, radius / rows, lift);
+  const gridX = centre.x * columns;
+  const gridY = (centre.y + (1 - reveal) * 0.22) * rows;
+  const centreX = input.centre ? gridX : Math.round(gridX);
+  const centreY = input.centre ? gridY : Math.round(gridY);
   // The travelling disc covers far less of the page, so it can carry twice the strength and still sit back.
   const alpha = Math.round(255 * Math.min(1, intensity * (arc ? 2 : 1)) * reveal);
   // Stars and clouds keep their own opacity: tied to the body's, they vanish on the faint App side.
@@ -1013,18 +1046,23 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
         }
       }
     } else {
-      const texture = moonTexture(radius, phase, cache);
+      // Build the crater map once at opening resolution. Sample it on
+      // the original pixel grid as the camera moves. Only the disc edge
+      // is drawn at the new radius, so the outline stays a pixel thick.
+      const mapRadius = input.moonMapRadius === undefined ? radius : input.moonMapRadius * rows;
+      const texture = moonTexture(mapRadius, phase, cache);
       const offset = texture.size / 2;
+      const sample = (d: number) => Math.floor(offset + (d + 0.5) * (mapRadius / radius));
       // Each feature fades evenly across its shape, by how much of it is behind the text.
       const { featureQuiet, featureSize } = cache;
       featureQuiet.fill(0);
       featureSize.fill(0);
-      if (input.quiet) {
+      if (input.quiet && !input.preserveMoonDetail) {
         for (let y = y0; y < y1; y++) {
-          const ty = y - centreY + offset;
+          const ty = sample(y - centreY);
           if (ty < 0 || ty >= texture.size) continue;
           for (let x = x0; x < x1; x++) {
-            const tx = x - centreX + offset;
+            const tx = sample(x - centreX);
             if (tx < 0 || tx >= texture.size) continue;
             const feature = texture.features[ty * texture.size + tx];
             if (!feature) continue;
@@ -1037,15 +1075,18 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
       // A crater or sea can span hundreds of pixels. Mix each of its tones
       // once per frame, even when the text changes how gently it is drawn.
       const shades: Rgb[] = [];
+      const sun = input.twilightSun ?? 0;
+      const warm: Rgb[] = [];
       for (let y = y0; y < y1; y++) {
-        const ty = y - centreY + offset;
-        if (ty < 0 || ty >= texture.size) continue;
+        const dy = y + 0.5 - centreY;
+        const ty = sample(y - centreY);
         for (let x = x0; x < x1; x++) {
-          const tx = x - centreX + offset;
-          if (tx < 0 || tx >= texture.size) continue;
+          const dx = x + 0.5 - centreX;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= radius * radius) continue;
+          const tx = sample(x - centreX);
           const index = ty * texture.size + tx;
-          const tone = texture.tones[index];
-          if (!tone) continue;
+          const tone = texture.tones[index] || MOON_MARKERS.moonLimb;
           // A crater or sea fades as a whole into the plain lit surface; everything else is as drawn.
           const feature = texture.features[index];
           const detail = palette[MOON_TONES[tone - 1]];
@@ -1053,7 +1094,18 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
           const color = feature && featureQuiet[feature]
             ? (shades[key] ??= mix(detail, palette.moonLit, featureQuiet[feature]))
             : detail;
-          write(x, y, color, alpha);
+          if (!sun) {
+            write(x, y, color, alpha);
+            continue;
+          }
+          // One silhouette across twilight. The pale heart and the two
+          // outer bands acquire the phase and markings of the local moon.
+          const distance = d2 / (radius * radius);
+          const heart = distance < 0.25;
+          const band = distance < 0.64 ? 1 : distance < 0.81 ? 0.6 : 0.3;
+          const slot = key * 2 + Number(heart);
+          const tint = warm[slot] ??= mix(color, heart ? horizonHeart : horizon.sunLow, sun);
+          write(x, y, tint, alpha * (1 + sun * (band - 1)));
         }
       }
     }

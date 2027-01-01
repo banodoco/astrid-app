@@ -2,6 +2,8 @@ export type PublicAstridAudience = 'app' | 'agent';
 
 export type PublicAstridExperience = { audience: PublicAstridAudience };
 
+export const editorTilt = { pitch: 4, yaw: 5, ease: 0.1 } as const;
+
 /** How much of the remaining distance to cover on this paint. Keep the
  * original 60 Hz curve when frames arrive early or the browser misses one.
  * The first sample after rest only takes one step, however long the pause.

@@ -136,12 +136,22 @@ export function FirstFrameCover({ settling, children, getCurrentFrame }: { settl
 // exact video bounds at every resolution and stage size without a second fit.
 // Never gated on admitted-element readiness: media plays while project elements load, and an element clip whose
 // component is not (yet) available shows its own placeholder with the reason (TimelineRenderer).
-function PreviewComposition({ settling, getCurrentFrame, previewRevision: _previewRevision, ...props }: ComponentProps<typeof TimelineRenderer> & { settling: boolean; getCurrentFrame: () => number | undefined; previewRevision: PreviewRevision }) {
-  return (
-    <FirstFrameCover settling={settling} getCurrentFrame={getCurrentFrame}>
-      <TimelineRenderer {...props} />
-    </FirstFrameCover>
-  );
+function PreviewComposition({
+  settling, getCurrentFrame, previewRevision: _previewRevision, firstFrameCover, skipLocalFonts = false, ...props
+}: ComponentProps<typeof TimelineRenderer> & {
+  settling: boolean;
+  getCurrentFrame: () => number | undefined;
+  previewRevision: PreviewRevision;
+  firstFrameCover: 'host' | 'player';
+}) {
+  // Keep the font loader mounted once requested so its pending render hold can finish.
+  const [fontsRequested, setFontsRequested] = useState(!skipLocalFonts);
+  if (!skipLocalFonts && !fontsRequested) setFontsRequested(true);
+  const film = <TimelineRenderer {...props} skipLocalFonts={skipLocalFonts && !fontsRequested} />;
+  // A host with a poster already waits for the decoded picture. A second
+  // cover here would expose its loading colour as the poster lifts.
+  if (firstFrameCover === 'host') return film;
+  return <FirstFrameCover settling={settling} getCurrentFrame={getCurrentFrame}>{film}</FirstFrameCover>;
 }
 
 interface PendingSeek {
@@ -160,10 +170,14 @@ interface RemotionPreviewProps {
   initialTime?: number;
   /** @deprecated Compatibility only; ignored. Use initialTime or PreviewHandle.seek. */
   currentTime?: number;
+  /** Set to 'host' when the embedding surface covers the player until the first picture is ready. */
+  firstFrameCover?: 'host' | 'player';
   /** Optional host-owned outlet for transport controls (e.g. public shells). */
   transportOutlet?: HTMLElement | null;
   /** Skip the audio clock for verified silent examples, without changing viewer preferences. */
   silentPreview?: boolean;
+  /** Opt out of composition fonts when the host verifies the delivered config needs no text rendering. */
+  canSkipCompositionFonts?: (config: ResolvedTimelineConfig) => boolean;
   /** Provenance of the config that is allowed to reach the Player. */
   previewRevision?: PreviewRevision;
   /** Volume, speed and fullscreen beside the transport (default). A staged shell that
@@ -196,7 +210,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, silentPreview = false, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, firstFrameCover = 'player', compact = false, touchChrome = false, initialTime = 0, playerControls = true, silentPreview = false, canSkipCompositionFonts, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -330,9 +344,11 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     config: renderedConfig,
     getCurrentFrame,
     settling: shotsSettling,
+    firstFrameCover,
     previewRevision: delivery.revision,
+    skipLocalFonts: canSkipCompositionFonts?.(deferredConfig),
     ...(runtime?.astridElementHost ? { astridElementHost: runtime.astridElementHost } : {}),
-  }), [delivery.revision, renderedConfig, shotsSettling, runtime?.astridElementHost, getCurrentFrame]);
+  }), [delivery.revision, renderedConfig, shotsSettling, runtime?.astridElementHost, getCurrentFrame, firstFrameCover, canSkipCompositionFonts, deferredConfig]);
   // The tour's demo timeline can never be saved, so "Unsaved local" and "Preview unavailable" would only be noise.
   const touring = tourIdle;
   const displayedRevisionLabel = touring ? '' : previewRevisionLabel(delivery.revision);
@@ -656,7 +672,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [exitFullscreen, fullscreen, seek, togglePlayPause, wakeChrome]);
+  }, [exitFullscreen, fullscreen, panelId, seek, togglePlayPause, wakeChrome]);
 
   // Fullscreen picture: a mouse click plays or pauses (a double click leaves); a tap shows or
   // hides the controls, as phone players do.

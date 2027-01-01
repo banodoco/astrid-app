@@ -1,3 +1,4 @@
+import * as installed from './installedEditorServices';
 import { admittedCatalogEntries, getAdmittedElementSelection, subscribeAdmittedElements, setAdmittedElementScope, refreshAdmittedElements } from '../runtime/admitted-elements';
 import { useVideoEditorPreviewComposition } from '../components/PreviewPanel/useVideoEditorPreviewComposition.ts';
 import { bindElementParameterOwner } from '../hooks/useTimelineSave.ts';
@@ -1043,6 +1044,7 @@ function VideoEditorProviderInstance({
   }, [extensionHostEnabled, operationalEmitter]);
 
   const assembly = useEditorRuntimeAssembly({
+    installed,
     extensions,
     documents: dataProvider.documents,
     loadAssetProfile: dataProvider.loadAssetProfile?.bind(dataProvider),

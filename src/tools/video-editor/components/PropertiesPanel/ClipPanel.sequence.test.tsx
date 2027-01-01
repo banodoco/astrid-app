@@ -157,12 +157,14 @@ const renderClipPanel = ({
   activeTab = 'effects',
   onChange = vi.fn(),
   readOnly = false,
+  compactReadOnly = false,
   deviceClass = 'desktop',
 }: {
   clip?: ResolvedTimelineClip;
   activeTab?: ClipTab;
   onChange?: ReturnType<typeof vi.fn>;
   readOnly?: boolean;
+  compactReadOnly?: boolean;
   deviceClass?: ComponentProps<typeof ClipPanel>['deviceClass'];
 } = {}) => {
   const setActiveTab = vi.fn();
@@ -173,6 +175,7 @@ const renderClipPanel = ({
       track={visualTrack}
       deviceClass={deviceClass}
       readOnly={readOnly}
+      compactReadOnly={compactReadOnly}
       interactionMode="move"
       hasPredecessor={false}
       onChange={onChange}
@@ -198,6 +201,22 @@ const renderClipPanel = ({
 };
 
 describe('ClipPanel sequence inspector', () => {
+  it('keeps clip tabs interactive without mounting the hidden values of a compact read-only inspector', () => {
+    const { setActiveTab } = renderClipPanel({ clip: mediaClip, readOnly: true, compactReadOnly: true, activeTab: 'position' });
+    expect(screen.queryByLabelText('Clip inspector values')).not.toBeInTheDocument();
+    const tab = screen.getByRole('tab', { name: 'Position' });
+    const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+    expect(panel).toHaveAttribute('role', 'tabpanel');
+    expect(panel).not.toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Timing' }));
+    expect(setActiveTab).toHaveBeenCalledWith('timing');
+  });
+
+  it('never strips editable controls from a compact inspector', () => {
+    renderClipPanel({ clip: mediaClip, compactReadOnly: true, activeTab: 'position' });
+    expect(screen.getByRole('button', { name: 'Reset position' })).toBeEnabled();
+  });
+
   it('keeps read-only inspector values navigable while disabling editing and hiding touch actions', () => {
     renderClipPanel({ clip: mediaClip, readOnly: true, deviceClass: 'mobile', activeTab: 'position' });
 

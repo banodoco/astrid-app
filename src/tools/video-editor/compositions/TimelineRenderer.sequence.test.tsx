@@ -5,7 +5,7 @@ import { TimelineRenderer as TimelineRendererImplementation } from '@/tools/vide
 import { continuousEffects } from '@/tools/video-editor/effects/index.tsx';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types';
 import type { ClipRendererProps } from '@/tools/video-editor/clip-types/ClipTypeRegistry';
-import type { ComponentProps, FC, PropsWithChildren } from 'react';
+import { createContext, useContext, type ComponentProps, type FC, type PropsWithChildren } from 'react';
 import {
   SEQUENCE_COMPONENT_REGISTRY,
   describeClipCapabilityWith,
@@ -25,6 +25,7 @@ const sequenceProps = vi.hoisted((): Array<Record<string, unknown>> => []);
 const visualClipMock = vi.hoisted(() => vi.fn());
 const textClipMock = vi.hoisted(() => vi.fn());
 const postprocessPreviewMock = vi.hoisted(() => vi.fn());
+const audioProviderRender = vi.hoisted(() => vi.fn());
 const mockShaderRegistryGet = vi.hoisted(() => vi.fn());
 const mockShaderRegistryHas = vi.hoisted(() => vi.fn());
 const astridElementComponentMock = vi.hoisted(() => vi.fn());
@@ -36,6 +37,7 @@ const fixtureAstridElementHost: AstridElementHost = {
   describeClipCapability: describeClipCapabilityWith,
 };
 let currentFrame = 0;
+const FrameContext = createContext<number | null>(null);
 let simulatePremount = false;
 let currentEnvironment = {
   isRendering: false,
@@ -73,7 +75,7 @@ vi.mock('remotion', async () => {
       return <div data-testid="sequence">{children}</div>;
     },
     Series: ({ children }: PropsWithChildren) => <div data-testid="series">{children}</div>,
-    useCurrentFrame: () => currentFrame,
+    useCurrentFrame: () => useContext(FrameContext) ?? currentFrame,
     useVideoConfig: () => ({ fps: 30, width: 1920, height: 1080, durationInFrames: 30 }),
     useRemotionEnvironment: () => currentEnvironment,
     interpolate: (value: number) => value,
@@ -172,16 +174,15 @@ vi.mock('@banodoco/timeline-composition/theme-api', async () => {
 
 vi.mock('@/tools/video-editor/compositions/AudioAnalysisProvider', async () => {
   return {
-    AudioAnalysisProvider: ({ children, enabled = true }: PropsWithChildren<{ enabled?: boolean }>) => enabled ? (
-      <div data-testid="audio-analysis-provider">{children}</div>
-    ) : (
-      <>{children}</>
-    ),
+    AudioAnalysisProvider: ({ children, enabled = true }: PropsWithChildren<{ enabled?: boolean }>) => {
+      audioProviderRender();
+      return enabled ? <div data-testid="audio-analysis-provider">{children}</div> : <>{children}</>;
+    },
   };
 });
 
 vi.mock('@/tools/video-editor/compositions/LocalFontFaces.tsx', () => ({
-  LocalFontFaces: () => null,
+  LocalFontFaces: () => <span hidden data-testid="composition-font-loader" />,
 }));
 
 vi.mock('@/tools/video-editor/compositions/VisualClip', () => ({
@@ -461,6 +462,14 @@ describe('TimelineRenderer track lifetime', () => {
 });
 
 describe('TimelineRenderer registered sequences', () => {
+  it('loads composition fonts by default and honors a preview opt-out', () => {
+    const config = buildConfig();
+    const view = render(<TimelineRenderer config={config} skipLocalFonts />);
+    expect(screen.queryByTestId('composition-font-loader')).not.toBeInTheDocument();
+    view.rerender(<TimelineRenderer config={config} />);
+    expect(screen.getByTestId('composition-font-loader')).toBeInTheDocument();
+  });
+
   it('prerolls an incoming text transition and stops at the authored end', async () => {
     const { TextClipSequence } = await vi.importActual<typeof import('@/tools/video-editor/compositions/TextClip.tsx')>(
       '@/tools/video-editor/compositions/TextClip.tsx',
@@ -1005,6 +1014,19 @@ describe('TimelineRenderer postprocess shader preview', () => {
     },
     status: 'active',
   };
+
+  it('updates the shader clock without rebuilding the audio and composition tree', () => {
+    mockShaderRegistryGet.mockReturnValue(postprocessRecord);
+    const composition = <TimelineRenderer astridElementHost={fixtureAstridElementHost} config={{
+      ...buildConfig({ theme: '2rp' }), app: { shaderPostprocess: postprocessShader },
+    }} />;
+    const preview = (frame: number) => <FrameContext.Provider value={frame}>{composition}</FrameContext.Provider>;
+    const view = render(preview(0));
+    audioProviderRender.mockClear();
+    view.rerender(preview(45));
+    expect(screen.getByTestId('timeline-postprocess-shader-preview')).toHaveAttribute('data-frame', '45');
+    expect(audioProviderRender).not.toHaveBeenCalled();
+  });
 
   it('mounts one timeline-scope postprocess preview layer in browser preview coordinates', () => {
     currentFrame = 45;

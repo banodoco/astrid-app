@@ -20,6 +20,8 @@ export interface TimeRulerProps {
   setInputModalityFromPointerType: (pointerType: string | null | undefined) => TimelineInputModality;
   /** Label major ticks as `m:ss` (touch) instead of `m:ss.cc`. */
   compactLabels?: boolean;
+  /** Only for short, bounded timelines that fit within the canvas's tick budget. */
+  renderAllTicks?: boolean;
   gutterActions?: ReactNode;
 }
 
@@ -45,6 +47,7 @@ export function TimeRuler({
   setGestureOwner,
   setInputModalityFromPointerType,
   compactLabels = false,
+  renderAllTicks = false,
   gutterActions,
 }: TimeRulerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -61,7 +64,7 @@ export function TimeRuler({
 
   useEffect(() => {
     const element = containerRef.current;
-    if (!element) {
+    if (!element || renderAllTicks) {
       return undefined;
     }
 
@@ -75,9 +78,12 @@ export function TimeRuler({
     const observer = new ResizeObserver(updateWidth);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [renderAllTicks]);
 
   const visibleRange = useMemo(() => {
+    if (renderAllTicks) {
+      return { firstMinorIndex: 0, lastMinorIndex: Math.ceil((contentWidth - startLeft) / minorStepWidth) };
+    }
     // Before layout measures the viewport, mount one division rather than all
     // ticks in a potentially hours-long timeline. The measured window follows.
     const viewWidth = viewportWidth || Math.min(contentWidth, scaleWidth);
@@ -93,7 +99,7 @@ export function TimeRuler({
     );
 
     return { firstMinorIndex, lastMinorIndex };
-  }, [contentWidth, minorStepWidth, scaleWidth, scrollLeft, startLeft, viewportWidth]);
+  }, [contentWidth, minorStepWidth, renderAllTicks, scaleWidth, scrollLeft, startLeft, viewportWidth]);
 
   const majorTicks = useMemo(() => {
     const firstMajorIndex = Math.floor(visibleRange.firstMinorIndex / safeSplitCount);
@@ -136,12 +142,18 @@ export function TimeRuler({
   }, [contentWidth, minorStepWidth, safeSplitCount, startLeft, visibleRange.firstMinorIndex, visibleRange.lastMinorIndex]);
 
   const clientXToTime = (clientX: number): number => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) {
+    const ruler = containerRef.current;
+    if (!ruler) {
       return 0;
     }
 
-    const relativeX = clientX - rect.left + scrollLeft;
+    // The host can scale the editor. Convert the pointer to layout pixels
+    // before adding the scroll offset. offsetWidth rounds to the nearest pixel.
+    const rect = ruler.getBoundingClientRect();
+    const width = ruler.offsetWidth;
+    const toLayout = width > 0 && rect.width > 0 && Math.abs(width - rect.width) > 0.5
+      ? width / rect.width : 1;
+    const relativeX = (clientX - rect.left) * toLayout + scrollLeft;
     return clamp(pixelToTime(relativeX), 0, maxTime);
   };
 

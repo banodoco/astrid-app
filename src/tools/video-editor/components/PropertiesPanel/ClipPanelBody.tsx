@@ -48,6 +48,8 @@ export { FieldLabel, NO_EFFECT, NO_TRANSITION, TAB_COLUMNS_CLASS } from './clip-
 
 export interface ClipPanelProps {
   readOnly?: boolean;
+  /** The compact preview shows the clip and tabs but has no room for their disabled controls. */
+  compactReadOnly?: boolean;
   clip: ResolvedTimelineClip | null;
   track: TrackDefinition | null;
   deviceClass: TimelineDeviceClass;
@@ -92,6 +94,7 @@ export interface ClipPanelBodyProps extends ClipPanelProps {
 
 export function ClipPanelBody({
   readOnly = false,
+  compactReadOnly = false,
   effectResources,
   VariantPicker,
   EffectCreator,
@@ -310,7 +313,13 @@ export function ClipPanelBody({
           {visibleTabs.includes('text') && <TabsTrigger className={TOUCH_TAB_CLASS} value="text">Text</TabsTrigger>}
         </TabsList>
 
-        <fieldset disabled={readOnly} aria-label="Clip inspector values" className="m-0 min-w-0 border-0 p-0">
+        {/* Keep the registered panels and tab relationships on rotation.
+            Only their hidden form controls can be left out of the phone view. */}
+        {compactReadOnly && readOnly ? (
+          <div hidden>
+            {visibleTabs.map(value => <TabsContent key={value} value={value} />)}
+          </div>
+        ) : <fieldset disabled={readOnly} aria-label="Clip inspector values" className="m-0 min-w-0 border-0 p-0">
 
         {visibleTabs.includes('effects') && (
           <TabsContent value="effects" className="space-y-3">
@@ -546,7 +555,7 @@ export function ClipPanelBody({
             )}
           </TabsContent>
         )}
-        </fieldset>
+        </fieldset>}
       </Tabs>
 
       {/* Extension-provided clip inspector section after host controls */}

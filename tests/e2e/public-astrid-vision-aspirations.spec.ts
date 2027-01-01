@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 import { legacyVisionFixture, visionFixture } from '../fixtures/public-vision';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 
@@ -157,7 +158,7 @@ for (const width of [1440, 390]) {
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Explore ' + pillar.title + ': gaps and projects' }).click();
+    await page.getByRole('button', { name: 'Explore ' + displayedSubject(pillar).title + ': gaps and projects' }).click();
     const dialog = page.getByRole('dialog');
     const row = dialog.locator('[data-gap-id="' + gap!.id + '"]');
     await expect(row.locator(':scope > summary')).not.toContainText(plans[0].title);
@@ -218,7 +219,7 @@ test('exported candidate feed renders real Packs rules and real aspiration links
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
   const pillar = feed.pillars.find((item: { id: string }) => item.id === 'liquid-software') ?? feed.pillars[0];
-  await page.getByRole('button', { name: 'Explore ' + pillar.title + ': gaps and projects' }).click();
+  await page.getByRole('button', { name: 'Explore ' + displayedSubject(pillar).title + ': gaps and projects' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('region', { name: 'Goals', exact: true })).toBeVisible();
   const expected = feed.gaps.filter((gap: { assessment: string; primaryAppliesTo: string }) =>

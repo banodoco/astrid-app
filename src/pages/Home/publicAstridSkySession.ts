@@ -22,12 +22,12 @@ import {
 } from './publicAstridLocation';
 import { createPublicAstridSkyGeometry, type PublicAstridSkyFrame, type PublicAstridSkyGeometry, type PublicAstridSkyGeometrySnapshot } from './publicAstridSkyGeometry';
 import { createPublicAstridSkyRenderer, type PublicAstridSkyRenderer } from './publicAstridSkyRenderer';
-import { finishPublicTransition } from './publicAstridTransition';
+import { finishPublicTransition, needsLiveControls } from './publicAstridTransition';
 
 const DAY_MS = 864e5;
 const CLOCK_TICK_MS = 60_000;
 const AMBIENT_TICK_MS = 450;
-const REVEAL_MS = 1800;
+const REVEAL_MS = 2700;
 const REPLAY_DAY_MS = 9000;
 const PARALLAX_MARGIN = 24;
 const PARALLAX_DEPTH = { sky: 3, stars: 3, far: 6, near: 12 } as const;
@@ -99,6 +99,8 @@ export interface PublicAstridSkySceneSnapshot {
   darkness: number;
   palette: PublicAstridSkyPalette;
   reveal: number;
+  /** Framing from the opening view to the final panel. The clock continues to run independently. */
+  journeyFocus: number;
   tick: number;
   parallaxX: number;
   parallaxY: number;
@@ -134,8 +136,7 @@ export interface PublicAstridSkySession {
   setEnvironment: (environment: PublicAstridEnvironment) => void;
   setSettings: (settings: PublicAstridSkySettings) => void;
   patchSettings: (patch: Partial<PublicAstridSkySettings>) => void;
-  setScrollProgress: (progress: number, section: number) => void;
-  changesThemeAt: (section: number) => boolean;
+  setJourneyFocus: (focus: number) => void;
   setManualHours: (hours: number) => void;
   setNow: () => void;
   startHomeReplay: (onEnd?: () => void) => boolean;
@@ -161,15 +162,6 @@ function cloneSettings(settings: PublicAstridSkySettings): PublicAstridSkySettin
 
 function wrapHours(value: number): number {
   return ((value % 24) + 24) % 24;
-}
-
-export function journeyHoursSpan(from: number, times: PublicAstridSunTimes): number {
-  const { sunrise, sunset } = times;
-  if (sunset - sunrise >= 24 || sunset <= sunrise) return 12;
-  const { body } = skyState(from, times);
-  // In the empty twilight band the nearer horizon determines the direction.
-  const day = body === 'sun' || (body === 'none' && wrapHours(sunrise - from) < wrapHours(from - sunset));
-  return wrapHours((sunrise + sunset) / 2 + (day ? 12 : 0) - from);
 }
 
 function skyPalette(darkness: number): PublicAstridSkyPalette {
@@ -202,9 +194,13 @@ export function replayOffsetHours(elapsed: number): number {
   return 24 * distance;
 }
 
-function effectiveHours(settings: PublicAstridSkySettings, date: Date, location: PublicAstridLocation, replayOffset: number): number {
-  const base = settings.hours ?? zonedHours(date, location.timeZone);
-  return wrapHours(base + replayOffset);
+function skyCalendar(settings: PublicAstridSkySettings, now: number) {
+  const date = skyDate(settings, now);
+  const location = skyLocation(settings, date);
+  return {
+    now, place: settings.location, dayOffset: settings.dayOffset, date, location,
+    times: sunTimes(date, location), phase: moonPhaseFor(date), hour: zonedHours(date, location.timeZone),
+  };
 }
 
 /** Pure scene derivation: settings, clock, cloud anchor, and replay are the only inputs. */
@@ -213,12 +209,11 @@ export function derivePublicAstridSkyScene(
   now: number,
   cloudHours: number,
   replay: PublicAstridSkyReplay | null,
-): Omit<PublicAstridSkySceneSnapshot, 'settings' | 'replay' | 'reveal' | 'tick' | 'parallaxX' | 'parallaxY' | 'visible' | 'reducedMotion' | 'phone'> {
-  const date = skyDate(settings, now);
-  const location = skyLocation(settings, date);
+  calendar = skyCalendar(settings, now),
+): Omit<PublicAstridSkySceneSnapshot, 'settings' | 'replay' | 'journeyFocus' | 'reveal' | 'tick' | 'parallaxX' | 'parallaxY' | 'visible' | 'reducedMotion' | 'phone'> {
+  const { date, location, times, phase } = calendar;
   const replayOffset = replay ? replayOffsetHours(replay.elapsed) : 0;
-  const hours = effectiveHours(settings, date, location, replayOffset);
-  const times = sunTimes(date, location);
+  const hours = wrapHours((settings.hours ?? calendar.hour) + replayOffset);
   const state = skyState(hours, times);
   const darkness = state.night;
   return {
@@ -226,7 +221,7 @@ export function derivePublicAstridSkyScene(
     date,
     location,
     times,
-    phase: moonPhaseFor(date),
+    phase,
     hours,
     cloudHours: settings.hours === null && settings.location === null ? wrapHours(cloudHours + replayOffset) : hours,
     replayOffset,
@@ -324,10 +319,12 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
   const listeners = new Set<() => void>();
   const parallaxListeners = new Set<() => void>();
   const controlListeners = new Set<() => void>();
-  const initial = derivePublicAstridSkyScene(settings, now(), cloudHours, replay);
+  let calendar = skyCalendar(settings, now());
+  const initial = derivePublicAstridSkyScene(settings, calendar.now, cloudHours, replay, calendar);
   let snapshot: PublicAstridSkySceneSnapshot = {
     settings,
     ...initial,
+    journeyFocus: 0,
     replay,
     reveal,
     tick,
@@ -347,35 +344,17 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     phase: snapshot.phase,
   };
 
-  let arc: { from: number; span: number; times: PublicAstridSunTimes } | null = null;
-  let scroll: { progress: number; section: number; palette: PublicAstridSkyPalette } | null = null;
-  // Preview a chapter on the same solar arc as the picture. The displayed
-  // ink belongs to the current chapter, even when the sun is already ahead.
-  const darknessAt = (section: number) => {
-    if (!arc) return snapshot.darkness;
-    return skyState(wrapHours(arc.from + section * arc.span), arc.times).night;
-  };
-  const changesThemeAt = (section: number) => {
-    if (!arc || !scroll || settings.hours !== null || replay || paletteTarget?.owner === 'vision') return false;
-    return themeForDarkness(darknessAt(section)) !== scroll.palette.theme;
-  };
-  const applyScroll = () => {
-    if (!scroll || settings.hours !== null || replay || paletteTarget?.owner === 'vision') return;
-    if (!arc) {
-      const from = zonedHours(snapshot.date, snapshot.location.timeZone);
-      arc = { from, times: snapshot.times, span: journeyHoursSpan(from, snapshot.times) };
-      scroll.palette = skyPalette(darknessAt(scroll.section));
-    }
-    const hours = wrapHours(arc.from + scroll.progress * arc.span);
-    const state = skyState(hours, arc.times);
-    snapshot = { ...snapshot, hours, state, darkness: state.night, palette: scroll.palette };
-  };
   const emit = (controlsChanged: boolean, rasterChanged = true, releasing = false) => {
     if (destroyed) return;
-    const scene = derivePublicAstridSkyScene(settings, snapshot.now, cloudHours, replay);
+    // Scrubbing and replay move the hour, leaving today's ephemeris intact.
+    if (snapshot.now !== calendar.now || settings.location !== calendar.place || settings.dayOffset !== calendar.dayOffset) {
+      calendar = skyCalendar(settings, snapshot.now);
+    }
+    const scene = derivePublicAstridSkyScene(settings, snapshot.now, cloudHours, replay, calendar);
     snapshot = {
       settings,
       ...scene,
+      journeyFocus: snapshot.journeyFocus,
       replay,
       reveal,
       tick,
@@ -385,14 +364,16 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       reducedMotion: environment.reducedMotion,
       phone: environment.phone,
     };
-    applyScroll();
+    // Both replay and the visitor's clock can cross twilight without
+    // changing the settings or the page's visibility.
+    syncTwinkle();
     // While a dusk wash waits for its old image, the page keeps its old palette; the wash commits the latest.
     if (!washing) {
       // The sky's own clock crossing mid-twilight washes the page into its new palette; a replay, a chosen
       // hour or a hidden or reduced-motion page changes at once.
-      const washes = !scroll && !releasing && paletteTarget !== null && snapshot.palette.theme !== controlsSnapshot.palette.theme && !replay
+      const washes = !releasing && paletteTarget !== null && snapshot.palette.theme !== controlsSnapshot.palette.theme && !replay
         && settings.hours === null && environment.visible && !environment.reducedMotion
-        && typeof (document as DuskWashDocument).startViewTransition === 'function';
+        && typeof (document as DuskWashDocument).startViewTransition === 'function' && !needsLiveControls();
       if (washes) {
         washing = true;
         washPalette(() => {
@@ -424,25 +405,15 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     controlListeners.forEach((listener) => listener());
   }
 
-  const setScrollProgress = (progress: number, section: number) => {
-    if (destroyed) return;
-    if (progress === 0) {
-      if (!scroll) return;
-      scroll = null;
-      snapshot = { ...snapshot, now: now() };
-      emit(true, true, true);
-      return;
-    }
-    if (paletteTarget?.owner === 'vision' || (scroll?.progress === progress && scroll.section === section)) return;
-    const boundary = scroll?.section !== section;
-    let palette = scroll?.palette ?? snapshot.palette;
-    if (boundary && arc) palette = skyPalette(darknessAt(section));
-    scroll = { progress, section, palette };
-    if (settings.hours !== null || replay) return;
-    // Reuse clock, solar geometry, cloud anchor and moon phase on the scroll path.
-    applyScroll();
-    if (boundary && !washing) commitControls(false);
-    listeners.forEach((listener) => listener());
+  // Twinkle and scroll only animate the current scene. Keep the
+  // latest clock (including any replay), sun times and reading palette.
+  const publishRaster = (journeyFocus = snapshot.journeyFocus) => {
+    snapshot = { ...snapshot, reveal, tick, journeyFocus };
+    listeners.forEach(listener => listener());
+  };
+  const setJourneyFocus = (focus: number) => {
+    if (destroyed || paletteTarget?.owner === 'vision' || snapshot.journeyFocus === focus) return;
+    publishRaster(focus);
   };
 
   const cancelFrame = (frame: number) => { if (frame) window.cancelAnimationFrame(frame); };
@@ -455,14 +426,19 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     if (notify) emit(true);
   };
   const startReveal = () => {
-    if (!mounted || environment.reducedMotion || reveal >= 1 || revealFrame) return;
+    if (!mounted || !environment.visible || environment.reducedMotion || reveal >= 1 || revealFrame) return;
     const id = ++revealOperation;
-    const startedAt = performanceNow();
+    // Resume the cubic reveal from its last painted phase, even when
+    // the page was parked or the owner was remounted before first paint.
+    const startedAt = performanceNow() - REVEAL_MS * (1 - Math.cbrt(1 - reveal));
     const step = (time: number) => {
       if (!mounted || id !== revealOperation || !environment.visible) return;
-      const progress = Math.min(1, (time - startedAt) / REVEAL_MS);
+      const progress = Math.max(0, Math.min(1, (time - startedAt) / REVEAL_MS));
       reveal = 1 - (1 - progress) ** 3;
-      emit(false);
+      // The opening lift moves an already painted disc. Keep it off the
+      // worker queue, especially while the editor and planet are booting.
+      snapshot = { ...snapshot, reveal };
+      parallaxListeners.forEach(listener => listener());
       if (progress < 1) revealFrame = window.requestAnimationFrame(step);
       else revealFrame = 0;
     };
@@ -514,6 +490,19 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     snapshot = { ...snapshot, now: now() };
     emit(true);
   };
+  function syncTwinkle() {
+    const active = mounted && environment.visible && !environment.reducedMotion && !environment.phone &&
+      settings.enabled && snapshot.state.stars > 0;
+    if (active && ambientTimer === null) {
+      ambientTimer = window.setInterval(() => {
+        tick += 1;
+        publishRaster();
+      }, AMBIENT_TICK_MS);
+    } else if (!active && ambientTimer !== null) {
+      window.clearInterval(ambientTimer);
+      ambientTimer = null;
+    }
+  }
   const mount = () => {
     if (mounted) return;
     // React StrictMode intentionally exercises setup → cleanup → setup. The
@@ -526,14 +515,8 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(onClock, CLOCK_TICK_MS);
-    ambientTimer = window.setInterval(() => {
-      if (environment.visible && !environment.reducedMotion && !environment.phone && settings.enabled) {
-        tick += 1;
-        emit(false);
-      }
-    }, AMBIENT_TICK_MS);
     emit(true);
-    if (reveal === 0) startReveal();
+    startReveal();
   };
   const destroy = () => {
     if (destroyed) return;
@@ -543,11 +526,15 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     revealOperation += 1;
     visibilityOperation += 1;
     if (clockTimer !== null) window.clearInterval(clockTimer);
-    if (ambientTimer !== null) window.clearInterval(ambientTimer);
+    clockTimer = null;
+    syncTwinkle();
     if (visibilityTimer !== null) window.clearTimeout(visibilityTimer);
+    visibilityTimer = null;
     cancelFrame(replayFrame);
     cancelFrame(revealFrame);
     cancelFrame(parallaxFrame);
+    replayFrame = 0;
+    revealFrame = 0;
     parallaxFrame = 0;
     lastParallaxTime = undefined;
     geometry.destroy();
@@ -588,7 +575,6 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     emit(true);
   };
   const setSettings = (next: PublicAstridSkySettings) => {
-    if (settings.location !== next.location || settings.dayOffset !== next.dayOffset) arc = null;
     settings = cloneSettings(next);
     emit(true);
   };
@@ -630,7 +616,11 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
   const registerPaletteTarget = (target: HTMLElement | null, owner: string) => {
     if (!target) return () => {};
     paletteTarget = { element: target, owner };
-    if (owner === 'vision') setScrollProgress(0, 0);
+    if (owner === 'vision') {
+      // Refresh before the incoming snapshot, including after a suspended tab.
+      snapshot = { ...snapshot, journeyFocus: 0, now: now() };
+      emit(true, true, true);
+    }
     writePalette(target, snapshot.palette);
     return () => {
       if (paletteTarget?.element === target && paletteTarget.owner === owner) paletteTarget = null;
@@ -654,8 +644,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     setEnvironment,
     setSettings,
     patchSettings,
-    setScrollProgress,
-    changesThemeAt,
+    setJourneyFocus,
     setManualHours,
     setNow,
     startHomeReplay,

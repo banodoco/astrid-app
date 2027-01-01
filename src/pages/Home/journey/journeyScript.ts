@@ -1,87 +1,118 @@
-import { Box, AudioLines, Cpu } from 'lucide-react';
-import { ARRANGED_SECONDS, MIDDLE_RETIME, mixAt } from './journeyTiming';
-import type { Chapter } from './JourneyContext';
+import { Box, Pipette, Cpu, Aperture, Clapperboard } from 'lucide-react';
+import { ARRANGED_SECONDS, ENDING_RETIME, mixAt } from './journeyTiming';
+import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 
-// The last phrase gets the italic line on phones. Keep the title, its
-// accessible name and its emphasis together when changing a chapter.
+// A single editorial source for the left column and the pinned phone note.
 export const chapters = [
   {
-    tag: 'Make it yours',
-    title: 'Ask for a tool.',
-    accent: 'Keep it.',
-    description: 'See your edit in 3D, save a beat-sync tool or add a new model.',
-  },
-  {
     tag: 'Generate anywhere',
-    title: 'One scene.',
-    accent: 'Five takes.',
-    description: 'Make alternate shots on your computer. Animate them in the cloud.',
+    title: 'Every local model,',
+    accent: 'live in your editor.',
+    description: 'Your agents figure out how to get local models to do what you need.',
   },
   {
     tag: 'Create together',
-    title: 'The final cut',
-    accent: 'is yours.',
-    description: 'Astrid cuts to the beat. You hold the last shot one second longer.',
+    title: 'Work hands-on',
+    accent: 'with your agent.',
+    description: 'You and your agent work hand in hand on the same timeline.',
+  },
+  {
+    tag: 'Make it yours',
+    title: 'A creative tool',
+    accent: 'you adapt live.',
+    description: 'You can adapt every layer of Astrid as you work, from runtime to preview.',
   },
 ];
-export const examples = ['3D view', 'Beat-sync', 'New model'];
-export const icons = [Box, AudioLines, Cpu];
-const { sourceSeconds, speed } = MIDDLE_RETIME;
+// The demo climbs from the local runtime to the picture on screen.
+// This is also the message order, including the opening Agent suggestion.
+export const layers = [
+  {
+    name: 'Runtime',
+    tool: 'Image to video',
+    source: 'Preparing the first frame',
+    result: '120 frames · 24 fps · Minimax H3',
+    icon: Cpu,
+    pending: 'Animating the lake',
+  },
+  {
+    name: 'Agent',
+    tool: 'Color picker',
+    source: 'Sampling the lake',
+    result: 'Color picker saved to Tools',
+    icon: Pipette,
+    pending: 'Sampling colors',
+  },
+  {
+    name: 'Timeline',
+    tool: 'Beat markers',
+    source: 'Music · 3 downbeats',
+    result: '3 markers · Cuts unchanged',
+    icon: Clapperboard,
+    pending: 'Placing markers',
+  },
+  {
+    name: 'Panels',
+    tool: '3D timeline',
+    source: '5 clips · 3 beat markers',
+    result: '3D timeline added to Panels',
+    icon: Box,
+    pending: 'Building the view',
+  },
+  {
+    name: 'Preview',
+    tool: 'Amber orbit',
+    source: 'Beat markers → Bead size',
+    result: 'Orbit pulses on each beat',
+    icon: Aperture,
+    pending: 'Rendering the orbit',
+  },
+] as const;
+const { sourceSeconds, speed } = ENDING_RETIME;
 export const conversations = {
-  2: [
-    ['Add a 3D view of the edit.', 'Here are all three shots in timeline order.', 'Panels'],
-    ['Build me a beat-sync tool.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
-    ['Set up LTX-Video on my GPU.', 'LTX-Video is ready on your GPU.', 'Runtime'],
-  ],
-  3: [
+  [GENERATE]: [
     [
-      'Use Flux on my GPU for five dawn shots of the lake.',
+      'Give me five views of the lake at dawn with Ideogram. Low mist, warm light.',
       'Here are five wide shots.',
-      'Local · Flux · ComfyUI',
+      'Ideogram · ComfyUI',
     ],
-    ['Make them vertical.', 'Reframed to 9:16.', 'Local · Flux Fill'],
+    ['Make them vertical. Keep the waterline in place.', 'Reframed to 9:16.', 'Local · Center crop'],
     [
-      'Animate these five lake shots in the cloud with Wan.',
-      'Five 9:16 clips added to Source.',
-      'Cloud · Wan · Wan2GP',
+      'Use Minimax H3 to ripple the water for five seconds in each shot.',
+      'Your gallery has 5 stills and 5 vertical clips.',
+      'Wan2GP · Minimax H3',
     ],
   ],
-  4: [
+  [EDIT]: [
     [
-      'I’ll trim Light study’s first shot. Close the gap.',
+      'I’ll trim two seconds off the first lake shot. Close the gap.',
       `Closed the gap. That’s ${ARRANGED_SECONDS}s of video.`,
-      'arrange · 3 clips',
+      'arrange · 5 clips',
     ],
     [
-      'Use Beat-sync on the three Light study clips.',
-      'Done. Every cut lands on a beat.',
+      'Keep my first cut. Sync the next three to the beat.',
+      'Your cut stays at 3s. I cut at 7, 11 and 15s.',
       'beat-sync · 3 downbeats',
     ],
     [
-      'Slow the middle shot. Crossfade into the last one.',
-      `I stretched ${sourceSeconds}s of footage to ${sourceSeconds / speed}s.`,
+      'Slow the last two lake shots and dissolve between them.',
+      `Each ${sourceSeconds}s shot now lasts ${sourceSeconds / speed}s. I added a ${mixAt(5).fade}s dissolve.`,
       `${speed}× · ${mixAt(5).fade}s crossfade`,
     ],
   ],
+  [EXTEND]: [
+    ['Animate this lake with Minimax H3.', 'Here’s a five-second clip.', 'Runtime'],
+    ['Save a tool that finds a shot’s colors.', 'Saved Color picker. Try it on any shot.', 'Agent'],
+    ['Mark the downbeats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
+    ['Render the shots and beats in 3D.', 'I added a 3D timeline to Panels. The canoe follows your cut.', 'Panels'],
+    ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],
+  ],
 };
-export const historyRows = [
-  'You · trimmed First light',
-  'Astrid · moved two shots left',
-  'Astrid · synced all 3 shots',
-  'You · lowered the music',
-  'Astrid · slowed Passing shapes',
-  'You · extended A quiet finish',
-];
 
 // Several editing events can occur during one conversation turn.
 export function exchangeAt(chapter: Chapter, step: number) {
-  if (chapter === 2) return step;
-  if (chapter === 3) return Math.min(step, 2);
+  if (chapter === EXTEND) return step;
+  if (chapter === GENERATE) return Math.min(step, 2);
   if (step < 3) return 0;
   if (step < 5) return 1;
   return 2;
-}
-
-export function recentHistory(step: number) {
-  return historyRows.slice(Math.max(0, step - 4), step);
 }

@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { duskTokens, blendHslToken, DUSK_SWITCH, moonPhase, moonPhaseName, pageDusk, pagePaperFor, renderPublicAstridSky, skyLevelBounds, skyState, themeForDarkness } from './publicAstridSkyRender';
+import {
+  blendHslToken, createPublicAstridSkyRasterCache, DUSK_SWITCH, duskTokens, moonPhase, moonPhaseName,
+  pageDusk, pagePaperFor, preparePublicAstridSkyMoon, renderPublicAstridSky, skyLevelBounds, skyState, themeForDarkness,
+} from './publicAstridSkyRender';
 
 const OCTOBER = { sunrise: 7.25, sunset: 19 };
 
@@ -13,6 +17,23 @@ describe('public Astrid sky', () => {
   it('reads the real moon phase from the date', () => {
     expect(moonPhaseName(moonPhase(new Date(Date.UTC(2026, 8, 26, 16, 49))))).toBe('Full moon');
     expect(moonPhaseName(moonPhase(new Date(Date.UTC(2026, 9, 1, 12))))).toBe('Waning gibbous');
+  });
+
+  // Captured from the original two-pass painter. Check the entire disc, including
+  // pixels outside the viewport and the IDs used to fade whole features behind text.
+  it.each([
+    [31, 0, 'a70f39d8c15d15a5dd51b8d0bdc577a061cf165107b33d72956eb5ec6933ed9b'],
+    [42, 0.14, 'c0e6d809a2172c72e9b723ddfa5806ad6db9c35fae2dce2a2ea76ea1eea2aaa6'],
+    [149, 0.25, 'd71c478668a31c58f37a854125e24911da0a0762b84e7f438fdadabb35bf37b8'],
+    [188, 0.5, '8c7b76629be136ce94864791fd03f8bd9277f5c2afcc1c668890929973d83a4d'],
+    [158, 0.68, 'eb3b6acc145258de889f087d215dd1d693794666cb6563bfbecd4d3da71ef8a2'],
+    [63, 0.75, '0b12f7f41533623cbab76df42d8151bfd8a032983924a3a40d8165297c751d91'],
+    [100, 0.91, '5ba3c715f35b217c869b30c3290ed2b8bcd006bf58dc5e39b49e178332f8930e'],
+  ] as const)('preserves every moon tone and feature at %i rows and phase %f', (rows, phase, expected) => {
+    const cache = createPublicAstridSkyRasterCache();
+    preparePublicAstridSkyMoon(rows, phase, 1.18, 0.6, cache);
+    const { tones, features } = cache.moon!;
+    expect(createHash('sha256').update(tones).update(features).digest('hex')).toBe(expected);
   });
 
   it('shows the sun by day, an empty twilight, then the moon', () => {
@@ -239,6 +260,16 @@ describe('public Astrid sky', () => {
       const y = Math.floor(pixel / columns);
       return x >= x0 && x < x1 && y >= y0 && y < y1;
     };
+
+    it('keeps the closing moon identical when the headline mask arrives', () => {
+      const moon = {
+        columns, rows, state: skyState(1, OCTOBER), phase: 0.5, intensity: 0.5, layer: 'sky', path: 'arc', moonScale: 0.6,
+      } as const;
+      const plain = renderPublicAstridSky(moon);
+      const quiet = quietBlock(0, 0, columns, rows);
+      expect(renderPublicAstridSky({ ...moon, quiet }).some((v, i) => v !== plain[i])).toBe(true);
+      expect(renderPublicAstridSky({ ...moon, quiet, preserveMoonDetail: true }).every((v, i) => v === plain[i])).toBe(true);
+    });
 
     it('fades the moon\'s craters and seas evenly across their shapes, and never changes the moon itself', () => {
       const frame = (quiet?: Uint8Array) => renderPublicAstridSky({

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { updateJourneyText } from './updateJourneyText';
 
 // Only the active thumbnail needs a preview. Its final pixels always come
 // from the original full-resolution <img> underneath the dissolving grain.
@@ -126,7 +127,7 @@ export function LakeDiffusion({ seed, waterline, paused, iteration }: Props) {
       const step = Math.floor(progress * DENOISE_STEPS);
       if (step !== last) {
         last = step;
-        if (iteration.current) iteration.current.textContent = String(step).padStart(2, '0');
+        if (iteration.current) updateJourneyText(iteration.current, String(step).padStart(2, '0'));
         if (step === DENOISE_STEPS) return;
         if (step && image.naturalWidth && !canvas.hidden) {
           try {

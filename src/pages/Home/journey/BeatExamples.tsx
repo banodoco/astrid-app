@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { updateJourneyText } from './updateJourneyText';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS } from './journeyTiming';
 import { startAfterLead } from './journeyMotion';
 import './BeatExamples.css';
@@ -51,7 +52,7 @@ export function BeatTimeline({
       const position = Math.min(1, t / duration);
       const seconds = position * SCORE_SECONDS;
       const stamp = clock(seconds);
-      if (time.textContent !== stamp) time.textContent = stamp;
+      updateJourneyText(time, stamp);
       plate.setProperty('--played', position * 100 + '%');
       bars.forEach((bar, i) => {
         bar.style.scale = '1 ' + meterLevel(seconds, i);

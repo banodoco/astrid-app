@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { updateJourneyText } from './updateJourneyText';
 import { STACKED_QUERY } from '../publicAstridLayout';
 import { ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
@@ -256,7 +257,7 @@ function Draft({
     const write = (now: number) => {
       const progress = Math.max(0, (now - origin - lead) / writing);
       const prefix = text.slice(0, Math.floor(progress * text.length));
-      if (node.textContent !== prefix) node.textContent = prefix;
+      updateJourneyText(node, prefix);
       if (progress < 1) frame = requestAnimationFrame(write);
     };
     const cancelStart = startAfterLead(lead - elapsed.current, write);

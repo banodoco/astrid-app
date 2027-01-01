@@ -56,6 +56,7 @@ describe('the timeline example', () => {
     const view = render(<BeatTimeline active delay={250} duration={4900} score="M1 0v9" />);
     const pins = [...view.container.querySelectorAll('i')];
     const strip = view.container.querySelector('.j-strip');
+    const digits = view.container.querySelector('time')!.firstChild;
     const drops = () => pins.map((pin) => Number(pin.style.getPropertyValue('--drop')));
     expect(view.container.querySelectorAll('img')).toHaveLength(5);
     expect(view.container.querySelector('audio,video')).toBeNull();
@@ -68,6 +69,7 @@ describe('the timeline example', () => {
     for (let i = 0; i < 3; i++) {
       if (i) advance(700);
       expect(view.container.querySelector('time')).toHaveTextContent(['0:07', '0:11', '0:15'][i]);
+      expect(view.container.querySelector('time')!.firstChild).toBe(digits);
       expect(drops()).toEqual(pins.map((_, j) => Number(j <= i)));
       expect(strip).toHaveAttribute('data-planted', String(i + 1));
       expect(Number(pins[i].style.getPropertyValue('--hit'))).toBeGreaterThan(0.5);

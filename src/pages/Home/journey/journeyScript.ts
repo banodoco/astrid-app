@@ -5,7 +5,7 @@ import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 // A single editorial source for the left column and the pinned phone note.
 export const chapters = [
   {
-    tag: 'Use open models',
+    tag: 'Unlock Open Models',
     title: 'Every local model,',
     accent: 'live in your editor.',
     description: 'Your agents figure out how to get local models to do what you need.',

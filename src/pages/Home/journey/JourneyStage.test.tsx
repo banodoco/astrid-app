@@ -64,7 +64,7 @@ describe('changing illustrations', () => {
     expect(next).toHaveAttribute('href', '#extend');
     for (const selector of ['.j-story .j-eyebrow', '.j-page-index span']) {
       expect(Array.from(view.container.querySelectorAll(selector), (label) => label.textContent)).toEqual([
-        'Use open models', 'Create with agents', 'Customize everything',
+        'Unlock Open Models', 'Create with agents', 'Customize everything',
       ]);
     }
     expect(view.getByRole('heading', { name: 'Every local model, live in your editor.' })).toBeVisible();

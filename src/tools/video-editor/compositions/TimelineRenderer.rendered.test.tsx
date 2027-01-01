@@ -1,15 +1,44 @@
 // @vitest-environment jsdom
-import type { PropsWithChildren } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactElement, PropsWithChildren } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExtensionContext, ExtensionDiagnostic } from '@astrid/editor-sdk';
+import type { ExtensionDiagnosticsService } from '@/sdk/context.ts';
+import { runtimeApiBase, runtimeOrigin } from '@/integrations/runtime/connection.ts';
+import { ASTRID_EDITOR_EXTENSION_CATALOG } from '@astrid/packs/rendering/editor/catalog';
+import { LIVE_SCENE_CLIP_TYPE_ID } from '@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension';
 import { TimelineRenderer } from './TimelineRenderer.tsx';
 import { ClipCopyClientContext } from './VisualClip.tsx';
 import { VideoEditorRuntimeContext, type VideoEditorRuntimeContextValue } from '../contexts/VideoEditorRuntimeContext.tsx';
 import type { AstridElementHost } from '../runtime/astrid-element-host.ts';
-import type { ClipTypeRegistryRecord } from '../clip-types/ClipTypeRegistry.ts';
+import { createClipTypeRegistry, type ClipTypeRegistryRecord } from '../clip-types/ClipTypeRegistry.ts';
 import { clipCopyPlayback, type ClipCopyClient, type ClipCopyResult } from '../lib/clipCopyClient.ts';
+import { boundCanonicalClipToOccurrence } from '../lib/canonicalRenderBounds.ts';
+import { getEffectiveClipVolume } from '../lib/clip-volume.ts';
+import {
+  getSanitizedMediaSrc,
+  getSanitizedMediaTrimProps,
+  getSanitizedPlaybackRate,
+  getSanitizedVolume,
+} from '../lib/config-utils.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
+import { devLocalAddonPacks, devLocalExtensions, HOST_CORE_PACK_ID } from '../dev/localExtensions.ts';
+import { INSTALLED_ASTRID_ELEMENT_HOST } from '../runtime/astrid-element-components.tsx';
+import {
+  admittedComponent,
+  admittedElementFailure,
+  getAdmittedElementReadiness,
+  refreshAdmittedElements,
+  setAdmittedElementScope,
+  type AdmittedElementSelection,
+} from '../runtime/admitted-elements.ts';
+import { parseProjectElementList, type ProjectElementComponent, type ProjectElementList } from '../runtime/admittedElementLoader.ts';
+import { createClipTypeRegistrationService } from '../runtime/clipTypeRegistrationService.ts';
+import { admitByInstalledPacks, missingBundledPack, missingPackHint, setInstalledPackIds } from '../runtime/runtimePackSupport.ts';
 import { clipCopyFixtureResult as result, declaredClipCopyFixture } from './fixtures/clipCopy.ts';
+
+/** A promise a test resolves by hand, so an installation can stay genuinely in flight while the test looks. */
+const deferred = <T,>() => Promise.withResolvers<T>();
 
 const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
 /** The declaring media type of the locked HEVC-alpha MOV the EA-3b witness proved in Safari. */
@@ -470,94 +499,544 @@ describe('R1.6 keeps the last usable copy through failure and retry', () => {
   });
 });
 
-// TH-4a: the element inventory exposes exactly four preview states. Each state
-// selects one owner for the clip and offers only that owner's controls; the
-// rendered owner admits the saved fields unchanged. Recovery then walks the same
-// saved clip through removal, restart, restoration and an interrupted update.
-describe('TH-4a element inventory states and recovery', () => {
-  const noProducer = (): AstridElementHost => ({ ...host(), descriptors: [] });
+// ---------------------------------------------------------------------------
+// R1.8 — the four pack combinations, driven through the App's own admission.
+//
+// The four states a creator can leave this host in are *pack combinations* — neither pack, the bundled
+// world, the installed graphic, both — never four preview renderability values. One combination is one
+// inventory, and every fact below is read back from the App's own answer to it: the generated catalog's
+// admission (`admitByInstalledPacks`, which the page and the Extension Manager both call) says whether the
+// world's live editor is active, and the Runtime's project-element list, validated by
+// `parseProjectElementList` and installed by `refreshAdmittedElements`, says which owner the graphic's
+// saved `elementRef` gets. No descriptor with a chosen `preview` value stands in for a pack.
+// ---------------------------------------------------------------------------
 
-  it.each([
-    ['supported', 'live-element', false],
-    ['rendered', 'rendered-clip', true],
-    ['blocked', 'generated-module-placeholder', false],
-    ['unknown', 'generated-module-placeholder', false],
-  ] as const)('selects one owner and its controls for the %s inventory state', async (preview, owner, admitsJob) => {
-    const fake = client();
-    render(tree(fake, config(), host(preview)));
-    expect(await screen.findByTestId(owner)).toBeInTheDocument();
-    for (const other of ['live-element', 'rendered-clip', 'generated-module-placeholder']) {
-      if (other !== owner) expect(screen.queryByTestId(other)).not.toBeInTheDocument();
-    }
-    // A current copy needs no action, and a state that never runs work offers none.
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    if (admitsJob) {
-      expect(fake.lookup.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip', quality: 'preview' });
+/** The App's own generated catalog entry for the bundled world pack: no pack or extension id is invented here. */
+const worldCatalogEntry = ASTRID_EDITOR_EXTENSION_CATALOG.find(entry => entry.entryPath === 'ui/threejs-live-editor/extension.tsx');
+if (!worldCatalogEntry) throw new Error('the generated editor catalog no longer declares the Three.js Worlds live editor');
+const WORLD_PACK_ID = worldCatalogEntry.packId;
+const WORLD_EXTENSION_ID = worldCatalogEntry.extension.manifest.id as string;
+
+/**
+ * The transparent Python graphic: Plan 128's `hello_renderer` example, the pack
+ * `RendererPack.integration.test.ts` installs and reads back with this identity and
+ * `renderability.preview === 'rendered'`.
+ */
+const GRAPHIC_PACK_ID = 'hello_renderer';
+const GRAPHIC_REF = { id: 'hello-square', kind: 'effect' as const, packId: GRAPHIC_PACK_ID, revision: 'v1' };
+const PROJECT_ID = 'project';
+const HEAD_REVISION = 'revision-1';
+const WORLD_CLIP = 'world-1';
+const GRAPHIC_CLIP = 'graphic-1';
+const TITLE_CONTENT = 'Lantern Valley';
+
+type PackCombination = { readonly name: string; readonly world: boolean; readonly graphic: boolean };
+
+const PACK_COMBINATIONS: readonly PackCombination[] = [
+  { name: 'neither pack', world: false, graphic: false },
+  { name: 'the world pack alone', world: true, graphic: false },
+  { name: 'the graphic pack alone', world: false, graphic: true },
+  { name: 'both packs', world: true, graphic: true },
+];
+
+const installedFor = (combination: PackCombination): ReadonlySet<string> => new Set([
+  HOST_CORE_PACK_ID,
+  ...(combination.world ? [WORLD_PACK_ID] : []),
+  ...(combination.graphic ? [GRAPHIC_PACK_ID] : []),
+]);
+
+const WORLD_ONLY = installedFor({ name: 'the world pack alone', world: true, graphic: false });
+const GRAPHIC_ONLY = installedFor({ name: 'the graphic pack alone', world: false, graphic: true });
+const BOTH_PACKS = installedFor({ name: 'both packs', world: true, graphic: true });
+
+/**
+ * The App's own answer for one inventory: which extensions the generated catalog admits, and — for the
+ * world's admitted extension — the clip-type record its own activation contributes. `setInstalledPackIds`
+ * is the store every reader consults, so one inventory drives the derivation, the row and the stage.
+ */
+function deriveWorldControls(installed: ReadonlySet<string>) {
+  setInstalledPackIds(installed);
+  const admitted = admitByInstalledPacks(devLocalExtensions, devLocalAddonPacks, installed);
+  const registry = createClipTypeRegistry();
+  const reported: ExtensionDiagnostic[] = [];
+  const diagnosticsService: ExtensionDiagnosticsService = {
+    report(diagnostic) { reported.push(diagnostic); },
+    diagnostics: reported,
+  };
+  const activations = admitted
+    .filter(extension => extension.manifest.id === WORLD_EXTENSION_ID)
+    .map(extension => extension.activate({
+      services: { diagnostics: diagnosticsService, i18n: { t: (key: string) => key } },
+      clipTypes: createClipTypeRegistrationService({ extension, clipTypeRegistry: registry, diagnosticsService }),
+    } as unknown as ExtensionContext));
+  return { admitted, registry, activations, records: registry.getSnapshot().records, reported };
+}
+
+type RuntimeAnswer = { readonly revision?: string; readonly bundle?: string };
+
+/**
+ * The Runtime's own answer for one inventory, in the shape the App validates before it admits anything.
+ * The editor asks for the saved exact pin; the Runtime lists what its installed packs admit. Each answer
+ * names the bundle digest it served, so a re-installation is a new import and never a cache hit.
+ */
+function runtimeElementList(installed: ReadonlySet<string>, answer: RuntimeAnswer = {}): ProjectElementList {
+  const digest = answer.bundle ?? 'c'.repeat(64);
+  const ref = { ...GRAPHIC_REF, revision: answer.revision ?? GRAPHIC_REF.revision };
+  const url = `${runtimeApiBase()}/packs/project-elements/${PROJECT_ID}/${digest}.js`.slice(runtimeOrigin().length);
+  return parseProjectElementList({
+    version: 1, projectId: PROJECT_ID, realmId: 'realm', selectionDigest: 'b'.repeat(64), projects: [], legacy: [],
+    elements: installed.has(GRAPHIC_PACK_ID) ? [{
+      ref, digest, url,
+      descriptor: {
+        ...ref, label: 'Hello Square', description: 'The transparent Python graphic of the demo.',
+        componentPath: 'packs/hello_renderer/rendering/elements/effects/hello-square/component.tsx',
+        parameters: [], defaults: {},
+        renderability: { preview: 'rendered', browserExport: 'blocked', workerExport: 'supported' },
+      },
+      authoring: {
+        packRoot: '/packs/hello_renderer', descriptorPath: '/packs/hello_renderer/element.yaml',
+        componentPath: '/packs/hello_renderer/square.tsx', status: 'ready',
+      },
+    }] : [],
+  }, PROJECT_ID);
+}
+
+/** Installs one inventory's Runtime answer through the App's real admission path, and returns its selection. */
+async function admitInventory(
+  installed: ReadonlySet<string>,
+  load: () => Promise<ProjectElementComponent>,
+  answer: RuntimeAnswer = {},
+) {
+  setAdmittedElementScope(PROJECT_ID, [GRAPHIC_REF]);
+  const list = runtimeElementList(installed, answer);
+  let selection: AdmittedElementSelection | undefined;
+  await act(async () => { selection = await refreshAdmittedElements(async () => list, load); });
+  return selection as AdmittedElementSelection;
+}
+
+/**
+ * Every Runtime answer below names its own bundle digest, so each installation is a real import of the bytes
+ * the Runtime served and never a cache hit from an earlier case.
+ */
+let runtimeAnswersServed = 0;
+const nextBundle = () => (++runtimeAnswersServed).toString(16).padStart(64, '0');
+
+const loadBundle = (label: string) => vi.fn(async (): Promise<ProjectElementComponent> =>
+  () => <div data-testid="graphic-element">{label}</div>);
+
+/** Every case starts from a host that has admitted nothing, as an editor that has just opened does. */
+const admitNothing = () => admitInventory(new Set([HOST_CORE_PACK_ID]), loadBundle('nothing'), { bundle: nextBundle() });
+
+const sha256 = async (value: string) =>
+  `sha256:${[...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))]
+    .map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+
+/**
+ * The saved live scene the world clip carries: the package the pack's own surface validates, with the digests
+ * its integrity check recomputes. The authored camera lives inside this package, so a camera edit moves it.
+ */
+async function savedScene(take = 1) {
+  const html = `<!-- take ${take} --><html><body><div id="world">Lantern Valley</div></body></html>`;
+  const entry = {
+    digest: await sha256(html), media_type: 'text/html',
+    size: new TextEncoder().encode(html).byteLength, filename: 'scene.html',
+  };
+  const packageBody = JSON.stringify({ manifest: { formatVersion: 1, entry: 'scene.html', duration: 4, authoredFps: 30 }, entry, assets: [] });
+  const revision = await sha256(packageBody);
+  return { revision, source: { objectId: `scene-package-${take}`, revision }, packageBody, html };
+}
+
+type SavedScene = Awaited<ReturnType<typeof savedScene>>;
+type SavedProjectOptions = { title?: string; worldTrim?: number; audioSrc?: string };
+
+/** The saved project: a live world, the transparent graphic, a title and one audio clip. */
+function savedProject(scene: SavedScene, options: SavedProjectOptions = {}): ResolvedTimelineConfig {
+  return {
+    output: { resolution: '320x180', fps: 30, file: 'film.mp4' }, registry: {},
+    tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }, { id: 'A1', kind: 'audio', label: 'A1' }],
+    clips: [
+      {
+        id: WORLD_CLIP, track: 'V1', clipType: LIVE_SCENE_CLIP_TYPE_ID, at: 0, hold: 3,
+        from: options.worldTrim ?? 2, speed: 1, app: { liveScene: { ...scene } }, params: { overlay: 'alpha' },
+      },
+      { id: GRAPHIC_CLIP, track: 'V1', clipType: GRAPHIC_REF.id, at: 0, hold: 3, elementRef: { ...GRAPHIC_REF }, params: { color: '#ffcc00' } },
+      { id: 'title-1', track: 'V1', clipType: 'text', at: 0, hold: 3, text: { content: options.title ?? TITLE_CONTENT } },
+      {
+        id: 'music-1', track: 'A1', clipType: 'media', at: 0, hold: 3, asset: 'theme',
+        assetEntry: { src: options.audioSrc ?? '/media/theme.wav', type: 'audio/wav' }, from: 1, speed: 1, volume: 0.5,
+      },
+    ],
+    app: { canonicalComposition: { projectId: PROJECT_ID, parentDocumentId: 'timeline', headRevisionId: HEAD_REVISION } },
+  } as unknown as ResolvedTimelineConfig;
+}
+
+/** What the App rendered for the world clip: the pack's own surface, or the loud placeholder that names it. */
+function worldObservation(container: HTMLElement): string {
+  const surface = container.querySelector('[data-testid="astrid-live-scene-entry"]');
+  if (surface) {
+    const window = surface.closest('[data-sequence-from]');
+    return ['live-scene', surface.getAttribute('data-desired-revision'), surface.getAttribute('data-desired-time'),
+      window?.getAttribute('data-sequence-from'), window?.getAttribute('data-sequence-duration')].join('|');
+  }
+  const placeholder = container.querySelector(`[data-testid="unknown-clip-placeholder"][data-clip-id="${WORLD_CLIP}"]`);
+  return placeholder
+    ? ['no-owner', placeholder.getAttribute('data-placeholder-reason'), placeholder.getAttribute('data-clip-type')].join('|')
+    : 'absent';
+}
+
+/** What the App rendered for the title clip, read from the node that carries its text. */
+function titleObservation(container: HTMLElement, content: string): string {
+  const node = [...container.querySelectorAll('*')]
+    .find(element => element.childElementCount === 0 && element.textContent === content);
+  return node ? `${node.tagName}|${node.textContent}` : 'absent';
+}
+
+/**
+ * The audio graph the App hands to Remotion, resolved with the functions `AudioTrack` itself calls:
+ * sanitized source, trim, playback rate and the effective volume of the saved clip.
+ */
+function audioObservation(config: ResolvedTimelineConfig, fps: number): string {
+  const track = config.tracks.find(candidate => candidate.kind === 'audio');
+  return config.clips.filter(clip => clip.track === track?.id).map(clip => {
+    const bounded = boundCanonicalClipToOccurrence(clip);
+    if (!bounded) return 'dropped';
+    const trim = getSanitizedMediaTrimProps(bounded, fps);
+    const volume = track?.muted ? 0 : getSanitizedVolume(track?.volume) * getEffectiveClipVolume(bounded);
+    return [getSanitizedMediaSrc(bounded.assetEntry?.src), trim.trimBefore, trim.trimAfter ?? 'none',
+      getSanitizedPlaybackRate(bounded.speed), volume].join('|');
+  }).join('; ');
+}
+
+const COMPARED_FRAMES = [0, 30, 60] as const;
+
+type FrameObservation = { readonly world: string; readonly title: string; readonly audio: string };
+
+/** The world's frames, the title and the audio graph, compared separately at each compared frame. */
+async function observeFrames(
+  view: RenderResult,
+  render: () => ReactElement,
+  config: ResolvedTimelineConfig,
+  content: string,
+): Promise<readonly FrameObservation[]> {
+  const observations: FrameObservation[] = [];
+  for (const frame of COMPARED_FRAMES) {
+    state.frame = frame;
+    view.rerender(render());
+    await waitFor(() => expect(view.container.querySelector(
+      `[data-testid="astrid-live-scene-entry"], [data-testid="unknown-clip-placeholder"][data-clip-id="${WORLD_CLIP}"]`,
+    )).not.toBeNull());
+    observations.push({
+      world: worldObservation(view.container),
+      title: titleObservation(view.container, content),
+      audio: audioObservation(config, 30),
+    });
+  }
+  return observations;
+}
+
+const worldAttribute = (view: RenderResult, name: string) =>
+  view.container.querySelector('[data-testid="astrid-live-scene-entry"]')?.getAttribute(name);
+
+describe('R1.8 pack combinations, removal, interruption and restart', () => {
+  beforeEach(async () => { await admitNothing(); });
+  afterEach(() => { setInstalledPackIds(null); });
+
+  describe('the four pack combinations', () => {
+    it.each(PACK_COMBINATIONS)('derives the owner, the controls and the jobs of $name through the App\'s own admission', async combination => {
+      const installed = installedFor(combination);
+      const world = deriveWorldControls(installed);
+      const load = loadBundle('admitted');
+      await admitInventory(installed, load, { bundle: nextBundle() });
+
+      // The generated catalog's admission: the world pack's extension follows the inventory, the host's own
+      // pack never does, and a pack the Runtime has not installed is named by the helper the row renders.
+      const admittedIds = world.admitted.map(extension => extension.manifest.id as string);
+      expect(admittedIds.includes(WORLD_EXTENSION_ID)).toBe(combination.world);
+      expect(admittedIds).toContain('haus.astrid.transcript-lane');
+      if (!combination.world) {
+        expect(missingBundledPack(worldCatalogEntry.extension, devLocalAddonPacks, installed)).toBe(WORLD_PACK_ID);
+        expect(missingPackHint(WORLD_PACK_ID)).toContain('Three.js Worlds');
+      }
+
+      // The world's own activation: an active live-scene clip type whose preview route is live, or no record at all.
+      const liveScene = world.registry.resolve(LIVE_SCENE_CLIP_TYPE_ID);
+      if (combination.world) {
+        expect(liveScene).toMatchObject({ ownerExtensionId: WORLD_EXTENSION_ID, status: 'active' });
+        expect(liveScene?.renderability.capabilities).toContainEqual(expect.objectContaining({ route: 'preview', status: 'supported' }));
+      } else {
+        expect(liveScene).toBeUndefined();
+      }
+
+      state.records = [...world.records];
+      const fake = client();
+      const scene = await savedScene();
+      const config = savedProject(scene);
+      const view = render(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+
+      if (combination.world) {
+        // The pack's own surface is mounted for the saved scene, at the revision the App was given for it.
+        await waitFor(() => expect(worldAttribute(view, 'data-desired-revision')).toBe(scene.revision));
+        expect(view.container.querySelector(`[data-testid="unknown-clip-placeholder"][data-clip-id="${WORLD_CLIP}"]`)).toBeNull();
+      } else {
+        const placeholder = screen.getByTestId('unknown-clip-placeholder');
+        expect(placeholder).toHaveAttribute('data-clip-id', WORLD_CLIP);
+        expect(placeholder).toHaveAttribute('data-clip-type', LIVE_SCENE_CLIP_TYPE_ID);
+        expect(placeholder).toHaveAttribute('data-placeholder-reason', 'unsupported');
+        expect(view.container.querySelector('[data-testid="astrid-live-scene-entry"]')).toBeNull();
+      }
+
+      if (combination.graphic) {
+        // The admitted element owns the clip, and that owner admits exactly one preview copy of the saved selector.
+        expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-clip-id', GRAPHIC_CLIP);
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(fake.lookup.mock.calls.map(([request]) => request)).toEqual([
+          { project: PROJECT_ID, revision: HEAD_REVISION, clip: GRAPHIC_CLIP, quality: 'preview' },
+        ]);
+      } else {
+        const placeholder = screen.getByTestId('generated-module-placeholder');
+        expect(placeholder).toHaveAttribute('data-clip-id', GRAPHIC_CLIP);
+        expect(placeholder).toHaveAttribute('data-artifact-id', GRAPHIC_REF.id);
+        expect(placeholder).toHaveTextContent(`Element ${GRAPHIC_REF.id}@${GRAPHIC_REF.revision} requires its exact admitted pack revision`);
+        expect(load).not.toHaveBeenCalled();
+        expect(fake.lookup).not.toHaveBeenCalled();
+      }
+
+      // Whatever the combination, the saved title renders, no combination admits a film job, and a saved clip
+      // with a current owner offers no action of its own.
+      expect(screen.getByText(TITLE_CONTENT)).toBeInTheDocument();
       expect(fake.render).not.toHaveBeenCalled();
-    } else {
+      expect(screen.queryByTestId('live-element')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('removal, interruption and restart of one owner', () => {
+    it('keeps the world frames, the audio and the saved fields when the graphic pack is removed and restored', async () => {
+      const world = deriveWorldControls(BOTH_PACKS);
+      state.records = [...world.records];
+      const scene = await savedScene();
+      const config = savedProject(scene);
+      const fake = client();
+      await admitInventory(BOTH_PACKS, loadBundle('installed'), { bundle: nextBundle() });
+      const view = render(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      const renderAgain = () => tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST);
+
+      const before = await observeFrames(view, renderAgain, config, TITLE_CONTENT);
+      expect(before.every(frame => frame.title !== 'absent' && frame.world.startsWith('live-scene'))).toBe(true);
+      expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-clip-id', GRAPHIC_CLIP);
+      expect(fake.lookup).toHaveBeenCalledTimes(1);
+
+      // Remove the graphic pack: its element leaves the Runtime's list while the saved clip stays exactly as saved.
+      const afterRemoval = loadBundle('removed');
+      await admitInventory(WORLD_ONLY, afterRemoval, { bundle: nextBundle() });
+      view.rerender(renderAgain());
+      expect(await screen.findByTestId('generated-module-placeholder')).toHaveAttribute('data-artifact-id', GRAPHIC_REF.id);
+      expect(fake.lookup).toHaveBeenCalledTimes(1);
+      expect(afterRemoval).not.toHaveBeenCalled();
+      expect(await observeFrames(view, renderAgain, config, TITLE_CONTENT)).toEqual(before);
+
+      // Restore it: the owner comes back and re-verifies the saved selector exactly once, never the old copy.
+      const afterRestore = loadBundle('restored');
+      await admitInventory(BOTH_PACKS, afterRestore, { bundle: nextBundle() });
+      view.rerender(renderAgain());
+      expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+      expect(afterRestore).toHaveBeenCalledTimes(1);
+      expect(fake.lookup).toHaveBeenCalledTimes(2);
+      expect(fake.lookup.mock.calls[1][0]).toEqual({ project: PROJECT_ID, revision: HEAD_REVISION, clip: GRAPHIC_CLIP, quality: 'preview' });
+      expect(await observeFrames(view, renderAgain, config, TITLE_CONTENT)).toEqual(before);
+
+      // Removal and restoration never rewrite the saved project: the pins and params are the ones it was saved with.
+      expect(config.clips.find(clip => clip.id === GRAPHIC_CLIP)?.elementRef).toEqual(GRAPHIC_REF);
+      expect(config.clips.find(clip => clip.id === WORLD_CLIP)?.from).toBe(2);
+      expect(config.clips.find(clip => clip.id === WORLD_CLIP)?.app).toMatchObject({ liveScene: { revision: scene.revision } });
+    });
+
+    it('refuses an installation the Runtime declined and imports none of its bytes', async () => {
+      const world = deriveWorldControls(BOTH_PACKS);
+      state.records = [...world.records];
+      const config = savedProject(await savedScene());
+      const fake = client();
+
+      // The installation is in flight: the Runtime has not answered the editor's request for the saved pin yet.
+      setAdmittedElementScope(PROJECT_ID, [GRAPHIC_REF]);
+      const pending = deferred<ProjectElementList>();
+      const interruptedLoad = loadBundle('interrupted');
+      let installing!: Promise<AdmittedElementSelection>;
+      await act(async () => { installing = refreshAdmittedElements(() => pending.promise, interruptedLoad); });
+      expect(getAdmittedElementReadiness()).toMatchObject({ projectId: PROJECT_ID, phase: 'loading' });
+
+      const view = render(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('generated-module-placeholder')).toHaveTextContent('Project elements are still loading.');
+      expect(fake.lookup).not.toHaveBeenCalled();
+      // The world's own pack is installed, so the world clip is untouched by the graphic's installation.
+      await waitFor(() => expect(view.container.querySelector('[data-testid="astrid-live-scene-entry"]')).not.toBeNull());
+
+      // The Runtime refuses the pack: its own refusal field is the answer to that exact pin.
+      const listed = runtimeElementList(BOTH_PACKS, { bundle: nextBundle() });
+      await act(async () => {
+        pending.resolve(parseProjectElementList({
+          ...listed,
+          elements: listed.elements.map(entry => ({ ...entry, refusal: 'Pack hello_renderer is not installed' })),
+        }, PROJECT_ID));
+        await installing;
+      });
+      expect(interruptedLoad).not.toHaveBeenCalled();
+      expect(admittedComponent(GRAPHIC_REF)).toBeUndefined();
+      expect(admittedElementFailure(GRAPHIC_REF)).toBe('Pack hello_renderer is not installed');
+      view.rerender(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('generated-module-placeholder'))
+        .toHaveTextContent('Project elements did not load (Pack hello_renderer is not installed)');
       expect(fake.lookup).not.toHaveBeenCalled();
       expect(fake.render).not.toHaveBeenCalled();
-    }
+
+      // Recovery: the pack is installed properly, the owner returns and re-verifies the saved selector once.
+      const recovered = loadBundle('recovered');
+      await admitInventory(BOTH_PACKS, recovered, { bundle: nextBundle() });
+      view.rerender(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+      expect(recovered).toHaveBeenCalledTimes(1);
+      expect(fake.lookup).toHaveBeenCalledTimes(1);
+      expect(fake.lookup.mock.calls[0][0]).toEqual({ project: PROJECT_ID, revision: HEAD_REVISION, clip: GRAPHIC_CLIP, quality: 'preview' });
+    });
+
+    it('retires an installation that was already in flight when the pack came back', async () => {
+      const world = deriveWorldControls(BOTH_PACKS);
+      state.records = [...world.records];
+      const config = savedProject(await savedScene());
+      const fake = client();
+      const view = render(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+
+      // An installation starts and stays in flight.
+      setAdmittedElementScope(PROJECT_ID, [GRAPHIC_REF]);
+      const stale = deferred<ProjectElementList>();
+      const staleLoad = loadBundle('stale');
+      let staleInstall!: Promise<AdmittedElementSelection>;
+      await act(async () => { staleInstall = refreshAdmittedElements(() => stale.promise, staleLoad); });
+
+      // The pack comes back and its bundle is admitted while that installation is still outstanding.
+      const recovered = loadBundle('recovered');
+      await admitInventory(BOTH_PACKS, recovered, { bundle: nextBundle() });
+      view.rerender(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+      const published = admittedComponent(GRAPHIC_REF);
+      expect(published).toBeDefined();
+      expect(fake.lookup).toHaveBeenCalledTimes(1);
+
+      // The outstanding installation answers late: the App retires it and never imports its bytes.
+      await act(async () => { stale.resolve(runtimeElementList(BOTH_PACKS, { bundle: nextBundle() })); await staleInstall; });
+      expect(staleLoad).not.toHaveBeenCalled();
+      expect(admittedComponent(GRAPHIC_REF)).toBe(published);
+      view.rerender(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+      expect(fake.lookup).toHaveBeenCalledTimes(1);
+      expect(fake.render).not.toHaveBeenCalled();
+    });
+
+    it('keeps asking for the saved pin when an upgrade admits only a newer revision, and returns on rollback', async () => {
+      const world = deriveWorldControls(BOTH_PACKS);
+      state.records = [...world.records];
+      const config = savedProject(await savedScene());
+      const fake = client();
+
+      // Upgrade: the pack's element is re-admitted at v2 while the saved clip still names v1.
+      const upgraded = loadBundle('upgraded');
+      await admitInventory(BOTH_PACKS, upgraded, { revision: 'v2', bundle: nextBundle() });
+      expect(admittedComponent(GRAPHIC_REF)).toBeUndefined();
+      const view = render(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('generated-module-placeholder'))
+        .toHaveTextContent(`Element ${GRAPHIC_REF.id}@${GRAPHIC_REF.revision} requires its exact admitted pack revision`);
+      expect(fake.lookup).not.toHaveBeenCalled();
+      expect(upgraded).not.toHaveBeenCalled();
+
+      // Rollback: the Runtime lists the saved pin again, and its owner returns.
+      const rolledBack = loadBundle('rolled-back');
+      await admitInventory(BOTH_PACKS, rolledBack, { bundle: nextBundle() });
+      view.rerender(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+      expect(rolledBack).toHaveBeenCalledTimes(1);
+      expect(fake.lookup).toHaveBeenCalledTimes(1);
+      expect(fake.lookup.mock.calls[0][0]).toEqual({ project: PROJECT_ID, revision: HEAD_REVISION, clip: GRAPHIC_CLIP, quality: 'preview' });
+    });
+
+    it('restarts from persisted state as a fresh mount, and lets the inventory rather than React decide the owner', async () => {
+      const scene = await savedScene();
+      const first = deriveWorldControls(BOTH_PACKS);
+      state.records = [...first.records];
+      const firstLoad = loadBundle('first');
+      await admitInventory(BOTH_PACKS, firstLoad, { bundle: nextBundle() });
+      const firstClient = client();
+      const firstMount = render(tree(firstClient, savedProject(scene), INSTALLED_ASTRID_ELEMENT_HOST));
+      const before = await observeFrames(firstMount, () => tree(firstClient, savedProject(scene), INSTALLED_ASTRID_ELEMENT_HOST), savedProject(scene), TITLE_CONTENT);
+      expect(firstLoad).toHaveBeenCalledTimes(1);
+      firstMount.unmount();
+
+      // Reopen what the save wrote: the persisted project, a fresh registry re-derived from the inventory, a fresh mount.
+      const persisted = JSON.parse(JSON.stringify(savedProject(scene))) as ResolvedTimelineConfig;
+      const reopenedControls = deriveWorldControls(BOTH_PACKS);
+      state.records = [...reopenedControls.records];
+      const reopenedLoad = loadBundle('reopened');
+      await admitInventory(BOTH_PACKS, reopenedLoad, { bundle: nextBundle() });
+      const reopenedClient = client();
+      const reopenedMount = render(tree(reopenedClient, persisted, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+      // A restart re-checks the persisted selector on its own mount instead of carrying the previous copy.
+      expect(reopenedClient.lookup).toHaveBeenCalledTimes(1);
+      expect(reopenedClient.lookup.mock.calls[0][0]).toEqual({ project: PROJECT_ID, revision: HEAD_REVISION, clip: GRAPHIC_CLIP, quality: 'preview' });
+      expect(reopenedClient.render).not.toHaveBeenCalled();
+      expect(await observeFrames(reopenedMount, () => tree(reopenedClient, persisted, INSTALLED_ASTRID_ELEMENT_HOST), persisted, TITLE_CONTENT))
+        .toEqual(before);
+
+      // The inventory, not React, owns the world: withholding the pack keeps the reopened editor's placeholder up.
+      const withheld = deriveWorldControls(GRAPHIC_ONLY);
+      state.records = [...withheld.records];
+      reopenedMount.rerender(tree(reopenedClient, persisted, INSTALLED_ASTRID_ELEMENT_HOST));
+      expect(await screen.findByTestId('unknown-clip-placeholder')).toHaveAttribute('data-clip-id', WORLD_CLIP);
+      expect(screen.queryByTestId('astrid-live-scene-entry')).not.toBeInTheDocument();
+
+      // Restoring it in the same session brings the persisted project's world back, at its own saved revision.
+      const restored = deriveWorldControls(BOTH_PACKS);
+      state.records = [...restored.records];
+      reopenedMount.rerender(tree(reopenedClient, persisted, INSTALLED_ASTRID_ELEMENT_HOST));
+      await waitFor(() => expect(worldAttribute(reopenedMount, 'data-desired-revision')).toBe(scene.revision));
+      expect(await observeFrames(reopenedMount, () => tree(reopenedClient, persisted, INSTALLED_ASTRID_ELEMENT_HOST), persisted, TITLE_CONTENT))
+        .toEqual(before);
+    });
   });
 
-  it('keeps the saved clip and rebinds its owner through removal, restart, edit and restore', async () => {
-    const fake = client();
-    let saved = config();
-    const view = render(tree(fake, saved));
-    expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
-    expect(fake.lookup).toHaveBeenCalledTimes(1);
+  describe('frames and audio compared apart from the title', () => {
+    it('holds the world frames and the audio still for a title edit, and moves each only for its own edit', async () => {
+      const world = deriveWorldControls(BOTH_PACKS);
+      state.records = [...world.records];
+      const scene = await savedScene();
+      const config = savedProject(scene);
+      const fake = client();
+      await admitInventory(BOTH_PACKS, loadBundle('admitted'), { bundle: nextBundle() });
+      const view = render(tree(fake, config, INSTALLED_ASTRID_ELEMENT_HOST));
+      const observe = async (value: ResolvedTimelineConfig, content: string) =>
+        observeFrames(view, () => tree(fake, value, INSTALLED_ASTRID_ELEMENT_HOST), value, content);
 
-    // Remove the pack: the producer leaves the inventory, the saved clip stays.
-    view.rerender(tree(fake, saved, noProducer()));
-    let placeholder = screen.getByTestId('generated-module-placeholder');
-    expect(placeholder).toHaveAttribute('data-placeholder-reason', 'element_source_missing');
-    expect(placeholder).toHaveAttribute('data-clip-id', 'clip');
-    expect(placeholder).toHaveAttribute('data-artifact-id', 'python-card');
-    expect(placeholder).toHaveTextContent('requires its exact admitted pack revision');
-    expect(fake.lookup).toHaveBeenCalledTimes(1);
+      const saved = await observe(config, TITLE_CONTENT);
+      expect(saved.every(frame => frame.title !== 'absent' && frame.world.startsWith('live-scene'))).toBe(true);
 
-    // Restart with the pack still absent: the placeholder is the whole owner, and no job is admitted.
-    view.unmount();
-    const restarted = render(tree(fake, saved, noProducer()));
-    expect(screen.getByTestId('generated-module-placeholder')).toHaveAttribute('data-clip-id', 'clip');
-    expect(fake.lookup).toHaveBeenCalledTimes(1);
+      // An unrelated title edit is visible in the title's own render, and nowhere else.
+      const retitled = savedProject(scene, { title: 'Lantern Valley — take 2' });
+      const afterTitleEdit = await observe(retitled, 'Lantern Valley — take 2');
+      expect(afterTitleEdit.map(frame => frame.world)).toEqual(saved.map(frame => frame.world));
+      expect(afterTitleEdit.map(frame => frame.audio)).toEqual(saved.map(frame => frame.audio));
+      expect(afterTitleEdit.map(frame => frame.title)).not.toEqual(saved.map(frame => frame.title));
 
-    // An unrelated title edit moves the saved revision on while the pack is absent: still no job.
-    saved = config('revision-2');
-    restarted.rerender(tree(fake, saved, noProducer()));
-    placeholder = screen.getByTestId('generated-module-placeholder');
-    expect(placeholder).toHaveAttribute('data-clip-id', 'clip');
-    expect(fake.lookup).toHaveBeenCalledTimes(1);
+      // A world trim edit and a camera edit both move the world frames: the world comparison is not blind.
+      const trimmed = await observe(savedProject(scene, { worldTrim: 4 }), TITLE_CONTENT);
+      expect(trimmed.map(frame => frame.world)).not.toEqual(saved.map(frame => frame.world));
+      expect(trimmed.map(frame => frame.title)).toEqual(saved.map(frame => frame.title));
+      const recut = await observe(savedProject(await savedScene(2)), TITLE_CONTENT);
+      expect(recut.map(frame => frame.world)).not.toEqual(saved.map(frame => frame.world));
 
-    // Restore the pack at the edited revision: the owner returns and re-verifies the saved fields.
-    restarted.rerender(tree(fake, saved));
-    expect(await screen.findByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
-    expect(fake.lookup).toHaveBeenCalledTimes(2);
-    expect(fake.lookup.mock.calls[1][0]).toEqual({ project: 'project', revision: 'revision-2', clip: 'clip', quality: 'preview' });
-    expect(fake.render).not.toHaveBeenCalled();
-  });
-
-  it('re-verifies the restored revision after an interrupted update and ignores the late reply', async () => {
-    let finish!: (value: ClipCopyResult) => void;
-    const fake = client();
-    const view = render(tree(fake));
-    expect(await screen.findByTestId('clip-copy-video')).toBeInTheDocument();
-
-    // Upgrade: the saved revision moves on and its check never settles.
-    fake.lookup.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    view.rerender(tree(fake, config('revision-2')));
-    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'checking');
-    expect(screen.getByText('Out of date')).toBeInTheDocument();
-
-    // Roll back to the earlier revision while the newer reply is still outstanding.
-    view.rerender(tree(fake));
-    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current'));
-    expect(fake.lookup).toHaveBeenCalledTimes(3);
-
-    // The interrupted update lands late and must not replace the restored copy.
-    await act(async () => { finish(result({ revision: 'revision-2' })); });
-    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
-    expect(fake.lookup.mock.calls[1][2].aborted).toBe(true);
+      // And an audio edit moves only the audio graph, leaving the world frames where they were.
+      const remixed = await observe(savedProject(scene, { audioSrc: '/media/theme-take2.wav' }), TITLE_CONTENT);
+      expect(remixed.map(frame => frame.audio)).not.toEqual(saved.map(frame => frame.audio));
+      expect(remixed.map(frame => frame.world)).toEqual(saved.map(frame => frame.world));
+      expect(fake.render).not.toHaveBeenCalled();
+    });
   });
 });

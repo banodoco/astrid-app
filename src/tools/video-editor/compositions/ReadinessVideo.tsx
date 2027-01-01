@@ -78,7 +78,8 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
     consumer.current?.(frame, ...timing);
   }, []);
   const [attempt, setAttempt] = useState(0);
-  const [metadataOnlyAttempt, setMetadataOnlyAttempt] = useState<number>();
+  const waiting = useRef<{attempt: number; time: number} | null>(null);
+  const [skipBufferAttempt, setSkipBufferAttempt] = useState<number>();
   const defaultFailure = <div role="alert" data-testid="preview-media-error" data-media-state="error" data-media-src={props.src} data-clip-id={clipId}
     style={{position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center',
       zIndex: 30, pointerEvents: 'auto',
@@ -114,7 +115,7 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
   return <MediaErrorBoundary key={attempt} clipId={clipId} resetKey={String(attempt)} fallback={failure} onError={handleFailure}>
     <FrameMarker ref={present} source={props.src} />
     {policy?.preferNativeVideo && !props.disallowFallbackToOffthreadVideo ? (
-      <ManagedOffthreadVideo pauseWhenBuffering={metadataOnlyAttempt !== attempt} {...fallbackOffthreadVideoProps} src={src} style={props.style}
+      <ManagedOffthreadVideo pauseWhenBuffering={skipBufferAttempt !== attempt} {...fallbackOffthreadVideoProps} src={src} style={props.style}
         trimBefore={props.trimBefore} trimAfter={props.trimAfter} playbackRate={props.playbackRate}
         volume={props.volume} muted={props.muted}
         onLoadedMetadata={event => {
@@ -123,18 +124,39 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
           const video = event.currentTarget;
           if (video instanceof HTMLVideoElement && video.preload === 'metadata'
             && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
-            setMetadataOnlyAttempt(attempt);
+            setSkipBufferAttempt(attempt);
           }
           props.onLoadedMetadata?.(event);
         }}
+        onWaiting={event => {
+          const video = event.currentTarget;
+          if (video instanceof HTMLVideoElement) {
+            waiting.current = {attempt, time: video.currentTime};
+            if (!video.paused) setSkipBufferAttempt(undefined);
+          }
+          props.onWaiting?.(event);
+        }}
         onCanPlay={event => {
-          setMetadataOnlyAttempt(undefined);
+          waiting.current = null;
+          setSkipBufferAttempt(undefined);
           props.onCanPlay?.(event);
         }}
         onLoadedData={event => { nativePicture(event.currentTarget); props.onLoadedData?.(event); }}
         onSeeked={event => { nativePicture(event.currentTarget); props.onSeeked?.(event); }}
         onPause={event => { nativePicture(event.currentTarget); props.onPause?.(event); }}
-        onTimeUpdate={event => { nativePicture(event.currentTarget); props.onTimeUpdate?.(event); }}
+        onTimeUpdate={event => {
+          const video = event.currentTarget;
+          nativePicture(video);
+          // WebKit can play an entire shot at HAVE_CURRENT_DATA after
+          // waiting. Only release the hold when playback actually advances.
+          const wait = waiting.current;
+          if (wait?.attempt === attempt && video instanceof HTMLVideoElement && !video.paused
+            && !video.seeking && video.currentTime > wait.time && video.readyState === HTMLMediaElement.HAVE_CURRENT_DATA) {
+            waiting.current = null;
+            setSkipBufferAttempt(attempt);
+          }
+          props.onTimeUpdate?.(event);
+        }}
         data-astrid-retry-token={props['data-astrid-retry-token']} onVideoFrame={decoded} onError={nativeError} />
     ) : (
       <Video {...props} src={src} onVideoFrame={decoded} onError={consumerOnError ? handleFailure : undefined}

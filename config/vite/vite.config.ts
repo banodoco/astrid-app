@@ -26,6 +26,7 @@ import {
 } from "./astridGenerationCompose";
 import { createBundleBudgetPlugin } from "./bundleBudget";
 import { createPublicEditorPlugin } from "./publicEditor";
+import { createPublicCompressionPlugin } from "./publicCompression";
 import { createPairedRelayPlugin, resolvePairedRelayConfig } from "./pairedRelay";
 import { createShareMetaPlugin } from "./shareMeta";
 import { createInstallerAssetsPlugin } from "./installerAssets";
@@ -297,6 +298,7 @@ export default defineConfig(() => {
       createExtensionImportMapPlugin(),
       createPublicEditorPlugin(),
       createPreviewCacheHeadersPlugin(),
+      createPublicCompressionPlugin(),
       react(),
       createBundleBudgetPlugin(),
     ].filter(Boolean),

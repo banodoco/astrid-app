@@ -6,6 +6,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { useEffect } from 'react';
 import type { FC, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import { MemoryRouter } from 'react-router-dom';
 import { defineExtension } from '@astrid/editor-sdk';
 import type { AstridExtension, ExtensionContext, DisposeHandle, ProjectObjectMetadata, ProjectObjectStorage, TimelineOps } from '@astrid/editor-sdk';
@@ -89,8 +90,13 @@ import type {
 } from '@/tools/video-editor/runtime/extensionStateRepository';
 
 /** What an extension's setting holds in the settings store, as JSON text (null when nothing is saved). */
+/** Saves an extension setting in the verified owner's Runtime record, as an earlier session would have. */
+function seedExtensionSetting(extensionId: string, key: string, value: unknown): void {
+  settingsFake.seed({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true, ownerBound: true }, value);
+}
+
 function savedExtensionSetting(extensionId: string, key: string): string | null {
-  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true });
+  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true, ownerBound: true });
   return value === undefined ? null : JSON.stringify(value);
 }
 
@@ -779,8 +785,11 @@ function AddToVideoEditorConsumer() {
   );
 }
 
+let settingsFake: Awaited<ReturnType<typeof installOwnedTestSettingsStore>>['fake'];
+
 // These catalogs are consumed by every provider describe below.
-beforeEach(() => {
+beforeEach(async () => {
+  settingsFake = (await installOwnedTestSettingsStore()).fake;
   useEffectsMock.mockReset();
   useEffectsMock.mockReturnValue({ data: [] });
   useResolvedEffectCatalogMock.mockReset();
@@ -822,6 +831,36 @@ describe('VideoEditorProvider', () => {
     expect(() => getShotPlacementTarget('foreign-project', 'shot-alpha')).toThrow();
     view.unmount();
     expect(getShotPlacementTarget('project-001', 'shot-alpha')).toEqual({ shot_id: 'shot-alpha' });
+  });
+
+  it('tells the host each time the editor holds a new timeline document, and not for any other store change', async () => {
+    const provider: DataProvider = { loadTimeline: vi.fn(), saveTimeline: vi.fn(), loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn() };
+    const onTimelineEdited = vi.fn();
+    let store!: TimelineStoreApi;
+    function Capture() {
+      store = useTimelineStoreApi();
+      return null;
+    }
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><AgentChatProvider>
+      <VideoEditorProvider dataProvider={provider} projectId="project-001" timelineId="document-primary" userId={null}
+        onTimelineEdited={onTimelineEdited}>
+        <Capture />
+      </VideoEditorProvider>
+    </AgentChatProvider></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(store).toBeDefined());
+    onTimelineEdited.mockClear();
+
+    const first = buildCommandTimelineData();
+    act(() => { store.getState().syncDataSlice({ ...store.getState().data, data: first, resolvedConfig: first.resolvedConfig }); });
+    expect(onTimelineEdited).toHaveBeenCalledTimes(1);
+
+    act(() => { store.getState().setFocusedPanelId('preview:main'); });
+    act(() => { store.getState().syncDataSlice({ ...store.getState().data, data: first, resolvedConfig: first.resolvedConfig }); });
+    expect(onTimelineEdited).toHaveBeenCalledTimes(1);
+
+    const second = { ...first };
+    act(() => { store.getState().syncDataSlice({ ...store.getState().data, data: second, resolvedConfig: second.resolvedConfig }); });
+    expect(onTimelineEdited).toHaveBeenCalledTimes(2);
   });
 
   it('sends the focused panel, its live playhead and the output fps in the outgoing agent context', async () => {
@@ -4165,14 +4204,8 @@ describe('VideoEditorProvider', () => {
       };
 
       // Pre-populate localStorage for both extensions
-      localStorage.setItem(
-        `astrid.ext.${SETTINGS_EXTENSION_ID}.apiKey`,
-        '"settings-key-vp"',
-      );
-      localStorage.setItem(
-        `astrid.ext.${OTHER_EXTENSION_ID}.otherKey`,
-        '"other-key-vp"',
-      );
+      seedExtensionSetting(SETTINGS_EXTENSION_ID, 'apiKey', 'settings-key-vp');
+      seedExtensionSetting(OTHER_EXTENSION_ID, 'otherKey', 'other-key-vp');
 
       // Define extensions once so manifest references are stable across re-renders
       const settingsExt = defineExtension({ manifest: settingsManifest });
@@ -4220,13 +4253,15 @@ describe('VideoEditorProvider', () => {
         expect(capturedRuntime).not.toBeNull();
       });
 
-      // Both extensions' settings should be in localStorage
-      expect(
-        savedExtensionSetting(SETTINGS_EXTENSION_ID, 'apiKey'),
-      ).toBe('"settings-key-vp"');
-      expect(
-        savedExtensionSetting(OTHER_EXTENSION_ID, 'otherKey'),
-      ).toBe('"other-key-vp"');
+      // Both extensions' saved settings are read from the owner's Runtime record
+
+      await waitFor(() => {
+
+        expect(savedExtensionSetting(SETTINGS_EXTENSION_ID, 'apiKey')).toBe('"settings-key-vp"');
+
+        expect(savedExtensionSetting(OTHER_EXTENSION_ID, 'otherKey')).toBe('"other-key-vp"');
+
+      });
 
       // Disable the settings extension (remove from props)
       rerender(<Host includeSettings={false} />);

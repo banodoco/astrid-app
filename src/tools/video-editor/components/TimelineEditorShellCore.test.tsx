@@ -3,6 +3,7 @@ import { ClipInspectorActions } from './PropertiesPanel/ClipInspectorActions.tsx
 import { useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 // @vitest-environment jsdom
 import { setRecoveryCardShowing } from '@/integrations/runtime/recoveryCard.ts';
+import { MISSING_TIMELINE_COPY } from '@/tools/video-editor/commands/localSaveSession.ts';
 import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { act } from 'react';
 import userEvent from '@testing-library/user-event';
@@ -3059,6 +3060,20 @@ describe('TimelineEditorShellCore — the save bar', () => {
     await waitFor(() => expect(within(bar).getByRole('button', { name: 'Discard' })).not.toBeDisabled());
     fireEvent.click(within(bar).getByRole('button', { name: 'Discard' }));
     expect(discardUnsaved).toHaveBeenCalledOnce();
+  });
+
+  it('shows a gone timeline in plain words, with no Try again that cannot succeed', () => {
+    __chromeOverrides = {
+      saveBar: { kind: 'refused', headline: MISSING_TIMELINE_COPY, action: 'none' },
+      tryAgain: vi.fn(), discardUnsaved: vi.fn(),
+    };
+
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+
+    const bar = screen.getByText(MISSING_TIMELINE_COPY).closest('[role="alert"]') as HTMLElement;
+    expect(bar.getAttribute('data-save-bar')).toBe('refused');
+    expect(within(bar).queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(within(bar).getByRole('button', { name: 'Discard' })).toBeInTheDocument();
   });
 
   it('names only the time of day for a recovered draft', () => {

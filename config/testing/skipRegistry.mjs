@@ -101,7 +101,7 @@ export const SKIP_REGISTRY = {
  */
 export const LANES = {
   'vitest-checkout': {
-    what: 'src/tools/video-editor/{data/portableVisualSeamIntent,runtime/astridSceneAuthoring,dev/localExtensions.catalog}.test.ts (config/testing/lanes.ts)',
+    what: 'src/tools/video-editor/{data/portableVisualSeamIntent,runtime/astridSceneAuthoring,dev/localExtensions.catalog,lib/timeline-transfer.joined}.test.ts (config/testing/lanes.ts)',
     command: 'npm run test:checkout',
     ci: ['checkout-lanes'],
   },

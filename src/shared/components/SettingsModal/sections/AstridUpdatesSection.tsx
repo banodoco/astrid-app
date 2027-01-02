@@ -9,7 +9,7 @@ import { DiagnosticsFallback } from '@/shared/components/RuntimeConnection/Downl
 import { fetchDiagnosticsReport, saveDiagnosticsReport } from '@/shared/components/RuntimeConnection/diagnosticsDownload.ts';
 import { ASTRID_COMMANDS, installCommand, LOCAL_REPAIR, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, updateNeededSentence, type UpdateDirection } from '@/shared/components/RuntimeConnection/copy.ts';
 import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection.ts';
-import { resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
+import { isSourceCheckoutNotice, resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
 import { loadLocalPageStatus, localUpdateStatus, pageInstallType } from '@/shared/lib/updates/pageUpdateStatus.ts';
 import { checkHostedUpdate, type UpdateStatus } from '@/shared/lib/updates/updateStatus.ts';
 import { updateAvailableVersionLine, versionLabel } from '@/shared/lib/updates/releaseVersion.ts';
@@ -110,7 +110,8 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
       setStatus(next);
       // On the same-origin page the install type comes from the identity this status was read with, not the operation's health.
       const reportedType = local ? pageInstallType(next.managedBy, connection.managedByPinokio) : installType;
-      setResolution(resolveUpdate({ ...next.resolution, versions: next.versions, compatibility: compatibilityFor(reportedType, directionForStatus(next, reportedType)), installType: reportedType, updateNowAvailable: false, selfUpdate: operation.status?.self_update ?? next.selfUpdate, updateReason: operation.updateReason }, 'settings'));
+      // The local launcher's own reason (`source`) is part of the status it just returned; the operation's `undefined` must not erase it.
+      setResolution(resolveUpdate({ ...next.resolution, versions: next.versions, compatibility: compatibilityFor(reportedType, directionForStatus(next, reportedType)), installType: reportedType, updateNowAvailable: false, selfUpdate: operation.status?.self_update ?? next.selfUpdate, updateReason: operation.updateReason ?? next.resolution.updateReason }, 'settings'));
       setState('ready');
     } catch {
       setStatus(null);
@@ -157,7 +158,8 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
   const statusInstallType = currentStatus ? pageInstallType(currentStatus.managedBy, connection.managedByPinokio) : installType;
   const direction = currentStatus ? directionForStatus(currentStatus, statusInstallType) : 'unknown' satisfies UpdateDirection;
   const compatibility = compatibilityFor(statusInstallType, direction);
-  const currentResolution = currentStatus ? resolveUpdate({ ...currentStatus.resolution, versions: currentStatus.versions, pageStale, compatibility, installType: statusInstallType, updateNowAvailable: operation.available || statusInstallType === 'fully-local' && currentStatus.selfUpdate === true, selfUpdate: operation.status?.self_update ?? currentStatus.selfUpdate, updateReason: operation.updateReason }, 'settings') : resolution;
+  // A status reason the installer status does not repeat (a local launcher's `source`) survives the operation's `undefined`.
+  const currentResolution = currentStatus ? resolveUpdate({ ...currentStatus.resolution, versions: currentStatus.versions, pageStale, compatibility, installType: statusInstallType, updateNowAvailable: operation.available || statusInstallType === 'fully-local' && currentStatus.selfUpdate === true, selfUpdate: operation.status?.self_update ?? currentStatus.selfUpdate, updateReason: operation.updateReason ?? currentStatus.resolution.updateReason }, 'settings') : resolution;
   // Settings reads one vocabulary: the live status. The report contributes only a finished operation's outcome, and only
   // when the live status has none. Recovery and an idle Astrid ("none") are never a result line.
   const reportResult = diagnostics.match(/^Last update result: (.*)$/m)?.[1]?.trim();
@@ -187,7 +189,9 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
         : currentResolution?.card === 'newer' ? currentResolution.body
           : outOfDate === 'runtime' && (direction === 'equal' || direction === 'unknown') && currentStatus ? 'Astrid versions differ and this page cannot connect. Download diagnostics under Diagnostics.'
           : updateAvailable && currentResolution?.updateReason === 'self-update-too-old' && currentResolution.title ? currentResolution.title
-          : updateAvailable && currentStatus && releaseLine ? updateAvailableVersionLine(currentStatus.servedRelease, currentStatus.versions)
+            // A source checkout has no release of its own, so its line is the card, never a version it cannot offer.
+            : updateAvailable && currentResolution && isSourceCheckoutNotice(currentResolution) && currentResolution.title ? currentResolution.title
+            : updateAvailable && currentStatus && releaseLine ? updateAvailableVersionLine(currentStatus.servedRelease, currentStatus.versions)
             : updateAvailable && currentResolution?.title ? currentResolution.title
             : currentStatus && currentStatus.installedReleaseKnown === false ? 'The installed release could not be read. Download diagnostics under Diagnostics.'
             : currentStatus ? `Astrid is up to date (${versionLabel(currentStatus.release, currentStatus.versions)})` : 'Astrid is up to date');

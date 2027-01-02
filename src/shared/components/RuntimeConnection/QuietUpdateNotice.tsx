@@ -4,7 +4,7 @@ import { usePageUpdateResolution } from '@/shared/lib/updates/usePageUpdateResol
 import { usePageStale } from './AppBuildProvider.tsx';
 import { UpdateResolutionActions } from './UpdateResolutionActions.tsx';
 import { useInstallerUpdate } from '@/shared/lib/updates/useInstallerUpdate.ts';
-import { RELOAD_ACTION, resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
+import { RELOAD_ACTION, isSourceCheckoutNotice, resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
 import { updatedLine } from '@/shared/lib/updates/liveUpdate.ts';
 import { installerUpdateFailed, installerUpdateLine, pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
 import type { InstallerUpdateView } from '@/shared/lib/updates/useInstallerUpdate.ts';
@@ -47,7 +47,9 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
 
   const current = operation.releaseStatus;
   const displayedStatus = current ?? page?.status;
-  const decision = current ? resolveUpdate({ ...current.resolution, versions: current.versions, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason }) : page?.resolution.updateReason === 'self-update-too-old'
+  // The status carries the reason its own read reported (a local launcher's `source`, for one); the operation's reason is
+  // the installer status's, so only a reported one may replace it — `undefined` must never erase the status's own.
+  const decision = current ? resolveUpdate({ ...current.resolution, versions: current.versions, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason ?? current.resolution.updateReason }) : page?.resolution.updateReason === 'self-update-too-old'
     ? resolveUpdate({ ...page.status.resolution, versions: page.status.versions, installType: 'installer', updateNowAvailable: false })
     : page?.resolution ?? null;
   const attention = updateAttention(operation, localState, decision);
@@ -61,6 +63,10 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
     </div>;
   }
   if (pageStale || !decision || (decision.card !== 'notice' && decision.card !== 'update')) return null;
+  // A source checkout is not a floating toast: it has no release to offer and nothing to run here, so the page stays
+  // quiet and Settings → Updates keeps its one line. A card that is not this notice (a required update above all)
+  // still surfaces.
+  if (isSourceCheckoutNotice(decision)) return null;
   // A required update (K6 rule 6) uses this same card, with its own title and reason.
   // The manifest's required update is one line collapsed, like the optional notice, so it doesn't cover editor controls;
   // "Show how" reveals its reason and the full actions, unchanged, in a card capped below most of the editor.

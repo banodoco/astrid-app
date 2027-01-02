@@ -2,6 +2,8 @@ import { probeBridgeSession } from '@/shared/auth/bridgeSession.ts';
 import { astridBase } from '@/integrations/runtime/connection.ts';
 import { AstridBridgeTransport, BridgeRouteError } from './transport.ts';
 import { AstridLocalProjectRoutes } from './projectRoutes.ts';
+import { createRuntimeAuthorityProvider, withExpectedAuthority, type RuntimeAuthorityProvider } from './runtimeAuthority.ts';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
 import { runtimeTaskReadPageSchema } from './taskReadSchemas.ts';
 import { runtimeGenerationPageSchema } from '@/tools/video-editor/data/bridgeContract.ts';
 
@@ -151,6 +153,7 @@ function selectCapabilityProbeProject(
  */
 export async function inspectAstridCapabilities(
   baseUrl: string = astridBase(),
+  authority: RuntimeAuthorityProvider = createRuntimeAuthorityProvider(),
 ): Promise<AstridCapabilityCensus> {
   const session = await probeBridgeSession(baseUrl);
   if (!session.ok) {
@@ -165,8 +168,12 @@ export async function inspectAstridCapabilities(
 
   const transport = new AstridBridgeTransport({ baseUrl });
   let projectSlug: string | null = null;
+  // The Runtime refuses every enumeration without a verified authority: obtain it once, before the first dependent
+  // request, and bind every probe that enumerates to it. Without one nothing is probed.
+  let verified: Readonly<AppStateAuthority>;
   try {
-    const projects = await new AstridLocalProjectRoutes(transport).list();
+    verified = await authority();
+    const projects = await new AstridLocalProjectRoutes(transport, { authority: async () => verified }).list();
     projectSlug = selectCapabilityProbeProject(projects);
   } catch (error) {
     return {
@@ -190,8 +197,8 @@ export async function inspectAstridCapabilities(
 
   const encodedProject = encodeURIComponent(projectSlug);
   const [tasks, generations] = await Promise.all([
-    probeJsonCapability(() => transport.requestJson(
-      `/v1/projects/${encodedProject}/tasks?limit=1`,
+    probeJsonCapability(async () => transport.requestJson(
+      `/v1/projects/${encodedProject}/tasks?${withExpectedAuthority(new URLSearchParams({ limit: '1' }), verified)}`,
       {},
       runtimeTaskReadPageSchema,
       'task capability probe',

@@ -166,6 +166,8 @@ import { makeAdmittedTaskReadModel, taskSummaryFromReadModel } from '@/test/brid
 import { fixtureUlid } from '@/test/fakeRuntimeSeed.mjs';
 import type { RawDatabaseEvent } from '../types';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
+
 const FAKE_ORIGIN = 'http://bridge.fake';
 function installRouter(router: FakeRuntimeRouter): void {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

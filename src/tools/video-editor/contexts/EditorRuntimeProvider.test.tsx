@@ -37,10 +37,16 @@ import { PUBLIC_ASTRID_READ_ONLY_EDITABILITY } from '@/pages/Home/PublicAstridEd
 import { PUBLIC_ASTRID_ELEMENT_HOST } from '@/pages/Home/astrid-public-host.tsx';
 import type { ProcessManager } from '@/tools/video-editor/runtime/processes/ProcessManager.ts';
 import { useDataKindRegistryContext } from '@/tools/video-editor/data-kinds/DataKindRegistryContext';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 
 /** What an extension's setting holds in the settings store, as JSON text (null when nothing is saved). */
+/** Saves an extension setting in the verified owner's Runtime record, as an earlier session would have. */
+function seedExtensionSetting(extensionId: string, key: string, value: unknown): void {
+  settingsFake.seed({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true, ownerBound: true }, value);
+}
+
 function savedExtensionSetting(extensionId: string, key: string): string | null {
-  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true });
+  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true, ownerBound: true });
   return value === undefined ? null : JSON.stringify(value);
 }
 
@@ -348,6 +354,9 @@ function cleanupRuntimeSettingsLocalStorage(extensionId: string): void {
   }
   keysToRemove.forEach((key) => localStorage.removeItem(key));
 }
+
+let settingsFake: Awaited<ReturnType<typeof installOwnedTestSettingsStore>>['fake'];
+beforeEach(async () => { settingsFake = (await installOwnedTestSettingsStore()).fake; });
 
 describe('EditorRuntimeProvider timeline services', () => {
   it('forwards its host-owned services into the shared timeline state hook', () => {
@@ -1839,14 +1848,8 @@ describe('EditorRuntimeProvider extension settings surface', () => {
     };
 
     // Pre-populate localStorage for both extensions to simulate saved settings
-    localStorage.setItem(
-      `astrid.ext.${SETTINGS_EXTENSION_ID}.apiKey`,
-      '"settings-key"',
-    );
-    localStorage.setItem(
-      `astrid.ext.${OTHER_EXTENSION_ID}.otherKey`,
-      '"other-key"',
-    );
+    seedExtensionSetting(SETTINGS_EXTENSION_ID, 'apiKey', 'settings-key');
+    seedExtensionSetting(OTHER_EXTENSION_ID, 'otherKey', 'other-key');
 
     // Define extensions once so manifest references are stable across re-renders
     const settingsExt = defineExtension({ manifest: settingsManifest });
@@ -1885,13 +1888,15 @@ describe('EditorRuntimeProvider extension settings surface', () => {
       expect(capturedRuntime).not.toBeNull();
     });
 
-    // Both extensions' settings should be in localStorage
-    expect(
-      savedExtensionSetting(SETTINGS_EXTENSION_ID, 'apiKey'),
-    ).toBe('"settings-key"');
-    expect(
-      savedExtensionSetting(OTHER_EXTENSION_ID, 'otherKey'),
-    ).toBe('"other-key"');
+    // Both extensions' saved settings are read from the owner's Runtime record
+
+    await waitFor(() => {
+
+      expect(savedExtensionSetting(SETTINGS_EXTENSION_ID, 'apiKey')).toBe('"settings-key"');
+
+      expect(savedExtensionSetting(OTHER_EXTENSION_ID, 'otherKey')).toBe('"other-key"');
+
+    });
 
     // Disable the settings extension (remove from props)
     rerender(<Host includeSettings={false} />);

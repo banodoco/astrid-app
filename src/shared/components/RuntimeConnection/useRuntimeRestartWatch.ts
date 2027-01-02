@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
+import { packHostFailedIn } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { scheduleFocusAndInterval } from '@/shared/lib/updates/appBuildWatch.ts';
 
 /**
@@ -21,6 +22,9 @@ import { scheduleFocusAndInterval } from '@/shared/lib/updates/appBuildWatch.ts'
  * slow readings: each streak counts only readings that agree. Neither state is sticky: a reading with the same
  * instance clears it, and a new instance is a restart. A slow reading while `stopped` is `busy` at once, since the
  * port is answering again. An ok answer that names no instance is not a restart and changes nothing.
+ *
+ * The same readings carry the pack-host service's state. Each reading from the instance this page connected to reports it to
+ * `onPackHostHealth` (true while that service is failed, false once it is healthy again); no reading is made for it alone.
  */
 
 export type RuntimeRestartStatus = 'ok' | 'busy' | 'stopped' | 'refused' | 'restarted' | 'realm_changed';
@@ -35,7 +39,7 @@ const SLOW_BEFORE_BUSY = 2;
 const HEALTH_TIMEOUT_MS = 3000;
 
 type HealthReading =
-  | { kind: 'instance'; instanceId: string }
+  | { kind: 'instance'; instanceId: string; packHostFailed: boolean }
   | { kind: 'realm_changed' }
   | { kind: 'unreachable' }
   /** A network failure of the CORS read: nothing listening, or an answer this page may not read. */
@@ -79,7 +83,7 @@ async function readHealth(fetchImpl: FetchLike): Promise<HealthReading> {
   if (!response.ok) return { kind: 'unreachable' };
   const body = await readJson(response);
   const instanceId = typeof body === 'object' && body !== null ? (body as { runtime_instance_id?: unknown }).runtime_instance_id : undefined;
-  return typeof instanceId === 'string' && instanceId ? { kind: 'instance', instanceId } : { kind: 'unknown' };
+  return typeof instanceId === 'string' && instanceId ? { kind: 'instance', instanceId, packHostFailed: packHostFailedIn(body) } : { kind: 'unknown' };
 }
 
 /** After a network failure: does anything answer a `no-cors` request to the same URL? Resolves opaque if so. */
@@ -101,9 +105,17 @@ const browserFetch: FetchLike = (input, init) => fetch(input, init);
 
 export function useRuntimeRestartWatch(
   enabled: boolean,
-  { intervalMs = RESTART_CHECK_INTERVAL_MS, fetchImpl = browserFetch, confirmPermission }: { intervalMs?: number; fetchImpl?: FetchLike; confirmPermission?: () => Promise<boolean> } = {},
+  { intervalMs = RESTART_CHECK_INTERVAL_MS, fetchImpl = browserFetch, confirmPermission, onPackHostHealth }: {
+    intervalMs?: number;
+    fetchImpl?: FetchLike;
+    confirmPermission?: () => Promise<boolean>;
+    onPackHostHealth?: (failed: boolean) => void;
+  } = {},
 ): RuntimeRestartStatus {
   const [status, setStatus] = useState<RuntimeRestartStatus>('ok');
+  // A ref, so a new callback never restarts the schedule: no reading is added or dropped for it.
+  const packHostHealth = useRef(onPackHostHealth);
+  packHostHealth.current = onPackHostHealth;
   // A ref, not an effect-local: a re-run of the effect must not forget the instance the page connected to.
   const baselineRef = useRef<string | null>(null);
   const settled = status === 'restarted' || status === 'realm_changed';
@@ -155,7 +167,10 @@ export function useRuntimeRestartWatch(
         } else if (reading.kind === 'instance') {
           if (baselineRef.current === null) baselineRef.current = reading.instanceId;
           if (reading.instanceId !== baselineRef.current) setStatus('restarted');
-          else setStatus((current) => (current === 'stopped' || current === 'refused' || current === 'busy' ? 'ok' : current));
+          else {
+            setStatus((current) => (current === 'stopped' || current === 'refused' || current === 'busy' ? 'ok' : current));
+            packHostHealth.current?.(reading.packHostFailed);
+          }
         }
       } finally {
         inFlight = false;

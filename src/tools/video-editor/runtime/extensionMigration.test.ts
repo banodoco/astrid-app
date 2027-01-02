@@ -14,8 +14,7 @@
  *     migration blocked by local-only contributions, migration with metadata gaps (warnings),
  *     migration where enablement already exists, migration where pack record creation fails,
  *     migration where settings transfer fails (non-blocking).
- *   - readLocalSettings: reads settings from localStorage, empty when no settings,
- *     handles corrupt values gracefully.
+ *   - readLocalSettings: reads the verified owner's saved settings, empty when none, never adopts unowned browser keys.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -42,6 +41,8 @@ import type {
   FullExtensionState,
 } from './extensionStateRepository';
 import { createLifecycleEvent } from './extensionStateRepository';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
+import { extensionSettingsGroup, loadExtensionSettings } from './extensionSettingsBacking';
 import { createHostOwnedExtensionOperationalEmitter } from './extensionReleaseControls';
 import type {
   ExtensionManifest,
@@ -165,6 +166,8 @@ function makeMockRepository(overrides?: Partial<{
 // ---------------------------------------------------------------------------
 // compareContributionIds
 // ---------------------------------------------------------------------------
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('compareContributionIds', () => {
   it('returns identical=true when both manifests have the same contribution IDs', () => {
@@ -1526,69 +1529,48 @@ describe('executeLocalToInstalledMigration', () => {
 // ---------------------------------------------------------------------------
 
 describe('readLocalSettings', () => {
-  beforeEach(() => {
+  let fake: Awaited<ReturnType<typeof installOwnedTestSettingsStore>>['fake'];
+  beforeEach(async () => {
     localStorage.clear();
+    fake = (await installOwnedTestSettingsStore()).fake;
   });
 
   afterEach(() => {
     localStorage.clear();
   });
 
-  it('reads settings from localStorage for an extension', () => {
-    const extensionId = 'com.test.migration';
-    const prefix = 'astrid.ext.com.test.migration.';
+  const seed = (extensionId: string, values: Record<string, unknown>) => {
+    for (const [field, value] of Object.entries(values)) {
+      fake.seed({ group: extensionSettingsGroup(extensionId), field, default: undefined, validate: () => true, ownerBound: true }, value);
+    }
+  };
 
-    localStorage.setItem(`${prefix}theme`, JSON.stringify('dark'));
-    localStorage.setItem(`${prefix}fontSize`, JSON.stringify(14));
-    localStorage.setItem(`${prefix}enabled`, JSON.stringify(true));
+  it('reads the verified owner\'s saved settings for an extension', async () => {
+    seed('com.test.migration', { theme: 'dark', fontSize: 14, enabled: true });
+    await loadExtensionSettings('com.test.migration');
 
-    const settings = readLocalSettings(extensionId);
-
-    expect(settings).toEqual({
-      theme: 'dark',
-      fontSize: 14,
-      enabled: true,
-    });
+    expect(readLocalSettings('com.test.migration')).toEqual({ theme: 'dark', fontSize: 14, enabled: true });
   });
 
-  it('returns empty object when no settings exist', () => {
-    const settings = readLocalSettings('com.test.nonexistent');
-    expect(settings).toEqual({});
+  it('returns empty object when no settings exist', async () => {
+    await loadExtensionSettings('com.test.nonexistent');
+    expect(readLocalSettings('com.test.nonexistent')).toEqual({});
   });
 
-  it('ignores keys for other extensions', () => {
-    localStorage.setItem('astrid.ext.com.test.other.theme', JSON.stringify('light'));
-    localStorage.setItem('astrid.ext.com.test.migration.theme', JSON.stringify('dark'));
+  it('ignores another extension\'s settings', async () => {
+    seed('com.test.other', { theme: 'light' });
+    seed('com.test.migration', { theme: 'dark' });
+    await Promise.all([loadExtensionSettings('com.test.other'), loadExtensionSettings('com.test.migration')]);
 
-    const settings = readLocalSettings('com.test.migration');
-
-    expect(settings).toEqual({ theme: 'dark' });
+    expect(readLocalSettings('com.test.migration')).toEqual({ theme: 'dark' });
   });
 
-  it('skips unparseable values gracefully', () => {
-    const extensionId = 'com.test.migration';
-    const prefix = 'astrid.ext.com.test.migration.';
-
-    localStorage.setItem(`${prefix}valid`, JSON.stringify('good'));
-    localStorage.setItem(`${prefix}corrupt`, '{not-valid-json');
-
-    const settings = readLocalSettings(extensionId);
-
-    expect(settings).toEqual({ valid: 'good' });
-    // corrupt key is skipped
-  });
-
-  it('handles non-prefixed keys correctly', () => {
-    localStorage.setItem('some-other-key', 'value');
+  it('does not adopt unowned astrid.ext.<id>.* browser keys: nothing records whose they are', async () => {
     localStorage.setItem('astrid.ext.com.test.migration.myKey', JSON.stringify('myValue'));
+    localStorage.setItem('some-other-key', 'value');
+    await loadExtensionSettings('com.test.migration');
 
-    const settings = readLocalSettings('com.test.migration');
-
-    expect(settings).toEqual({ myKey: 'myValue' });
-  });
-
-  it('handles empty localStorage gracefully', () => {
-    const settings = readLocalSettings('com.test.empty');
-    expect(settings).toEqual({});
+    expect(readLocalSettings('com.test.migration')).toEqual({});
+    expect(localStorage.getItem('astrid.ext.com.test.migration.myKey')).toBe(JSON.stringify('myValue'));
   });
 });

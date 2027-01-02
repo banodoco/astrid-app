@@ -22,7 +22,7 @@ vi.mock('@/integrations/runtime/connection.ts', () => ({ runtimeOrigin: () => 'h
 vi.mock('@/shared/components/RuntimeConnection/AppBuildProvider.tsx', () => ({ usePageStale: () => runtimeMock.pageStale }));
 vi.mock('@/shared/lib/updates/pageUpdateStatus.ts', () => ({
   loadPageUpdateStatus: (...args: unknown[]) => runtimeMock.pageStatus(...args),
-  resolvePageUpdateStatus: (status: any) => ({ card: status?.behind ? 'notice' : 'none' }),
+  resolvePageUpdateStatus: (status: any) => ({ card: status?.behind ? (status.schema ? 'update' : 'notice') : 'none', ...(status?.source ? { updateReason: 'source' } : {}) }),
 }));
 vi.mock('@/shared/components/ProjectHeaderActions.tsx', () => ({
   ProjectHeaderActions: () => null,
@@ -140,10 +140,19 @@ describe('AppHeader', () => {
     window.history.replaceState({}, '', '/tools/video-editor');
   });
 
+  it('still shows the Settings dot for a schema update card beside a source reason', async () => {
+    runtimeMock.connection = { isConnected: true, managedByPinokio: false };
+    runtimeMock.pageStatus.mockResolvedValue({ behind: true, schema: true });
+    render(<AppHeader />);
+    expect(await screen.findByTestId('settings-update-indicator')).toBeInTheDocument();
+  });
+
   it.each([
     ['up to date', { behind: false }, false],
     ['failed', null, false],
     ['stale App page', { behind: true }, true],
+    // A source checkout's own line is an explanation, not an update this dot offers.
+    ['a source checkout notice', { behind: true, source: true }, false],
   ])('keeps the Settings dot absent when status is %s', async (_label, status, pageStale) => {
     runtimeMock.connection = { isConnected: true, managedByPinokio: false };
     runtimeMock.pageStale = pageStale;

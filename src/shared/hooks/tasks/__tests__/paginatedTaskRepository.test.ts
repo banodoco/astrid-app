@@ -11,6 +11,8 @@ import type { Task } from '@/types/tasks';
 import * as bridgeTaskReads from '@/integrations/astrid/bridgeTaskReads';
 import { fetchPaginatedTasks } from '../paginatedTaskRepository';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
+
 const FAKE_ORIGIN = 'http://bridge.fake';
 
 let router: FakeRuntimeRouter;

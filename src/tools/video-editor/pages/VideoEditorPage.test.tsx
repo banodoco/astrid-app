@@ -181,6 +181,15 @@ const state = vi.hoisted(() => ({
   }> | null,
   providerMounts: 0,
   providerUnmounts: 0,
+  /**
+   * One entry per commit of the mounted provider, read from a layout effect: the DOM as it stands
+   * *before* the page's own effects run, which is exactly the frame a stale banner would appear in.
+   */
+  documentPaintFrames: [] as {
+    projectId: string | null;
+    timelineId: string;
+    alert: boolean;
+  }[],
   pendingWorkCallback: null as
     | null
     | ((
@@ -313,6 +322,8 @@ vi.mock(
         const listed = listPending || (!!override.projectsError && !override.retainDiscoveryDataOnError) ? null : projects;
         const project =
           listed?.find((p) => p.project_id === projectId) ?? null;
+        // The real hook drops archived timelines from discovery, so a URL naming one has no row here either.
+        const timelines = state.discovery.timelines.filter((timeline) => timeline.archived !== true);
         return {
           project,
           projectsQuery: {
@@ -330,8 +341,8 @@ vi.mock(
                 && state.discovery.timelineProjectId !== projectId
                 ? []
                 : projectId === L04_PROJECT
-                  ? state.discovery.timelines.length > 0
-                    ? state.discovery.timelines
+                  ? timelines.length > 0
+                    ? timelines
                     : [
                         { timeline_id: L04_TIMELINE, name: "L04 timeline", is_default: true },
                         { timeline_id: "l04-other-timeline", name: "L04 other timeline" },
@@ -340,7 +351,7 @@ vi.mock(
                     ? [{ timeline_id: "l04-other-timeline", name: "L04 other timeline" }]
                 : project
                   ? [
-                      ...state.discovery.timelines,
+                      ...timelines,
                       ...(projectId === "project-r"
                         ? [{ timeline_id: "timeline-r", name: "Runtime timeline" }]
                         : []),
@@ -474,6 +485,14 @@ vi.mock("@/tools/video-editor/contexts/VideoEditorProvider.tsx", async () => {
           }
         };
       }, []);
+
+      ReactModule.useLayoutEffect(() => {
+        state.documentPaintFrames.push({
+          projectId: projectId ?? null,
+          timelineId,
+          alert: !!document.querySelector('[data-testid="runtime-connector-alert"]'),
+        });
+      });
 
       // Simulate the runtime lifecycle (mirrors ExtensionLifecycleHost's
       // synchronize): an id entering the extensions prop is activated once,
@@ -633,6 +652,15 @@ function stubRuntimeSelection(openProjectId: string | null = null) {
   return { reads, writes, openProject: () => selectedProjectId };
 }
 
+/** The page's own route, for a test that must move the URL while a modal owns the pointer. */
+let pageNavigate: (url: string) => void = () => undefined;
+
+function PageRouteDriver() {
+  const navigate = useNavigate();
+  pageNavigate = (url: string) => navigate(url);
+  return null;
+}
+
 function renderPage(initialEntry: string, withChatScope = false) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -648,6 +676,7 @@ function renderPage(initialEntry: string, withChatScope = false) {
         initialEntries={[initialEntry]}
         future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
+        <PageRouteDriver />
         {withChatScope ? (
           <AgentChatProvider>
             <VideoEditorPage />
@@ -1029,6 +1058,7 @@ describe("VideoEditorPage", () => {
     state.providerProbe = null;
     state.providerMounts = 0;
     state.providerUnmounts = 0;
+    state.documentPaintFrames.length = 0;
     state.saveStatusCallback = null;
     state.lastProviderExtensions = null;
     state.lastTimelineOverlaysEnabled = null;
@@ -1790,29 +1820,16 @@ describe("VideoEditorPage", () => {
     expect(screen.getByRole('option', { name: /Intro Cut/ })).toBeInTheDocument();
   });
 
-  it('hides archived timelines from the picker but keeps active ones', async () => {
+  it('treats an archived timeline the URL still names as a missing document, never as an open one', async () => {
     state.discovery.timelines.push(
       { timeline_id: 'archived-cut', name: 'Archived Cut', archived: true },
       { timeline_id: 'active-cut', name: 'Active Cut', archived: false },
     );
-    renderPage('/tools/video-editor?project=project-r&timeline=11111111-1111-1111-1111-111111111111');
-    await screen.findByTestId('video-editor-provider');
-    await userEvent.setup().click(screen.getByRole('combobox', { name: 'Select timeline' }));
+    renderPage('/tools/video-editor?project=project-r&timeline=archived-cut');
 
-    expect(screen.queryByRole('option', { name: /Archived Cut/ })).toBeNull();
-    expect(screen.getByRole('option', { name: /Active Cut/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /Intro Cut/ })).toBeInTheDocument();
-  });
-
-  it('keeps the currently open archived timeline visible in the picker', async () => {
-    state.discovery.timelines.push(
-      { timeline_id: 'open-archived', name: 'Open Archived', archived: true },
-    );
-    renderPage('/tools/video-editor?project=project-r&timeline=open-archived');
-    await screen.findByTestId('video-editor-provider');
-    await userEvent.setup().click(screen.getByRole('combobox', { name: 'Select timeline' }));
-
-    expect(screen.getByRole('option', { name: /Open Archived/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Timeline not found' })).toBeInTheDocument();
+    expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+    expect(state.runtimeCtor).not.toHaveBeenCalled();
   });
 
 
@@ -1937,6 +1954,57 @@ describe("VideoEditorPage", () => {
 
     await screen.findByTestId("video-editor-provider");
     expect(state.saveStatusCallback).toBeTypeOf("function");
+  });
+
+  it('never paints a replaced document’s recovery banner over the document that replaced it, not even for one frame', async () => {
+    state.discovery.projects = [
+      { slug: "ados-talks", name: "Ados Talks" },
+      { slug: "other-project", name: "Other Project" },
+    ];
+    renderPage(
+      "/tools/video-editor?project=ados-talks&timeline=11111111-1111-1111-1111-111111111111",
+    );
+    await screen.findByTestId("video-editor-provider");
+    await waitFor(() => expect(screen.getByTestId("mock-save-status")).toHaveTextContent("saved"));
+
+    act(() => state.runtimeOnError?.(new RuntimeAuthenticationError("/api/runtime")));
+    await screen.findByTestId("runtime-connector-alert");
+    // The probe does see the banner while its own document is on screen, so a clean frame below means something.
+    expect(state.documentPaintFrames.some((frame) => frame.projectId === "ados-talks" && frame.alert)).toBe(true);
+
+    // The open dialog owns the pointer, so the switch is the same route change the project picker makes.
+    act(() => pageNavigate("/tools/video-editor?project=other-project&timeline=11111111-1111-1111-1111-111111111111"));
+    await waitFor(() => expect(state.providerMounts).toBe(2));
+
+    // Every commit of the new document, read before the page's effects could clear anything.
+    const frames = state.documentPaintFrames.filter((frame) => frame.projectId === "other-project");
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.filter((frame) => frame.alert)).toEqual([]);
+    expect(screen.queryByTestId("runtime-connector-alert")).toBeNull();
+  });
+
+  it('gates a failed native recovery probe on its own document too, so switching never repaints it', async () => {
+    state.discovery.projects = [
+      { slug: "ados-talks", name: "Ados Talks" },
+      { slug: "other-project", name: "Other Project" },
+    ];
+    renderPage(
+      "/tools/video-editor?project=ados-talks&timeline=11111111-1111-1111-1111-111111111111",
+    );
+    await screen.findByTestId("video-editor-provider");
+    act(() => state.runtimeOnError?.(new RuntimeAuthenticationError("/api/runtime")));
+    const user = userEvent.setup();
+    // Try again probes the native connection, which is unavailable here: the page now holds a native recovery failure.
+    await user.click(await screen.findByRole("button", { name: "Retry Runtime connection" }));
+    await waitFor(() => expect(state.nativeProbe).toHaveBeenCalled());
+
+    act(() => pageNavigate("/tools/video-editor?project=other-project&timeline=11111111-1111-1111-1111-111111111111"));
+    await waitFor(() => expect(state.providerMounts).toBe(2));
+
+    const frames = state.documentPaintFrames.filter((frame) => frame.projectId === "other-project");
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.filter((frame) => frame.alert)).toEqual([]);
+    expect(screen.queryByTestId("runtime-connector-alert")).toBeNull();
   });
 
   it("switching projects with a clean editor auto-picks a timeline and remounts", async () => {

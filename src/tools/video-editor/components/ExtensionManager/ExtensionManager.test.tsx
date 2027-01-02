@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setRuntimePacksUnsupported } from '@/tools/video-editor/runtime/runtimePackSupport';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import { ExtensionManager } from '@/tools/video-editor/components/ExtensionManager/ExtensionManager';
 import {
   ManagerLoadingState,
@@ -150,6 +151,8 @@ function makeRepository(overrides?: Partial<Record<string, unknown>>) {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('ExtensionManager — enable/disable controls', () => {
   beforeEach(() => {

@@ -5,7 +5,7 @@ import { LocalSaveDeclined, type LocalSaveSession, type LocalSaveState, type Rej
 import { toOutboxJson, type OutboxJson } from '../commands/commitOutbox.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '../data/typed/timelineBundle.ts';
 import { authoringBundleFromDocument, type AuthoringBundle } from '../commands/authoringBundle.ts';
-import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineHeadRevision, type TimelineSaveReceipt } from '../data/DataProvider.ts';
+import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineHeadRevision, type TimelineSaveFailure, type TimelineSaveReceipt } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { canonicalizeTimelinePair, projectTimelineTracksForDisplay } from '../lib/timeline-domain.ts';
 import { findEnclosingPinnedGroup } from '../lib/pinned-group-projection.ts';
@@ -289,8 +289,8 @@ export function isTimelineAuthoringRefusal(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && authoringRefusals.has(error));
 }
 
-function refuse(message: string, reason?: TimelineSaveRejectionCode, edit = false): never {
-  const error = new TimelineSaveError(`Local document save retained: ${message}`);
+function refuse(message: string, reason?: TimelineSaveRejectionCode, edit = false, failure?: TimelineSaveFailure): never {
+  const error = new TimelineSaveError(`Local document save retained: ${message}`, failure);
   if (edit) authoringRefusals.add(error);
   throw reason ? markTimelineSaveRejection(error, reason, 'TimelineSaveError') : error;
 }
@@ -300,19 +300,27 @@ function refuseEdit(message: string, reason?: TimelineSaveRejectionCode): never 
 }
 function checkHead(initial: TimelineCommandBasis, value: TimelineSaveSource,
   reason: TimelineSaveRejectionCode = 'original-head-unavailable') {
-  if (!initial.head.revisionId || !initial.head.publicationId
-    || initial.canonicalDocument.parent_revision.revision_id !== initial.head.revisionId
-    || value.head?.projectId !== initial.canonicalDocument.project_id
-    || value.head.timelineId !== initial.canonicalDocument.timeline_id
-    || value.head.headRevisionId !== initial.head.revisionId
-    || value.head.headPublicationId !== initial.head.publicationId) {
-    if (value.head?.projectId === initial.canonicalDocument.project_id
-      && value.head.timelineId === initial.canonicalDocument.timeline_id
-      && value.head.headRevisionId && value.head.headPublicationId
-      && (value.head.headRevisionId !== initial.head.revisionId || value.head.headPublicationId !== initial.head.publicationId)) {
+  const basis = initial.head;
+  const verified = value.head;
+  const sameTimeline = verified !== undefined
+    && verified.projectId === initial.canonicalDocument.project_id
+    && verified.timelineId === initial.canonicalDocument.timeline_id;
+  // A base with no acceptance identity is not a timeline that moved on: nothing
+  // can be authored against it, and no reload turns it into a saveable base.
+  if (!basis.revisionId || !basis.publicationId) {
+    refuse('original verified authoring head is unavailable', reason, false, 'missing-pin');
+  }
+  if (initial.canonicalDocument.parent_revision.revision_id !== basis.revisionId
+    || !sameTimeline || verified.headRevisionId !== basis.revisionId
+    || verified.headPublicationId !== basis.publicationId) {
+    if (sameTimeline && verified.headRevisionId && verified.headPublicationId) {
       throw markTimelineSaveRejection(new TimelineVersionConflictError('Local document save retained: original verified authoring head is unavailable'), reason);
     }
-    refuse('original verified authoring head is unavailable', reason);
+    // A displayed head with no acceptance of its own is the same missing pin as a
+    // basis with none: there is no version to author against either way, and it is
+    // never reported as a timeline that moved on.
+    refuse('original verified authoring head is unavailable', reason, false,
+      sameTimeline && !(verified.headRevisionId && verified.headPublicationId) ? 'missing-pin' : undefined);
   }
 }
 function checkSource(initial: TimelineCommandBasis, source: TimelineSaveSource) {

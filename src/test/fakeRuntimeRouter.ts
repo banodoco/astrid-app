@@ -35,6 +35,8 @@ import {
 import { AVAILABLE_FAMILIES, createJourneyState, makeAttemptWireShape, makeAdmittedTaskReadModel, taskSummaryFromReadModel } from './bridgeFixtures.mjs';
 import { fixtureUlid } from './fakeRuntimeSeed.mjs';
 import type { FakeObjectStore } from './fakeObjectStore.ts';
+import { FAKE_RUNTIME_AUTHORITY } from './fakeRuntimeAuthority.ts';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
 
 export type FakeRuntimeEvent = {
   event_id: string;
@@ -56,6 +58,8 @@ export type FakeRuntimeRouterOptions = {
   objectStore?: FakeObjectStore;
   /** The sequence the event feed continues from, so a rebuilt router never rewinds a client's cursor. */
   eventSequenceStart?: number;
+  /** The authority (actor, realm, instance, session) this Runtime presents. Defaults to `FAKE_RUNTIME_AUTHORITY`. */
+  authority?: AppStateAuthority;
 };
 
 export type FakeRuntimeState = ReturnType<typeof createJourneyState> & {
@@ -82,6 +86,10 @@ export type FakeRuntimeRouter = {
   state: FakeRuntimeState;
   /** Executor hook: mark a task succeeded and commit one output row (managed media). */
   completeTask(taskId: string, output: { role: string; media_id: string; is_primary?: boolean }): void;
+  /** The tuple a bound read must name now. */
+  authority(): Readonly<AppStateAuthority>;
+  /** The Runtime restarts or another one answers: from now on a read bound to the old tuple is refused with 409. */
+  retarget(next: Partial<AppStateAuthority>): void;
 };
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
@@ -161,6 +169,7 @@ const PROJECT_ROW_ID = 'demo-project-id';
 const PAGING_CURSOR_PREFIX = 'p:';
 
 export function createFakeRuntimeRouter(options: FakeRuntimeRouterOptions = {}): FakeRuntimeRouter {
+  let currentAuthority: AppStateAuthority = { ...(options.authority ?? FAKE_RUNTIME_AUTHORITY) };
   const objectStore = options.objectStore;
   const state = createJourneyState() as FakeRuntimeState;
   state.events = [];
@@ -274,6 +283,35 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
     if (polling) nextCursor = last === undefined ? rawCursor : last.cursor;
     else nextCursor = matching.length > limit && last !== undefined ? `${PAGING_CURSOR_PREFIX}${last.cursor}` : null;
     return json(200, { items, next_cursor: nextCursor });
+  }
+
+  /**
+   * The Runtime refuses an enumeration or event read that carries no frozen authority
+   * (server.py `_expected_authority_parameter`): the condition must occur once and be a JSON object whose four
+   * members are non-blank strings. A bound tuple that is no longer the Runtime's own (`_assert_app_state_authority`:
+   * another actor, realm, instance or session) is a 409 conflict, not a success. Returns the refusal, or null when
+   * the read is bound to this Runtime.
+   */
+  function requireBoundAuthority(url: URL): Response | null {
+    const authority = url.searchParams.getAll('expected_authority');
+    let bound: unknown;
+    try { bound = authority.length === 1 ? JSON.parse(authority[0]) : undefined; } catch { bound = undefined; }
+    if (typeof bound !== 'object' || bound === null || Array.isArray(bound)) {
+      return runtimeError(400, 'invalid_request', 'expected_authority query parameter is required');
+    }
+    const members = bound as Record<string, unknown>;
+    const keys = ['actor_id', 'realm_id', 'runtime_instance_id', 'runtime_session_id'] as const;
+    if (Object.keys(members).length !== keys.length
+      || keys.some((key) => typeof members[key] !== 'string' || (members[key] as string).trim().length === 0)) {
+      return runtimeError(400, 'invalid_request', 'expected_authority must name the actor, realm, instance and session');
+    }
+    if (keys.some((key) => members[key] !== currentAuthority[key])) {
+      return json(409, {
+        code: 'conflict', message: 'app-state authority mismatch', request_id: 'fake-request',
+        details: { reason: 'app_state_authority_mismatch' },
+      });
+    }
+    return null;
   }
 
   function projectRow() {
@@ -825,6 +863,8 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       return serveRuntimeObject(request, decodeURIComponent(parts[2]));
     }
     if (parts[0] === 'v1' && parts[1] === 'projects' && parts.length === 2 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
       const page = { items: [projectRow()], next_cursor: null };
       runtimeProjectPageSchema.parse(page);
       return json(200, page);
@@ -839,7 +879,14 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       runtimeProjectPageSchema.parse({ items: [row], next_cursor: null });
       return json(200, row);
     }
+    if (parts[0] === 'v1' && parts[1] === 'projects' && parts[3] === 'timelines' && parts.length === 4 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
+      return json(200, { items: [{ timeline_id: 'timeline-main', name: 'Main', is_default: true }], next_cursor: null });
+    }
     if (parts[0] === 'v1' && parts[1] === 'events' && parts.length === 2 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
       return listEvents(url);
     }
     // Neutral Runtime task admission and reads.
@@ -849,6 +896,8 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       return await admitRuntimeTask(request, body);
     }
     if (parts[0] === 'v1' && parts[1] === 'projects' && parts[3] === 'tasks' && parts.length === 4 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
       const items = [...state.tasks.keys()].map((taskId) => runtimeTaskResource(taskId));
       const page = { items, next_cursor: null };
       runtimeTaskPageSchema.parse(page);
@@ -930,5 +979,9 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
     return errorEnvelope(404, 'not_found', `No fake route for ${url.pathname}`);
   }
 
-  return { handle, state, completeTask };
+  return {
+    handle, state, completeTask,
+    authority: () => Object.freeze({ ...currentAuthority }),
+    retarget(next) { currentAuthority = { ...currentAuthority, ...next }; },
+  };
 }

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createFakeRuntimeRouter, type FakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
+import { FAKE_RUNTIME_AUTHORITY_QUERY } from '@/test/fakeRuntimeAuthority.ts';
 import { filled, jsonShape, PLACEHOLDER_VALUES, type RecordedResponse } from '@/test/recordedResponses.ts';
 
 const BASE = 'http://bridge.fake/api/astrid';
@@ -13,7 +14,9 @@ const BASE = 'http://bridge.fake/api/astrid';
 const ECHOED_SPEC = new Set(['$.spec.spec', '$.data.spec.spec', '$.receipt.result.task.spec.spec']);
 
 async function send(router: FakeRuntimeRouter, fixture: RecordedResponse, body: unknown = fixture.request.body, idempotencyKey = 'task') {
-  const response = await router.handle(new Request(`${BASE}${fixture.request.path}`, {
+  // A recorded read names the tuple of the daemon that was recorded; the fake answers to its own, as a restarted daemon would.
+  const path = fixture.request.path.replace(/expected_authority=[^&]*/, FAKE_RUNTIME_AUTHORITY_QUERY);
+  const response = await router.handle(new Request(`${BASE}${path}`, {
     method: fixture.request.method,
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: body === null ? undefined : JSON.stringify(body),
@@ -110,7 +113,7 @@ describe('fakeRuntimeRouter GET /v1/events reproduces the recorded real-daemon r
     const page1 = await send(router, page1Fixture);
     const cursor = (page1.body as { next_cursor: string | null }).next_cursor;
     expect(cursor, 'a page with more behind it carries a cursor').not.toBeNull();
-    const actual = await send(router, { ...fixture, request: { ...fixture.request, path: `/v1/events?limit=2&cursor=${cursor}` } });
+    const actual = await send(router, { ...fixture, request: { ...fixture.request, path: `/v1/events?limit=2&cursor=${cursor}&${FAKE_RUNTIME_AUTHORITY_QUERY}` } });
 
     expect(actual.status).toBe(fixture.status);
     expect(jsonShape(actual.body)).toEqual(jsonShape(fixture.body));

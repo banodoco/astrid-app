@@ -2,6 +2,14 @@ import { readStoredZip, verifyStoredZipEntry } from './timeline-transfer-zip.ts'
 
 const MAX_JSON_ENTRY = 64 * 1024 * 1024;
 const encoder = new TextEncoder();
+// Agent decodes archive JSON with Python's strict `bytes.decode("utf-8")`, which rejects malformed bytes and keeps a
+// leading BOM (so `json.loads` then refuses it). `Blob.text()` would substitute U+FFFD and drop the BOM instead.
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+async function strictText(blob: Blob, label: string): Promise<string> {
+  try { return strictUtf8.decode(await blob.arrayBuffer()); }
+  catch { throw new Error(`${label} is not valid UTF-8.`); }
+}
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
@@ -17,7 +25,7 @@ function jsonEntry(entries: Awaited<ReturnType<typeof readStoredZip>>, name: str
   const entry = entries.find((item) => item.name === name);
   if (!entry) throw new Error(`Archive is missing ${name}.`);
   if (entry.size > MAX_JSON_ENTRY) throw new Error(`${name} is larger than the 64 MiB transfer limit.`);
-  return verifyStoredZipEntry(entry).then(() => entry.blob.text()).then((text) => parseJson(text, name));
+  return verifyStoredZipEntry(entry).then(() => strictText(entry.blob, name)).then((text) => parseJson(text, name));
 }
 
 function mediaDigest(sha: unknown): string {
@@ -100,7 +108,7 @@ export async function readTimelineArchiveMetadata(file: Blob) {
   const transcripts: Array<Record<string, unknown>> = [];
   for (const name of transcriptNames) {
     const entry = entries.find((item) => item.name === name)!;
-    const content = parseJson(await entry.blob.text(), entry.name);
+    const content = parseJson(await strictText(entry.blob, entry.name), entry.name);
     const identity = /^transcripts\/([0-9a-f]{64})\.([A-Za-z0-9_.%~-]+)\.json$/.exec(name)!;
     if (content.schema !== 'media.transcript/v1' || typeof content.media_id !== 'string' || mediaIdentity(content.media_id) !== identity[1]
       || typeof content.source_id !== 'string' || !content.source_id || safeTranscriptSource(content.source_id) !== identity[2]) {

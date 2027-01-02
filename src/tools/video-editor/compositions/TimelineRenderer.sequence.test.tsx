@@ -20,6 +20,7 @@ import {
   createLiveDataRegistry,
   type LiveDataRegistry,
 } from '@/tools/video-editor/runtime/liveDataRegistry';
+import { admittedComponent, getAdmittedElementReadiness, getAdmittedElementSelection, isAdmittedElementPreviewPreparing, refreshAdmittedElements, setAdmittedElementScope } from '@/tools/video-editor/runtime/admitted-elements';
 
 const sequenceProps = vi.hoisted((): Array<Record<string, unknown>> => []);
 const visualClipMock = vi.hoisted(() => vi.fn());
@@ -2105,6 +2106,79 @@ describe('TimelineRenderer owner-qualified Astrid references', () => {
     const placeholder = screen.getByTestId('generated-module-placeholder');
     expect(placeholder).toHaveAttribute('data-clip-id', 'needs-slow-element');
     expect(placeholder).toHaveTextContent('Project elements are still loading.');
+    // The migration sentence belongs to a settled answer: while the pack is on its way it must not flash there.
+    expect(placeholder).not.toHaveTextContent('requires its exact admitted pack revision');
+  });
+
+  it('keeps the migration wording off a just-switched project whose elements another project already settled', async () => {
+    const ref = { id: 'switched-element', kind: 'effect' as const, packId: 'project_previous', revision: 'previous-revision' };
+    // The previous project finished admitting: the module's readiness holds its settled answer for that project.
+    setAdmittedElementScope('previous-project', [ref]);
+    await act(async () => { await refreshAdmittedElements(async () => ({ version: 1, projectId: 'previous-project', realmId: 'realm',
+      selectionDigest: 'e'.repeat(64), projects: [], legacy: [], elements: [] })); });
+    expect(getAdmittedElementReadiness()).toMatchObject({ projectId: 'previous-project', phase: 'ready' });
+
+    // The editor has moved to another project; its provider's scope effect has not run yet.
+    render(<VideoEditorRuntimeProvider value={{ ...runtimeWithLiveRegistry(), project: { projectId: 'switched-project' } } as unknown as VideoEditorRuntimeContextValue}>
+      <TimelineRenderer astridElementHost={fixtureAstridElementHost} config={{ ...buildConfig(), clips: [
+        { id: 'switched-clip', track: 'V1', at: 0, hold: 1, clipType: 'effect-layer', elementRef: ref },
+      ] }} />
+    </VideoEditorRuntimeProvider>);
+    const placeholder = screen.getByTestId('generated-module-placeholder');
+    expect(placeholder).toHaveTextContent('Project elements are still loading.');
+    expect(placeholder).not.toHaveTextContent('requires its exact admitted pack revision');
+  });
+
+  it('keeps the migration wording off a clip whose pin arrived after its project settled on an empty scope', async () => {
+    const ref = { id: 'late-element', kind: 'effect' as const, packId: 'project_late', revision: 'late-revision' };
+    // The project's first document held no project elements: its scope settled empty.
+    setAdmittedElementScope('late-project', []);
+    await act(async () => { await refreshAdmittedElements(async () => ({ version: 1, projectId: 'late-project', realmId: 'realm',
+      selectionDigest: 'a'.repeat(64), projects: [], legacy: [], elements: [] })); });
+    expect(getAdmittedElementReadiness()).toMatchObject({ projectId: 'late-project', phase: 'ready', refKeys: [] });
+
+    // A newly loaded document names a pin the settled answer never checked; the provider's scope effect has not run yet.
+    render(<VideoEditorRuntimeProvider value={{ ...runtimeWithLiveRegistry(), project: { projectId: 'late-project' } } as unknown as VideoEditorRuntimeContextValue}>
+      <TimelineRenderer astridElementHost={fixtureAstridElementHost} config={{ ...buildConfig(), clips: [
+        { id: 'late-clip', track: 'V1', at: 0, hold: 1, clipType: 'effect-layer', elementRef: ref },
+      ] }} />
+    </VideoEditorRuntimeProvider>);
+    const placeholder = screen.getByTestId('generated-module-placeholder');
+    expect(placeholder).toHaveTextContent('Project elements are still loading.');
+    expect(placeholder).not.toHaveTextContent('requires its exact admitted pack revision');
+  });
+
+  it('shows a placeholder, not the build another project cached under the same exact ref, until this project is scoped', async () => {
+    const ref = { id: 'shared-element', kind: 'effect' as const, packId: 'project_shared', revision: 'shared-revision' };
+    const digest = 'c'.repeat(64);
+    const Previous: FC = () => <div data-testid="previous-project-build">previous project build</div>;
+    setAdmittedElementScope('previous-project', [ref]);
+    await act(async () => { await refreshAdmittedElements(async () => ({ version: 1, projectId: 'previous-project', realmId: 'realm',
+      selectionDigest: digest, projects: [], legacy: [], elements: [{ ref, digest, url: '/bundle.js', descriptor: { ...ref, componentPath: 'external/fixture.tsx' } as never,
+        authoring: { packRoot: '/pack', descriptorPath: '/pack/element.yaml', componentPath: '/pack/component.tsx', status: 'ready' } }] }), async () => Previous as never); });
+    expect(getAdmittedElementSelection().components).not.toEqual({});
+
+    // The host that resolves through the admitted selection, as the installed one does.
+    const host: AstridElementHost = { ...fixtureAstridElementHost,
+      isPreviewPreparing: (projectId, clips) => isAdmittedElementPreviewPreparing(projectId, clips.flatMap((clip) => clip.elementRef ? [clip.elementRef] : [])),
+      get descriptors() { return getAdmittedElementSelection().elements.map((element) => element.descriptor); },
+      resolveComponent(id, kind, packId, revision) { return revision ? admittedComponent({ id, kind, packId, revision }) : undefined; },
+    };
+    const config = { ...buildConfig(), clips: [{ id: 'switched-clip', track: 'V1', at: 0, hold: 1, clipType: 'effect-layer', elementRef: ref }] };
+    const renderIn = (projectId: string) => (
+      <VideoEditorRuntimeProvider value={{ ...runtimeWithLiveRegistry(), project: { projectId } } as unknown as VideoEditorRuntimeContextValue}>
+        <TimelineRenderer astridElementHost={host} config={config} />
+      </VideoEditorRuntimeProvider>
+    );
+    // The selection still holds the previous project's exact ref while the editor already shows another project.
+    const view = render(renderIn('switched-project'));
+    expect(screen.queryByTestId('previous-project-build')).not.toBeInTheDocument();
+    expect(screen.getByTestId('generated-module-placeholder')).toHaveTextContent('Project elements are still loading.');
+    view.unmount();
+
+    // In its own project the same exact ref renders.
+    render(renderIn('previous-project'));
+    expect(screen.getByTestId('previous-project-build')).toBeInTheDocument();
   });
 
   it.each(['local', 'rendering'])('passes the %s owner to the component bridge', (packId) => {

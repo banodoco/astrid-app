@@ -20,6 +20,9 @@ export const CHECKOUT_LANE = [
   // Installs an ordinary source renderer pack and proves a canonical save,
   // mixed world export, and the real editor copy action against that same host.
   'src/tools/video-editor/compositions/RendererPack.integration.test.ts',
+  // Runs the Agent's worker-hosted export plan and Runtime's canonical render admission against the App's own
+  // export/import, through an isolated Runtime daemon and the real pack host.
+  'src/tools/video-editor/lib/timeline-transfer.joined.test.ts',
 ];
 
 /**

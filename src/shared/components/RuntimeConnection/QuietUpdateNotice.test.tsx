@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cloneElement } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAppEventListener } from '@/shared/lib/typedEvents.ts';
 import { ASTRID_STATUS_COPY } from '@/shared/components/SettingsModal/sections/astridStatusCopy.ts';
@@ -414,5 +414,56 @@ describe('required notice while an update is under way', () => {
     expect(within(notice).getByText(body)).toBeVisible();
     expect(within(notice).getByText('Copy instructions for your agent')).toBeVisible();
     expect(within(notice).getByText('Run it yourself')).toBeVisible();
+  });
+});
+
+describe('local source checkout notice', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllEnvs();
+  });
+
+  /** A local launcher's report for the checkout it runs: its own release numbers beside `reason: source`, which is no release. */
+  function localLauncherReport(resolution: Record<string, unknown>) {
+    vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1');
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: 0, identity: { managed_by: 'source', release: 0 } } });
+    localCheckMock.mockResolvedValue({
+      release: 0, app: 'checkout-app', servedRelease: 12, servedApp: 'served-app', behind: true, managedBy: 'source', resolution,
+    });
+  }
+
+  /** Mounts one page load's notice; the status read is cached per module instance, so each page load needs a fresh module graph. */
+  async function mountNotice() {
+    vi.resetModules();
+    const { QuietUpdateNotice: Notice } = await import('./QuietUpdateNotice.tsx');
+    render(<Notice connection={{ isConnected: true, managedByPinokio: false } as never} />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+
+  it('floats no toast over the page for a source checkout, even one that reads as behind', async () => {
+    localLauncherReport({ installedRelease: 0, servedRelease: 12, releaseBehind: true, updateReason: 'source' });
+    await mountNotice();
+
+    // The launcher reported (so this page load reached its decision) and the checkout's line is still not a floating toast.
+    expect(localCheckMock).toHaveBeenCalled();
+    expect(screen.queryByTestId('quiet-update-notice')).not.toBeInTheDocument();
+    expect(screen.queryByText('Update unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByText(INSTALLER_UPDATE_REASON_MESSAGES.source)).not.toBeInTheDocument();
+  });
+
+  it('still floats the release notice when the same local page has a release of its own', async () => {
+    localLauncherReport({ installedRelease: 10, servedRelease: 11, releaseBehind: true });
+    await mountNotice();
+
+    const notice = await screen.findByTestId('quiet-update-notice');
+    expect(notice).toHaveTextContent('Update available');
+    expect(within(notice).getByRole('button', { name: 'See updates' })).toBeVisible();
+  });
+
+  it('still floats a release this page is required to take', async () => {
+    localLauncherReport({ installedRelease: 12, servedRelease: 13, requiredRelease: 13, requiredReason: 'security fix', releaseBehind: true });
+    await mountNotice();
+
+    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('This update is required: security fix');
   });
 });

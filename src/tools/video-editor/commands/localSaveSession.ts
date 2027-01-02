@@ -2,7 +2,7 @@ import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types
 import { ApiError } from '@/integrations/runtime/generated.ts';
 import { classifyRuntimeCommitFailure, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
-import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
+import { isTimelineVersionConflictError, TimelineSaveError, type TimelineCommandBasis, type TimelineCommitResult, type TimelineSaveFailure } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
 import { documentPatchIntent } from './documentPatchIntent.ts';
 import {
@@ -93,8 +93,10 @@ const interveningWrite = (error: OutboxJson | undefined): boolean => {
   return Array.isArray(details.conflicts) && details.conflicts.some((conflict) =>
     conflict && typeof conflict === 'object' && !Array.isArray(conflict) && conflict.kind === 'intervening_write');
 };
+/** The one sentence for a timeline that is gone (archived or deleted), shared by the queue and the save bar. */
+export const MISSING_TIMELINE_COPY = 'This timeline is no longer available — it may have been archived.';
 const PERMANENT_REJECTION_KINDS = new Set([
-  'too_large', 'validation', 'authorization', 'unsupported_route', 'rejected_request', 'refused',
+  'too_large', 'validation', 'authorization', 'unsupported_route', 'timeline_missing', 'rejected_request', 'refused',
 ]);
 function permanentRejection(record: OutboxRecord | undefined) {
   const pending = record?.pending;
@@ -123,11 +125,62 @@ function permanentRejectionMessage(kind: RuntimeCommitFailureKind, error: unknow
       : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
     return `This change is too large to save.${limit} Your changes are kept here but have not been saved.`;
   }
+  if (kind === 'timeline_missing') return MISSING_TIMELINE_COPY;
   if (kind === 'unsupported_route') return 'This version of Astrid does not support this save. Your changes are kept but not saved until Astrid is updated.';
   if (kind === 'rejected_request' || kind === 'refused') return `${errorMessage(error)}. Your changes are kept but not saved.`;
   if (kind === 'validation') return `The Runtime rejected this change as invalid: ${errorMessage(error)}. Your changes are kept here but have not been saved.`;
   if (kind === 'authorization') return 'The Runtime did not authorize this save. Your changes are kept here but have not been saved.';
   return undefined;
+}
+/** The one sentence for a `409 head_busy`: nothing was accepted and the exact request will be sent again. */
+export const HEAD_BUSY_COPY = 'Astrid was finishing another change when this save arrived, so it was not accepted yet. '
+  + 'Your changes are kept and will be sent again.';
+/** A `409 head_busy` is the Runtime saying its inputs moved while it verified this request. */
+function isHeadBusyRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
+    && error.details !== null && typeof error.details === 'object' && !Array.isArray(error.details)
+    && error.details.reason === 'head_busy';
+}
+// A read that never answered, and an owner another tab already claimed, are stated only by the
+// transport's own words: neither is a class this code throws, so the words are the whole signal.
+const UNANSWERED = /\b(timed out|timeout|did not answer|did not respond)\b/i;
+const HELD_ELSEWHERE = /\balready claimed\b/i;
+
+/**
+ * Why a save could not start, in the terms the save bar names it, or undefined
+ * when nothing here can classify it truthfully. Types and the Runtime's own
+ * refusal fields decide; the two message tests cover transport failures that
+ * arrive as plain errors.
+ */
+export function saveFailureOf(error: unknown): TimelineSaveFailure | undefined {
+  if (error instanceof TimelineSaveError && error.failure) return error.failure;
+  if (isTimelineVersionConflictError(error)) return 'publication-moved';
+  if (isHeadBusyRefusal(error)) return 'head-busy';
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return 'timed-out';
+  const message = errorMessage(error);
+  if (UNANSWERED.test(message)) return 'timed-out';
+  if (HELD_ELSEWHERE.test(message)) return 'held-elsewhere';
+  return undefined;
+}
+const SAVE_FAILURES: readonly TimelineSaveFailure[] = ['missing-pin', 'publication-moved', 'head-busy', 'timed-out', 'held-elsewhere'];
+/** The typed reason stored on a save state, when one was recorded. */
+export function storedSaveFailure(error: OutboxJson | undefined): TimelineSaveFailure | undefined {
+  const record = error && typeof error === 'object' && !Array.isArray(error) ? error : undefined;
+  const recorded = SAVE_FAILURES.find((candidate) => candidate === record?.failure);
+  if (recorded) return recorded;
+  // A state written before this field existed, or by a writer with no class to
+  // inspect, still names a timeout or a lock another tab holds in its own words.
+  const message = typeof record?.message === 'string' ? record.message : undefined;
+  return message === undefined ? undefined : saveFailureOf(message);
+}
+/**
+ * User-facing reason for a typed refusal that stays retryable. The Runtime's
+ * `head_busy` says its inputs moved while this request verified them and that
+ * nothing was accepted: the person has nothing to do but let it be sent again,
+ * so the Runtime's own site name is never what the bar shows.
+ */
+function retryableReasonMessage(error: unknown): string | undefined {
+  return isHeadBusyRefusal(error) ? HEAD_BUSY_COPY : undefined;
 }
 const dtoGap = { code: 'commit_contract_unavailable',
   message: 'Local edit retained. Saving this edit requires the generated v2 doc.patch contract.' };
@@ -378,8 +431,13 @@ export async function createLocalSaveSession(options: Options) {
             return { kind: 'accepted', head: result.accepted, value: toOutboxJson(result) };
           } catch (error) {
             const kind = error instanceof ApiError && error.status >= 500 ? 'unknown' : classifyRuntimeCommitFailure(error);
-            return { kind: kind === 'unknown' || kind === 'storage' ? 'retry' : 'rejected',
-              error: toOutboxJson({ kind, message: permanentRejectionMessage(kind, error) ?? errorMessage(error),
+            // A retryable refusal keeps the exact pending request and its key;
+            // only its reason is presented in the person's terms.
+            const retryable = kind === 'unknown' || kind === 'storage';
+            return { kind: retryable ? 'retry' : 'rejected',
+              error: toOutboxJson({ kind,
+                message: (retryable ? retryableReasonMessage(error) : undefined)
+                  ?? permanentRejectionMessage(kind, error) ?? errorMessage(error),
                 ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) }) };
           }
         });

@@ -916,7 +916,14 @@ export class RuntimeDataProvider implements DataProvider {
   /** Public verified history pins plus scoped immutable reads, never projected rows. */
   async loadTimelineCommandBasis(timelineId: string): Promise<TimelineCommandBasis> {
     const observe = timelineBasisDiagnostics(this);
-    const verified = await this.client.getTimelineVerifiedHead(this.projectId, timelineId);
+    // A 404 for this timeline is a missing document, not a transport blip: it becomes the provider's own
+    // TimelineNotFoundError here, so every caller branches on identity instead of on a Runtime status code.
+    let verified: unknown;
+    try {
+      verified = await this.client.getTimelineVerifiedHead(this.projectId, timelineId);
+    } catch (error) {
+      throw this.toProviderError(error, timelineId);
+    }
     if (verified !== undefined) {
       const value = requiredRecord(verified, 'verified timeline head');
       if (value.project_id !== this.projectId || value.timeline_id !== timelineId) {
@@ -936,6 +943,7 @@ export class RuntimeDataProvider implements DataProvider {
     const finishLoader = observe('loader');
     // Immutable reads are complete only when their assembled closure validates.
     const pendingReads: Array<(completed: boolean) => void> = [];
+    let dependencyRead = false;
     try {
       const requireHead = (page: HistoryPage): HistoryPage['head'] => {
         const head = page?.head;
@@ -989,6 +997,8 @@ export class RuntimeDataProvider implements DataProvider {
       if (!head?.revision_id || !head.publication_id) {
         throw new TimelineSchemaIncompatibleError('Timeline has no verified authoring history head');
       }
+      // From here on every read is an immutable dependency of the head: its 404 is not a missing timeline.
+      dependencyRead = true;
       const finishParent = observe('parent');
       pendingReads.push(finishParent);
       const parent = await this.readParentCompositionAtHead(this.projectId, timelineId, head.revision_id);
@@ -1037,7 +1047,7 @@ export class RuntimeDataProvider implements DataProvider {
     } catch (error) {
       for (const finish of pendingReads) finish(false);
       finishLoader(false);
-      throw error;
+      throw this.toProviderError(error, timelineId, undefined, dependencyRead);
     }
   }
 
@@ -1616,9 +1626,16 @@ export class RuntimeDataProvider implements DataProvider {
     return this.client.objectContentUrl(this.findManagedAsset(candidate, false, registry).objectId);
   }
 
-  private toProviderError(error: unknown, timelineId: string, expectedVersion?: number): Error {
+  /**
+   * `dependencyRead` marks a failure from an immutable object the timeline points at (parent composition, shot or
+   * internal revision). Its 404 names that object, not the timeline, so it is passed through as the Runtime's own
+   * dependency-specific error instead of becoming the terminal "timeline not found".
+   */
+  private toProviderError(error: unknown, timelineId: string, expectedVersion?: number, dependencyRead = false): Error {
     let providerError: Error;
-    if (error instanceof TimelineSaveError || error instanceof TimelineSchemaIncompatibleError || error instanceof TimelineVersionConflictError) {
+    if (dependencyRead && error instanceof ApiError && error.status === 404) {
+      providerError = error;
+    } else if (error instanceof TimelineSaveError || error instanceof TimelineSchemaIncompatibleError || error instanceof TimelineVersionConflictError) {
       providerError = error;
     } else if (isRuntimeUnavailableFailure(error)) {
       providerError = error instanceof RuntimeUnavailableError
@@ -1636,6 +1653,12 @@ export class RuntimeDataProvider implements DataProvider {
         expectedVersion,
         typeof actual === 'number' ? actual : undefined,
       );
+    } else if (error instanceof ApiError && error.status === 409 && asRecord(error.details)?.reason === 'head_busy') {
+      // The Runtime refused because its inputs moved while this request
+      // verified them: nothing was accepted and the exact bytes stay
+      // retryable. Keep the typed refusal, so it never becomes the terminal
+      // schema rejection the generic 4xx branch below would report.
+      providerError = error;
     } else if (error instanceof ApiError && classifyRuntimeCommitFailure(error) === 'refused') {
       const reason = asRecord(error.details)?.reason;
       providerError = new TimelineSchemaIncompatibleError(

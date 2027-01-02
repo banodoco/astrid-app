@@ -182,11 +182,14 @@ import type {
   TimelineOverlayPrimitives,
 } from '@/sdk/index';
 import type { ProcessRoundtripRequest, ProcessRoundtripResult } from '@/sdk/capabilities';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import type { ProcessOutputKind, ProcessSpec, ProcessStatus } from '@/sdk/video/families/processes';
 
 // ---------------------------------------------------------------------------
 // ID validation
 // ---------------------------------------------------------------------------
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('validateExtensionId', () => {
   it('accepts valid dot-separated IDs', () => {

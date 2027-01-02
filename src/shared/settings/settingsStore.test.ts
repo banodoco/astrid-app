@@ -132,7 +132,7 @@ describe('debounce', () => {
     await vi.advanceTimersByTimeAsync(1);
     await store.flush();
     expect(fake.puts()).toHaveLength(1);
-    expect(fake.puts()[0]?.key).toBe('ext.demo');
+    expect(fake.puts()[0]?.key).toBe(getSettingsGroup('demo'));
   });
 
   it('writes a ui.panes change on the next tick', async () => {
@@ -441,10 +441,10 @@ describe('group names', () => {
     expect(ref.group.length).toBeLessThanOrEqual(64);
   });
 
-  it('names an extension group ext.<id> through getSettingsGroup', () => {
-    expect(getSettingsGroup('demo')).toBe('ext.demo');
-    expect(getSettingsGroup('Demo Ext!')).toBe('ext.demo-ext-');
-    expect(getSettingsGroup('x'.repeat(100))).toHaveLength(64);
+  it('names an extension group in the reserved ext.cfg namespace through getSettingsGroup, within 64 characters', () => {
+    expect(getSettingsGroup('demo')).toMatch(/^ext\.cfg\.demo\.[0-9a-f]{32}$/);
+    expect(getSettingsGroup('Demo Ext!')).not.toBe(getSettingsGroup('demo-ext-'));
+    expect(getSettingsGroup('x'.repeat(100)).length).toBeLessThanOrEqual(64);
   });
 
   it('keeps the user declarations in their Runtime groups', () => {

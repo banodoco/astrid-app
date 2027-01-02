@@ -83,6 +83,15 @@ function updateActions(input: UpdateResolutionInput, context: ActionContext, sof
   return COMMAND_ACTIONS;
 }
 
+/**
+ * A source checkout's own line, not an available release: the Runtime reports one with `managed_by: source`, a local
+ * launcher with `reason: source`, and both say the checkout has no release of its own. A surface must never name a
+ * release version beside this notice.
+ */
+export function isSourceCheckoutNotice(resolution: Pick<UpdateResolution, 'card' | 'updateReason'>): boolean {
+  return resolution.card === 'notice' && resolution.updateReason === 'source';
+}
+
 /** An installer install older than the first self-updating release, behind the served release, with no reason of its own. */
 function selfUpdateTooOld(input: UpdateResolutionInput): boolean {
   return input.installType === 'installer' && input.selfUpdate !== true && input.updateNowAvailable !== true
@@ -96,8 +105,12 @@ export function resolveUpdate(input: UpdateResolutionInput, context: ActionConte
   if (input.runtime) return { card: 'not-running', title: 'Astrid isn’t running', body: input.failure ?? 'Start Astrid Runtime to continue.', primary: { label: 'Start Astrid' }, secondary: { label: 'Repair' } };
   if (input.pageStale) return { card: 'reload', title: 'Editor updated', body: 'Reload this page to use the latest editor.', primary: { label: 'Reload' }, secondary: null };
   if (input.compatibility?.kind === 'identity') return { card: 'identity', title: 'Restart Astrid', body: 'An older Astrid is still running. Restart the selected Runtime, then reconnect.', primary: null, secondary: null };
+  // A fully local install shows only the source line its launcher reports; its other refusals follow the release rules.
+  const sourceLocal = input.installType === 'fully-local' && input.updateReason === 'source';
   // A source checkout has no release: its startup identity is fixed at 0, so the release rules (newer, required, behind) never apply.
-  const releaseRules = input.installType !== 'source';
+  // A fully local install whose launcher reports `source` is the same checkout: its release numbers are the local page's own,
+  // so a public release-behind notice would be wrong for it too.
+  const releaseRules = input.installType !== 'source' && !sourceLocal;
   // An installed release newer than served shows no action, whatever the installer reason says.
   if (releaseRules && input.installedRelease !== undefined && input.servedRelease !== undefined && input.installedRelease > input.servedRelease) {
     return { card: 'newer', title: null, body: 'Astrid on this computer is newer than astrid.haus; a fix is on its way.', primary: null, secondary: null };
@@ -126,12 +139,12 @@ export function resolveUpdate(input: UpdateResolutionInput, context: ActionConte
   // A setup refusal on an install that is already current has no update to offer: it shows no card and no command.
   const current = input.installedRelease !== undefined && input.servedRelease !== undefined && input.installedRelease >= input.servedRelease;
   const silentWhenCurrent = current && (input.updateReason === 'autostart-off' || input.updateReason === 'unsupported-service-manager' || input.updateReason === 'windows-upgrade-unsupported');
-  // A fully local install shows only the source line its launcher reports; its other refusals follow the release rules.
-  const sourceLocal = input.installType === 'fully-local' && input.updateReason === 'source';
   // A source Astrid the Runtime says its local launcher started is named on the hosted page too (Plan 30 LA-5): the
   // launcher owns that update, so the page offers its command and never the hosted Update now.
   const launcherSource = input.installType === 'source' && input.updateReason === 'local-launcher';
-  if (input.updateReason && (input.installType === 'installer' || sourceLocal || launcherSource) && !silentWhenCurrent) {
+  // The source line is only an explanation, never a verdict on compatibility: a real schema mismatch beside it still needs its update card.
+  const schemaBesideSource = sourceLocal && input.compatibility?.kind === 'schema';
+  if (input.updateReason && (input.installType === 'installer' || sourceLocal || launcherSource) && !silentWhenCurrent && !schemaBesideSource) {
     // A recovery or repair is an update card. Without an in-app update the reason is the one line and the command is the path;
     // A source checkout has its own update route, not the installer command. autostart-off takes the command path with its own card.
     const card = input.updateReason === 'recovery-needed' || input.updateReason === 'needs-repair';

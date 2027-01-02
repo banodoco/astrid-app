@@ -25,6 +25,8 @@ import { getBridgeTaskClient, mapBridgeTaskStatus } from '@/integrations/astrid/
 import { cancelBridgeTask } from '@/shared/hooks/tasks/useTaskCancellation';
 import { createFakeRuntimeRouter, type FakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
+
 const FAKE_ORIGIN = 'http://bridge.fake';
 const PROJECT = 'demo-project';
 const VISIBLE_TASK_TYPES = ['qwen_image'];

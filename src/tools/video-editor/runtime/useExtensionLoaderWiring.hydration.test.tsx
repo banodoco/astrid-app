@@ -81,20 +81,30 @@ function sessionReply(url: string, method: string): unknown | undefined {
     return { realm_id: AUTHORITY.realm_id, display_name: 'Fixture', version: 1, created_at: FIXTURE_TIME };
   }
 }
+/** S35-2dS binds app-state GET and PUT to the receiving authority; an extension record names its owner either way. */
+function namesAuthority(expected: unknown): boolean {
+  return typeof expected === 'object' && expected !== null && !Array.isArray(expected)
+    && Object.keys(expected).length === 4
+    && Object.entries(AUTHORITY).every(([field, value]) => (expected as Record<string, unknown>)[field] === value);
+}
 function appStateFixture() {
   const records = new Map<string, { version: number; content: Record<string, unknown> }>();
-  return (key: string, method: string, body?: any) => {
+  return (key: string, method: string, body?: any, expectedAuthority?: unknown) => {
     const current = records.get(key);
     const resource = (record = current) => ({
       scope: 'user', actor_id: AUTHORITY.actor_id, key,
       version: record?.version ?? 0, content: record?.content ?? null,
       created_at: record ? FIXTURE_TIME : null, updated_at: record ? FIXTURE_TIME : null,
     });
-    if (method === 'GET') return { status: 200, body: resource() };
+    if (method === 'GET') {
+      // An extension record is never disclosed to a request that names no owner.
+      if (key.startsWith('ext.') && !namesAuthority(expectedAuthority)) {
+        return { status: 409, body: { error: { code: 'conflict', message: 'invalid conditional app-state fixture read' } } };
+      }
+      return { status: 200, body: resource() };
+    }
     if (method !== 'PUT' || !key.startsWith('ext.')) return { status: 405, body: { error: 'unexpected mutation' } };
-    const expected = body?.expected_authority;
-    if (!expected || Object.keys(expected).length !== 4
-        || Object.entries(AUTHORITY).some(([field, value]) => expected[field] !== value)
+    if (!namesAuthority(body?.expected_authority)
         || body.expected_version !== (current?.version ?? 0)
         || !body.content || typeof body.content !== 'object' || Array.isArray(body.content)) {
       return { status: 409, body: { error: { code: 'conflict', message: 'invalid conditional app-state fixture write' } } };
@@ -239,11 +249,17 @@ describe('useExtensionLoaderWiring native module composition', () => {
         const session = sessionReply(url, method);
         if (session !== undefined) { json(session); return; }
         if (url.startsWith(APP_STATE)) {
-          const key = decodeURIComponent(url.slice(APP_STATE.length));
+          // The Runtime reads the record's key from the path and its condition from the query; a
+          // request that carried no condition is a request for a different record, not this one.
+          const parsed = new URL(url, 'http://127.0.0.1');
+          const key = decodeURIComponent(parsed.pathname.slice(APP_STATE.length));
+          const condition = parsed.searchParams.get('expected_authority');
+          let expectedAuthority: unknown;
+          try { expectedAuthority = condition === null ? undefined : JSON.parse(condition); } catch { expectedAuthority = undefined; }
           const chunks: Buffer[] = [];
           for await (const chunk of request) chunks.push(Buffer.from(chunk));
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
-          const reply = appState(key, method, body);
+          const reply = appState(key, method, body, expectedAuthority);
           if (method === 'PUT' && reply.status === 200) stateWrites.push(key);
           json(reply.body, reply.status); return;
         }

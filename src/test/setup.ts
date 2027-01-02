@@ -11,7 +11,7 @@ afterEach(() => {
   if (typeof localStorage !== 'undefined') {
     // ...and without the store's first-paint snapshots, which would carry a value into the next test.
     try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith('astrid.settings.snapshot.v1:')) localStorage.removeItem(key);
+      for (const key of Object.keys(localStorage)) if (key.startsWith('astrid.settings.snapshot.v1:') || key.startsWith('astrid.settings.snapshot.v2:')) localStorage.removeItem(key);
     } catch { /* A test that stubbed storage has nothing to clear. */ }
   }
 });

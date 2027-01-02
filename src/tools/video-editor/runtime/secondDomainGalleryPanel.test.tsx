@@ -34,7 +34,7 @@
  */
 
 import { useEffect, type ReactNode } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Type-only aliases for the modules whose mocks spread the real exports.
@@ -301,6 +301,8 @@ import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProv
 import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { useGalleryPaneHosted } from '@/shared/state/paneControlsHost.ts';
 import { usePanesStoreApi } from '@/shared/state/panesStore.ts';
+import { PANE_CONFIG } from '@/shared/config/panes.ts';
+import { UI_Z_LAYERS } from '@/shared/lib/uiLayers.ts';
 import {
   ASTRID_GALLERY,
   PANEL_BINDING_GALLERY,
@@ -405,7 +407,7 @@ function shellElement(
             }}
           />
         )}
-        renderGallery={() => <GenerationsPane hosted />}
+        renderGallery={() => <GenerationsPane />}
       />
     </TimelineStoreProvider>
   );
@@ -493,50 +495,157 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
     expect(host).not.toBeNull();
     expect(host?.parentElement).not.toBe(document.body);
 
-    // …and the App composes it as the *hosted* placement: the pane fills the box
-    // the shell assigns it instead of hanging off the viewport bottom with the
-    // app pane's global geometry.
-    expect(frame.className).toContain('absolute');
-    expect(frame.className).toContain('inset-0');
-    expect(frame.className).not.toContain('fixed');
-    expect(frame.className).not.toContain('bottom-0');
-    expect(frame.style.height).toBe('');
-    expect(frame.style.left).toBe('');
-    expect(frame.style.right).toBe('');
+    // …and the pane keeps the app's one bottom-pane geometry: hosting moves its
+    // lifecycle into the shell, not its place on the screen.
+    expect(frame.className).toContain('fixed');
+    expect(frame.className).toContain('bottom-0');
+    expect(frame.className).not.toContain('absolute');
+    expect(frame.style.height).not.toBe('');
   });
 
-  it('draws the hosted gallery into the box the shell assigns it, not the viewport bottom', () => {
+  it('keeps the pane’s own bottom tab reachable inside the hit-transparent gallery region', () => {
+    mountShell();
+
+    // The gallery region is hit-transparent so an empty region never swallows a
+    // click meant for the timeline behind it; `pointer-events` inherits through
+    // the region and its `display: contents` host node, so anything inside that
+    // is meant to be used has to opt back in.
+    const region = document.querySelector<HTMLElement>('[data-panel-region="gallery"]');
+    expect(region).not.toBeNull();
+    expect(region?.className).toContain('pointer-events-none');
+
+    // The gallery pane's entry point — the bottom tab — is the only control the
+    // pane puts in that region, and it is the sole way to open the gallery from
+    // the shell. Without its own `pointer-events-auto` it inherits `none` and
+    // never sees a hover or a click.
+    const tab = region?.querySelector<HTMLElement>('[data-pane-control]') ?? null;
+    expect(tab).not.toBeNull();
+    expect(tab?.dataset.paneControlSide).toBe('bottom');
+    expect(tab?.closest('.pointer-events-auto')).not.toBeNull();
+    expect(tab?.closest('.pointer-events-auto')).toBe(tab);
+  });
+
+  it('draws the hosted gallery with the app pane geometry, not inside the timeline’s box', () => {
     const { probe } = mountShell();
     const frame = galleryFrame();
     const box = probe.registry.hostNode(PANEL_GALLERY)?.parentElement ?? null;
 
-    // The shell's mount point is a real, positioned box a panel can fill. It
-    // used to be `display: contents`, which contributes no box at all, so the
-    // visible gallery's bounds were whatever the app pane's own fixed geometry
-    // made them regardless of the panel it was placed in.
+    // The shell's mount point is a real, positioned, hit-transparent box (the
+    // gallery's drop region), and the pane is hosted inside it for its lifecycle.
     expect(box).not.toBeNull();
     expect(box?.className).toContain('absolute');
-    expect(box?.className).toContain('inset-0');
     expect(box?.className).not.toContain('contents');
-
-    // The frame fills that box and carries none of the app pane's geometry: no
-    // viewport-fixed placement, no global pane height, no locked-side-pane
-    // insets, no app z-layer. jsdom has no layout engine, so this reads the box
-    // structure and the inline style rather than `getBoundingClientRect`.
     expect(box?.contains(frame)).toBe(true);
-    expect(frame.className).toContain('absolute');
-    expect(frame.className).toContain('inset-0');
-    expect(frame.className).not.toContain('fixed');
-    expect(frame.className).not.toContain('bottom-0');
-    expect(frame.style.height).toBe('');
-    expect(frame.style.left).toBe('');
-    expect(frame.style.right).toBe('');
-    expect(frame.style.zIndex).toBe('');
 
-    // RS1.2 — the panel is classified from the box the shell assigned it, against
-    // its own declared constraints, and the box carries the class it resolved to.
+    // The surface is the app pane's own: fixed to the viewport bottom, as tall as
+    // the strip `LayoutMainContent` reserves for an open or locked gallery
+    // (`effectiveGenerationsPaneHeight`), and in the app's pane z-layer. A frame
+    // that filled the mount box instead sat under the timeline's own z-layers,
+    // left that reserved strip empty, and moved its tab away from itself.
+    const { effectiveGenerationsPaneHeight } = usePanesStoreApi().getState();
+    expect(frame.className).toContain('fixed');
+    expect(frame.className).toContain('bottom-0');
+    expect(frame.className).not.toContain('inset-0');
+    expect(frame.style.height).toBe(`${effectiveGenerationsPaneHeight}px`);
+    expect(frame.style.zIndex).toBe(String(UI_Z_LAYERS.GENERATIONS_PANE));
+
+    // RS1.2 — the mount region is still classified against the panel's own
+    // declared constraints and carries the class it resolved to.
     expect(PANEL_SIZE_CLASSES).toContain(probe.registry.sizeClassOf(PANEL_GALLERY));
     expect(box?.getAttribute('data-panel-size-class')).toBe(probe.registry.sizeClassOf(PANEL_GALLERY));
+  });
+
+  it('paints the open gallery above every layer the timeline draws', () => {
+    mountShell();
+    const frame = galleryFrame();
+
+    // The timeline's own layers reach `z-40` (its label column and legend). The
+    // gallery sits in a later sibling with no stacking context of its own, so it
+    // only covers the tracks and ruler if its own layer is above all of them.
+    const TIMELINE_TOP_LAYER = 40;
+    expect(Number(frame.style.zIndex)).toBeGreaterThan(TIMELINE_TOP_LAYER);
+
+    // Closed, it is parked below the viewport edge (never over the timeline), and
+    // open it is in place.
+    expect(frame.className).toContain('translate-y-full');
+    act(() => {
+      usePanesStoreApi().setState({ isGenerationsPaneLocked: true });
+    });
+    expect(frame.className).toContain('translate-y-0');
+    expect(frame.className).not.toContain('translate-y-full');
+  });
+
+  it('keeps the pane’s tab on the pane’s own top edge, so the pane and its tab share one coordinate system', () => {
+    mountShell();
+    const frame = galleryFrame();
+    const { effectiveGenerationsPaneHeight: height } = usePanesStoreApi().getState();
+    const tab = document.querySelector<HTMLElement>('[data-pane-control][data-pane-control-side="bottom"]');
+    expect(tab).not.toBeNull();
+
+    // Closed, the tab rests at the viewport's bottom edge, under the parked pane.
+    expect(tab?.style.position).toBe('fixed');
+    expect(tab?.style.transform).not.toContain('translateY(-');
+
+    // Locked, the pane is `height` tall at the bottom and the tab rides its top
+    // edge: the same `height` the strip, the frame and the tab all read.
+    act(() => {
+      usePanesStoreApi().setState({ isGenerationsPaneLocked: true });
+    });
+    expect(frame.style.height).toBe(`${height}px`);
+    expect(tab?.style.position).toBe('fixed');
+    expect(tab?.style.transform).toContain(`translateY(${-(height - 44)}px)`);
+    expect(screen.getByRole('button', { name: 'Unlock pane' })).toBeTruthy();
+  });
+
+  describe('opening the unlocked gallery from its tab', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const isOpen = () => galleryFrame().className.includes('translate-y-0');
+
+    it('stays open when the tab slides away from the pointer and the pointer lands on the pane', () => {
+      mountShell();
+      const tab = document.querySelector<HTMLElement>('[data-pane-control][data-pane-control-side="bottom"]')!;
+      expect(isOpen()).toBe(false);
+
+      // The tab is hover-expanded, then clicked: `Open Gallery`.
+      fireEvent.mouseEnter(tab);
+      fireEvent.pointerUp(screen.getByRole('button', { name: 'Open Gallery' }));
+      expect(isOpen()).toBe(true);
+
+      // Opening slides the tab up onto the pane's edge, away from a pointer that
+      // was resting at the bottom, so the tab sees `mouseleave`…
+      fireEvent.mouseLeave(tab);
+      // …and the pane has slid under that pointer: it sees `mouseenter` before
+      // the hover grace expires, exactly as the Tasks pane does on the right.
+      fireEvent.mouseEnter(galleryFrame());
+      act(() => {
+        vi.advanceTimersByTime(PANE_CONFIG.timing.HOVER_DELAY + PANE_CONFIG.timing.ANIMATION_DURATION + 50);
+      });
+      expect(isOpen()).toBe(true);
+    });
+
+    it('closes only after the pointer has left both the tab and the pane', () => {
+      mountShell();
+      const tab = document.querySelector<HTMLElement>('[data-pane-control][data-pane-control-side="bottom"]')!;
+      fireEvent.mouseEnter(tab);
+      fireEvent.pointerUp(screen.getByRole('button', { name: 'Open Gallery' }));
+      fireEvent.mouseEnter(galleryFrame());
+      act(() => {
+        vi.advanceTimersByTime(PANE_CONFIG.timing.ANIMATION_DURATION + 50);
+      });
+      expect(isOpen()).toBe(true);
+
+      fireEvent.mouseLeave(galleryFrame());
+      act(() => {
+        vi.advanceTimersByTime(PANE_CONFIG.timing.HOVER_DELAY + 50);
+      });
+      expect(isOpen()).toBe(false);
+    });
   });
 
   it('keeps the hosted gallery, its live DOM state and its box through hide/show and a branch change', () => {
@@ -574,7 +683,7 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
     expect(nextBox?.className).toContain('absolute');
     expect(nextBox?.className).not.toContain('contents');
     expect(nextBox?.contains(frame)).toBe(true);
-    expect(frame.className).not.toContain('fixed');
+    expect(frame.className).toContain('fixed');
   });
 
   it('keeps the gallery instance and its state across a move', () => {

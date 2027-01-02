@@ -30,6 +30,8 @@ vi.mock('@/shared/state/realtimeStore', () => ({
 
 import { useGetTask, usePaginatedTasks } from '../useTasks';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
+
 function createWrapper() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },

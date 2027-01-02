@@ -127,7 +127,8 @@ export function RuntimeConnectorRecoveryBanner({
   const failure = describeFailure(error);
   const restartBrief = buildWorkspaceRestartBrief({ error, connectionUrl: safeUrl, projectId, timelineId });
   const authenticationFailed = error instanceof RuntimeAuthenticationError;
-  const updateResolution = resolveUpdate({ ...operation.releaseStatus?.resolution, versions: operation.releaseStatus?.versions, runtime: error instanceof RuntimeUnavailableError ? 'unreachable' : undefined, pageStale, compatibility: error instanceof RuntimeCompatibilityError ? error : undefined, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
+  // A status reason the installer status does not repeat (a local launcher's `source`) survives the operation's `undefined`.
+  const updateResolution = resolveUpdate({ ...operation.releaseStatus?.resolution, versions: operation.releaseStatus?.versions, runtime: error instanceof RuntimeUnavailableError ? 'unreachable' : undefined, pageStale, compatibility: error instanceof RuntimeCompatibilityError ? error : undefined, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason ?? operation.releaseStatus?.resolution.updateReason });
   const schemaUpdate = updateResolution.card === 'update';
   const typedFailure = authenticationFailed || error instanceof RuntimeCompatibilityError || error instanceof RuntimeUnavailableError && (error.failureKind === "admission" || error.failureKind === "storage");
   const visibleFailureSummary = failureSummary?.trim()

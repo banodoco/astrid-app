@@ -22,6 +22,7 @@ import {
   getSettingsPrefix,
 } from './extensionSettingsService';
 import type { ExtensionSettingsServiceFactoryResult } from './extensionSettingsService';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import {
   defineExtension,
   CONTEXT_DISPOSE_SYMBOL,
@@ -180,6 +181,8 @@ function makeRejectingSettingsRepository(error: unknown): {
 // ---------------------------------------------------------------------------
 // getSettingsPrefix
 // ---------------------------------------------------------------------------
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('getSettingsPrefix', () => {
   it('returns the correct prefix for an extension ID', () => {

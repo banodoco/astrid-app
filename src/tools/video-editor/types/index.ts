@@ -632,6 +632,13 @@ export type ResolvedAssetRegistryEntry = AssetRegistryEntry & {
 
 export type ResolvedTimelineClip = TimelineClip & {
   assetEntry?: ResolvedAssetRegistryEntry;
+  /**
+   * Preview state, never persisted: the clip's asset id is registered but its
+   * playback URL has not resolved yet, so the renderer holds a quiet surface
+   * instead of the missing-asset body. Derived by `resolveClipAssetPending`
+   * wherever a resolved config is built; export ignores it and stays loud.
+   */
+  assetPending?: true;
 };
 
 export type ResolvedTimelineConfig = {

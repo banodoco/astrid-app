@@ -63,7 +63,10 @@ export function toolPreferencesRef<T extends object>(toolId: string, projectId?:
     default: undefined, validate: value => !!value && typeof value === 'object' && !Array.isArray(value), ownerBound: true };
 }
 
-function boundRef(ref: SettingRef): boolean {
+/** What names one group: a `SettingRef` is one, and so is `{ group, ownerBound }` for settings whose fields are not declared. */
+export type GroupRef = Pick<SettingRef, 'group' | 'ownerBound' | 'scope' | 'scopeId'>;
+
+function boundRef(ref: GroupRef): boolean {
   return ref.ownerBound === true || ref.scope === 'project' || ref.scope === 'draft';
 }
 
@@ -105,17 +108,20 @@ interface Group {
   legacy: Map<string, LegacyEntry>;
   /** Legacy keys to delete once the Runtime holds the value. */
   legacyGarbage: Set<string>;
-  legacyPrefixes: Set<string>;
   listeners: Set<() => void>;
   timer: ReturnType<typeof setTimeout> | null;
   loading: Promise<void> | null;
   flushing: Promise<void> | null;
+  /** Set while a reset erases the group: nothing reads or writes it meanwhile, and the promise settles once the reset ends. */
+  clearing: Promise<void> | null;
   flushAgain: boolean;
   /** The Runtime refused the pending changes (too large, or a 4xx): nothing more is sent until the next change. */
   blocked: boolean;
   authority?: Readonly<AppStateAuthority>;
   scope?: SettingRef['scope'];
   scopeId?: string;
+  /** Counts the changes to what readers see; a load that changed nothing but the group's status still tells its subscribers. */
+  revision: number;
   snapshotKey: string | null;
 }
 
@@ -151,6 +157,8 @@ export class SettingsStore {
   private ownerLoading: Promise<void> | null = null;
   private ownerRequested = false;
   private readonly ownerListeners = new Set<() => void>();
+  /** Subscribers to an owner-bound group by name: told of that group's changes for the current owner, and of owner changes. */
+  private readonly boundGroupListeners = new Map<string, Set<() => void>>();
   private disposed = false;
 
   constructor(options: SettingsStoreOptions) {
@@ -181,8 +189,9 @@ export class SettingsStore {
   }
 
   /** The fields a group holds, for settings whose names are not declared (extension settings). */
-  fields(group: string): string[] {
-    const g = this.group(group);
+  fields(ref: GroupRef): string[] {
+    const g = this.groupForRef(ref);
+    if (!g) return [];
     this.ensureLoaded(g);
     return [...new Set([...Object.keys(g.content), ...g.legacy.keys()])].filter((field) => g.pending.get(field) !== REMOVED);
   }
@@ -204,21 +213,9 @@ export class SettingsStore {
     const g = this.groupForRef(ref);
     if (!g) throw new Error('Settings owner has not been verified');
     this.register(g, ref);
-    if (g.content[ref.field] === undefined && !g.legacy.has(ref.field)) return;
+    // Until the group is read from the Runtime, absence here proves nothing: the removal waits and is applied to the record.
+    if (g.status === 'loaded' && g.content[ref.field] === undefined && !g.legacy.has(ref.field)) return;
     this.mutate(g, ref.field, REMOVED, ref.debounceMs);
-  }
-
-  /**
-   * Imports every `<prefix>*` browser key into the group (the key's remainder is the field). For settings whose
-   * names are not known ahead of time.
-   */
-  importLegacyPrefix(group: string, prefix: string): void {
-    const g = this.group(group);
-    if (g.legacyPrefixes.has(prefix)) return;
-    g.legacyPrefixes.add(prefix);
-    this.scanPrefix(g, prefix);
-    if (g.status === 'loaded') this.afterServerState(g);
-    this.ensureLoaded(g);
   }
 
   subscribe(ref: SettingRef, listener: () => void): () => void {
@@ -241,12 +238,94 @@ export class SettingsStore {
     return () => { g.listeners.delete(listener); };
   }
 
-  subscribeGroup(group: string, listener: () => void): () => void {
-    const g = this.group(group);
+  subscribeGroup(ref: GroupRef, listener: () => void): () => void {
+    if (boundRef(ref)) {
+      // The owner's group does not exist until the owner is verified: the listener hears of that and of an owner
+      // change, and otherwise only of this group's changes for the current owner.
+      let listeners = this.boundGroupListeners.get(ref.group);
+      if (!listeners) this.boundGroupListeners.set(ref.group, listeners = new Set());
+      listeners.add(listener);
+      this.attach();
+      const g = this.groupForRef(ref);
+      if (g) this.ensureLoaded(g);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && this.boundGroupListeners.get(ref.group) === listeners) this.boundGroupListeners.delete(ref.group);
+      };
+    }
+    const g = this.group(ref.group);
     g.listeners.add(listener);
     this.attach();
     this.ensureLoaded(g);
     return () => { g.listeners.delete(listener); };
+  }
+
+  /** Verifies the owner (for an owner-bound group) and reads the group from the Runtime; false when that did not happen. */
+  async loadGroup(ref: GroupRef): Promise<boolean> {
+    if (boundRef(ref)) await this.resolveOwner();
+    const g = this.groupForRef(ref);
+    if (!g) return false;
+    if (g.status !== 'loaded') await this.load(g);
+    return g.status === 'loaded';
+  }
+
+  /**
+   * Erases an owner-bound group in the Runtime and resolves only once the Runtime has acknowledged a versioned empty
+   * record, even when the group was absent or already empty (a conditional write is what makes the erase hold against
+   * a write landing right after the read). The group is read afresh (so fields another device added are erased too)
+   * and written under the owner verified when the call began: if the owner changes meanwhile nothing is written for
+   * the new owner, and this rejects.
+   *
+   * A reset starts only once nothing is loading or writing the group, and while it runs nothing else reads or writes
+   * it, so a read begun before the reset cannot land on the acknowledged empty state. Changes this browser had not
+   * yet sent are dropped with the record; changes made while the reset runs are sent after it.
+   */
+  async clearGroup(ref: GroupRef): Promise<void> {
+    if (!boundRef(ref) || ref.scope === 'draft') throw new Error('Only an owner-bound group can be cleared');
+    await this.resolveOwner();
+    const g = this.groupForRef(ref);
+    if (!g?.authority) throw new Error(`Settings group "${ref.group}" could not be loaded, so it was not cleared`);
+    const frozen = g.authority;
+    // Resets of one group run one after another; each waits for the loads and writes already in flight (one can start the other).
+    for (;;) {
+      if (g.clearing) await g.clearing;
+      else if (g.loading) await g.loading;
+      else if (g.flushing) await g.flushing.catch(() => undefined);
+      else break;
+    }
+    let release!: () => void;
+    g.clearing = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      if (g.timer) { clearTimeout(g.timer); g.timer = null; }
+      g.pending.clear();
+      g.blocked = false;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        if (!this.isCurrent(g)) break;
+        let record: AppStateRecord;
+        try { record = await this.api.get(g.name, frozen); } catch (error) {
+          if (this.isAuthorityFailure(error)) this.forgetOwner(frozen);
+          throw new Error(`Settings group "${ref.group}" could not be loaded, so it was not cleared`);
+        }
+        if (!this.isCurrent(g)) break;
+        let acknowledged: AppStateRecord;
+        try { acknowledged = await this.api.put(g.name, {}, record.version, frozen); } catch (error) {
+          if (statusOf(error) === 409 && !this.isAuthorityFailure(error)) continue;
+          if (this.isAuthorityFailure(error)) this.forgetOwner(frozen);
+          throw new Error(`Settings group "${ref.group}" was not erased by the Runtime`);
+        }
+        if (!this.isCurrent(g)) break;
+        g.legacy.clear();
+        g.version = acknowledged.version;
+        g.server = {};
+        g.status = 'loaded';
+        this.rebuild(g);
+        return;
+      }
+      throw new Error(`Settings group "${ref.group}" was not cleared: the Runtime owner changed or the record kept changing`);
+    } finally {
+      g.clearing = null;
+      release();
+    }
   }
 
   // -- Runtime I/O ---------------------------------------------------------------------------------------------
@@ -335,6 +414,8 @@ export class SettingsStore {
     if (this.ownerLoading) return this.ownerLoading;
     if (!this.connected || this.disposed || this.isNavigating()) return Promise.resolve();
     if (!refresh && this.ownerStatus !== 'idle') return Promise.resolve();
+    const previousOwner = this.ownerStatus === 'ready' ? this.owner : null;
+    const previousStatus = this.ownerStatus;
     this.ownerStatus = 'loading';
     this.ownerLoading = (async () => {
       try {
@@ -352,9 +433,21 @@ export class SettingsStore {
     })().finally(() => {
       this.ownerLoading = null;
       for (const listener of [...this.ownerListeners]) listener();
+      // A re-verification that finds the same owner changes nothing for a group's subscribers.
+      const current = this.ownerStatus === 'ready' ? this.owner : null;
+      if (previousStatus !== this.ownerStatus || !sameSettingsAuthority(previousOwner, current)) this.notifyAllBoundGroups();
     });
     if (refresh) for (const listener of [...this.ownerListeners]) listener();
     return this.ownerLoading;
+  }
+
+  private notifyAllBoundGroups(): void {
+    for (const listeners of [...this.boundGroupListeners.values()]) for (const listener of [...listeners]) listener();
+  }
+
+  private notifyBoundGroup(name: string): void {
+    const listeners = this.boundGroupListeners.get(name);
+    if (listeners) for (const listener of [...listeners]) if (listeners.has(listener)) listener();
   }
 
   private isAuthorityFailure(error: unknown): boolean {
@@ -367,13 +460,14 @@ export class SettingsStore {
     this.owner = null;
     this.ownerStatus = 'unavailable';
     for (const listener of [...this.ownerListeners]) listener();
+    this.notifyAllBoundGroups();
   }
 
   private isCurrent(g: Group): boolean {
     return !this.disposed && (!g.authority || sameSettingsAuthority(g.authority, this.owner));
   }
 
-  private groupForRef(ref: SettingRef): Group | null {
+  private groupForRef(ref: GroupRef): Group | null {
     if (!boundRef(ref)) return this.group(ref.group);
     this.ownerRequested = true;
     if (!this.owner || this.ownerStatus !== 'ready') { void this.resolveOwner(); return null; }
@@ -423,8 +517,12 @@ export class SettingsStore {
 
   private load(g: Group): Promise<void> {
     if (g.loading) return g.loading;
+    // A reset is erasing the group: reading now could bring back what it erases, and it leaves the group loaded.
+    if (g.clearing) return g.clearing;
     if (!this.connected || this.isNavigating() || !this.isCurrent(g)) return Promise.resolve();
+    const statusBefore = g.status;
     g.status = g.status === 'loaded' ? 'loaded' : 'loading';
+    const revision = g.revision;
     g.loading = (async () => {
       try {
         const record = await this.readGroup(g);
@@ -438,7 +536,10 @@ export class SettingsStore {
         if (g.authority && this.isAuthorityFailure(error)) this.forgetOwner(g.authority);
       } finally {
         g.loading = null;
-        if (g.authority) for (const listener of [...this.ownerListeners]) listener();
+        if (g.authority) {
+          for (const listener of [...this.ownerListeners]) listener();
+          if (this.isCurrent(g) && g.revision === revision && g.status !== statusBefore) this.notifyBoundGroup(g.name);
+        }
       }
     })();
     return g.loading;
@@ -447,6 +548,8 @@ export class SettingsStore {
   private flushGroup(g: Group): Promise<void> {
     if (g.timer) { clearTimeout(g.timer); g.timer = null; }
     if (g.blocked || !this.connected || this.isNavigating() || !this.isCurrent(g)) return Promise.resolve();
+    // A reset is erasing the group: what is pending now is sent once it is done.
+    if (g.clearing) return g.clearing.then(() => this.flushGroup(g));
     // A write already in flight: this call resolves after the changes made meanwhile have been sent too.
     if (g.flushing) { g.flushAgain = true; return g.flushing.then(() => (g.pending.size > 0 ? this.flushGroup(g) : undefined)); }
     // A load in flight may import legacy values: wait for it, then send what it left pending.
@@ -521,15 +624,16 @@ export class SettingsStore {
 
   // -- state ---------------------------------------------------------------------------------------------------
 
-  private group(name: string, ref?: SettingRef, authority?: Readonly<AppStateAuthority>): Group {
+  private group(name: string, ref?: GroupRef, authority?: Readonly<AppStateAuthority>): Group {
     const identity = authority && [authority.realm_id, authority.actor_id, authority.runtime_instance_id, authority.runtime_session_id];
     const key = authority ? JSON.stringify([identity, name]) : name;
     let g = this.groups.get(key);
     if (!g) {
       g = {
         name, content: {}, server: {}, version: 0, status: 'idle', pending: new Map(), refs: new Map(), legacy: new Map(),
-        legacyGarbage: new Set(), legacyPrefixes: new Set(), listeners: new Set(), timer: null, loading: null,
-        flushing: null, flushAgain: false, blocked: false, authority, scope: ref?.scope, scopeId: ref?.scopeId,
+        legacyGarbage: new Set(), listeners: new Set(), timer: null, loading: null,
+        flushing: null, clearing: null, flushAgain: false, blocked: false, authority, scope: ref?.scope, scopeId: ref?.scopeId,
+        revision: 0,
         snapshotKey: ref?.scope === 'draft'
           ? JSON.stringify([authority!.realm_id, authority!.actor_id, name])
           : authority ? `astrid.settings.snapshot.v2:${key}` : SNAPSHOT_PREFIX + name,
@@ -558,21 +662,6 @@ export class SettingsStore {
     else if (ref.legacyKey) g.legacyGarbage.add(key);
   }
 
-  private scanPrefix(g: Group, prefix: string): void {
-    const storage = this.storage;
-    if (!storage) return;
-    try {
-      for (let i = 0; i < storage.length; i += 1) {
-        const key = storage.key(i);
-        if (!key || !key.startsWith(prefix) || key.length === prefix.length) continue;
-        const field = key.slice(prefix.length);
-        const raw = storage.getItem(key);
-        if (raw === null) continue;
-        try { g.legacy.set(field, { key, value: JSON.parse(raw) }); } catch { g.legacyGarbage.add(key); }
-      }
-    } catch { /* A storage that cannot be listed has nothing to import. */ }
-  }
-
   /** The Runtime's record is known: lay pending changes on top, import legacy values, tidy legacy keys. */
   private afterServerState(g: Group, scheduleWrite = true): void {
     for (const [field, entry] of [...g.legacy]) {
@@ -585,6 +674,8 @@ export class SettingsStore {
         g.pending.set(field, entry.value);
       }
     }
+    // A removal of a field the Runtime does not hold is already done.
+    for (const [field, value] of [...g.pending]) if (value === REMOVED && !(field in g.server)) g.pending.delete(field);
     this.rebuild(g);
     if (g.pending.size > 0) { if (scheduleWrite && !g.timer) this.schedule(g, 0); } else this.removeLegacyKeys(g);
   }
@@ -625,8 +716,12 @@ export class SettingsStore {
     this.writeSnapshot(g);
     this.mirror(g);
     if (changed) {
+      g.revision += 1;
       for (const listener of [...g.listeners]) listener();
-      if (g.authority) for (const listener of [...this.ownerListeners]) listener();
+      if (g.authority) {
+        for (const listener of [...this.ownerListeners]) listener();
+        if (this.isCurrent(g)) this.notifyBoundGroup(g.name);
+      }
     }
   }
 

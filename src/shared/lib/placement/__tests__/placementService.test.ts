@@ -13,6 +13,7 @@ import { __resetSelectionStoreForTests, setTimelineClipData, userSelectTimelineC
 import { createShotCompositionAdapter } from '@/tools/video-editor/data/shotCompositionAdapter';
 import compositionFixture from '@/tools/video-editor/data/shotComposition.fixture.json';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
 vi.mock('@/shared/contexts/ProjectContext', () => ({
   useProjectSelectionContext: () => ({ selectedProjectId: 'demo-project' }),
 }));

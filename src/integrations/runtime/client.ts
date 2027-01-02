@@ -182,6 +182,9 @@ const RUNTIME_CLIENT_SCOPE_LADDER: readonly string[][] = OPTIONAL_RUNTIME_CLIENT
   (ladder, scope) => [...ladder, ladder[ladder.length - 1].filter((candidate) => candidate !== scope)],
   [[...RUNTIME_CLIENT_SCOPES]],
 );
+
+/** Negotiations that completed: a slot's `current` that is not in here is still opening. */
+const openedSessions = new WeakSet<Promise<RuntimeSession>>();
 function hasExactScopes(actual: string[]): boolean {
   return RUNTIME_CLIENT_SCOPE_LADDER.some((expected) => {
     const sorted = [...expected].sort();
@@ -713,6 +716,8 @@ export type RuntimeCommitFailureKind =
   | 'too_large'
   /** 404/405: this Runtime has no commit route for the request; retrying cannot help. */
   | 'unsupported_route'
+  /** 404 `not_found`: the timeline (or its project) is gone — archived, deleted or never created. */
+  | 'timeline_missing'
   /** Any other 4xx except 408/409/429: a permanent refusal of the exact request. */
   | 'rejected_request';
 
@@ -734,6 +739,10 @@ export function classifyRuntimeCommitFailure(error: unknown): RuntimeCommitFailu
   // Permanent client errors: the same bytes will be refused again, so they must
   // not stay at the outbox head as "retry". 408 (timeout) and 429 (rate limit) stay retryable.
   if (error.status === 413) return 'too_large';
+  // The Runtime's own `not_found` envelope is a missing document, not a missing
+  // route: saying "this version does not support this save" would describe a
+  // Runtime upgrade as the cure for a timeline that is archived or deleted.
+  if (error.status === 404 && error.code === 'not_found') return 'timeline_missing';
   if (error.status === 404 || error.status === 405) return 'unsupported_route';
   // Any other 409 (for example a media-selection digest conflict) is a refusal
   // of the exact request: resending identical bytes can never succeed, so it is
@@ -972,13 +981,25 @@ export class AstridRuntimeClient {
     this.signal?.throwIfAborted();
     const slot = this.slot;
     if (!slot.current) {
-      const opening: Promise<RuntimeSession> = this.openSession().catch((error) => {
+      const opening: Promise<RuntimeSession> = this.openSession().then((session) => {
+        openedSessions.add(opening);
+        return session;
+      }, (error) => {
         if (slot.current === opening) slot.current = null;
         throw error;
       });
       slot.current = opening;
     }
     return slot.current;
+  }
+
+  /**
+   * Drops a session negotiation that has not answered, so the next call negotiates afresh instead of joining one that
+   * may never settle. A negotiation that already succeeded is kept, and one that fails clears itself.
+   */
+  abandonPendingSession(): void {
+    const { current } = this.slot;
+    if (current && !openedSessions.has(current)) this.slot.current = null;
   }
 
   /** Read current health without reusing the session's cached health snapshot. */

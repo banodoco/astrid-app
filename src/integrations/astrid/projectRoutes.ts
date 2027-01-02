@@ -8,6 +8,7 @@ import {
 } from '@/tools/video-editor/data/bridgeContract.ts';
 import { astridProjectCollectionPath } from './workspaceV1.ts';
 import { generateUUID } from '@/shared/lib/taskCreation/ids.ts';
+import { withExpectedAuthority, type RuntimeAuthorityProvider } from './runtimeAuthority.ts';
 
 export type BridgeProject = {
   slug: string;
@@ -22,10 +23,21 @@ const runtimeProjectMutationSchema = runtimeMutationSchema(runtimeProjectResourc
 export type RuntimeProject = ReturnType<typeof runtimeProjectResourceSchema.parse>;
 export type RuntimeProjectMutation = ReturnType<typeof runtimeProjectMutationSchema.parse>;
 
-export class AstridLocalProjectRoutes {
-  constructor(private readonly transport: AstridBridgeTransport) {}
+export type ProjectRoutesOptions = {
+  /** The verified Runtime authority a project enumeration is bound to; the Runtime refuses `GET /v1/projects` without it. */
+  authority: RuntimeAuthorityProvider;
+};
 
+export class AstridLocalProjectRoutes {
+  private readonly authority: RuntimeAuthorityProvider;
+
+  constructor(private readonly transport: AstridBridgeTransport, options: ProjectRoutesOptions) {
+    this.authority = options.authority;
+  }
+
+  /** Every project, all cursor pages read under the one authority verified before the first request. */
   async list(): Promise<BridgeProject[]> {
+    const authority = await this.authority();
     const projects: BridgeProject[] = [];
     let cursor: string | undefined;
     const seenCursors = new Set<string>();
@@ -39,7 +51,7 @@ export class AstridLocalProjectRoutes {
       const query = new URLSearchParams({ limit: '200' });
       if (cursor !== undefined) query.set('cursor', cursor);
       const payload = await this.transport.requestJson(
-        `${astridProjectCollectionPath()}?${query.toString()}`,
+        `${astridProjectCollectionPath()}?${withExpectedAuthority(query, authority)}`,
         {},
         runtimeProjectPageSchema,
         'project list',

@@ -5,14 +5,16 @@ import { skyState } from '../publicAstridSkyRender';
 // app import of it is served (and intercepted) as a public asset.
 import { breakLength, listeningPose } from './listeningTime.js';
 import { afterFirstDraw } from './firstFrame.js';
+import { lamps, replayFragment, replayVertex, terrainTarget } from './mobilePlanetTerrain';
 import { loadMobilePlanetMesh, type MobilePlanetMesh } from './mobilePlanetMesh';
 import type { PlanetEngineAPI, PlanetCallbacks, PlanetTime } from './planetEngine';
+import { usesSoftwareRenderer } from './planetRenderer';
 import { planetAngle, planetCamera, planetFocalLength, studioOnPlanet } from './planetTime';
 
 // The full scene constructs ~19,000 objects on the main thread. This is the
 // same geometry at phone resolution, with ambient shadow and lantern lighting
 // baked by scripts/astrid-landing/bake-mobile-planet.mjs. Two ranges, no
-// iframe, float render targets, import map or in-browser geometry generation.
+// iframe, import map or in-browser geometry generation.
 const screenUrl = `${import.meta.env.BASE_URL}living-planet/studio-screen.webp?v=3`;
 const vertexShader = `
 layout(location=0) in vec3 position;
@@ -76,7 +78,13 @@ in vec2 light;
 uniform sampler2D monitor;
 flat in float groupId;
 #endif
+#ifdef CAPTURE
+layout(location=0) out vec4 color;
+layout(location=1) out float worldX;
+#else
 out vec4 color;
+${lamps}
+#endif
 
 void main() {
   vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
@@ -105,18 +113,22 @@ void main() {
   beam = mix(beam,vec3(1.3,.81,.56),sun.w);
   vec3 lit = surface * (ambient * (.4+.37*sky+.06*normal.y) +
     beam * (direct*.55 + rim*.18) * (.22+.78*sky));
-  float warm = light.y * (1.2-.5*day) * (.98+.035*sin(motion.x*4.+world.x));
-  lit += vec3(1.,.57,.14) * warm;
-  color = vec4(lit + vec3(.024,.014,.026),1.);
+  float strength = light.y * (1.2-.5*day);
+#ifdef CAPTURE
+  color = vec4(lit, strength);
+  worldX = world.x;
+#else
+  color = lamps(lit, strength, world.x, motion.x);
+#endif
 }`;
 
-function link(gl: WebGL2RenderingContext, moving: boolean) {
+function link(gl: WebGL2RenderingContext, define = '', vertex = vertexShader, fragment = fragmentShader) {
   const program = gl.createProgram();
   if (!program) throw new Error('Unable to allocate planet program');
-  for (const [type, source] of [[gl.VERTEX_SHADER, vertexShader], [gl.FRAGMENT_SHADER, fragmentShader]] as const) {
+  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
     const shader = gl.createShader(type);
     if (!shader) throw new Error('Unable to allocate planet shader');
-    gl.shaderSource(shader, '#version 300 es\n' + (moving ? '#define MOVING\n' : '') + source);
+    gl.shaderSource(shader, '#version 300 es\n' + define + source);
     gl.compileShader(shader);
     gl.attachShader(program, shader);
     gl.deleteShader(shader);
@@ -126,14 +138,16 @@ function link(gl: WebGL2RenderingContext, moving: boolean) {
 }
 
 function prepare(gl: WebGL2RenderingContext, program: WebGLProgram, { vertices, indices }: MobilePlanetMesh) {
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Planet shader failed');
-  // The bake writes complete groups in order. The first 89% of triangles
-  // need the same camera, lighting and flicker but no animation branches,
-  // water shading or monitor sampler. Keep the original buffers and order.
-  let split = 0;
-  while (split < indices.length && vertices[12 * indices[split] + 6] === 0) split++;
-  split -= split % 3;
-  const terrain = split && split < indices.length ? link(gl, false) : null;
+  // The bake writes complete groups in order. Locate the boundary in
+  // triangle units without scanning a quarter million indices on startup.
+  let low = 0, high = indices.length / 3;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (vertices[12 * indices[3 * middle] + 6] === 0) low = middle + 1;
+    else high = middle;
+  }
+  const split = 3 * low;
+  const terrain = split && split < indices.length ? link(gl) : null;
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
   gl.vertexAttribPointer(0, 3, gl.SHORT, false, 12, 0);
@@ -156,10 +170,42 @@ function prepare(gl: WebGL2RenderingContext, program: WebGLProgram, { vertices, 
   });
   // Keep the full shader as a single-pass fallback. Let the specialized
   // program link during buffer uploads before asking the driver for status.
-  const passes = terrain && gl.getProgramParameter(terrain, gl.LINK_STATUS)
-    ? [pass(terrain, 0, split), pass(program, split, indices.length)]
-    : [pass(program, 0, indices.length)];
-  return { screenReady: false, lastPose: '', passes };
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Planet shader failed');
+  const ground = terrain && gl.getProgramParameter(terrain, gl.LINK_STATUS) ? pass(terrain, 0, split) : null;
+  const moving = pass(program, ground ? split : 0, indices.length);
+  type Pass = typeof moving;
+  function createCache() {
+    // Keep hardware and memory-constrained phones on the direct path.
+    // Ask this canvas once, after reveal, without opening a probe context.
+    const { deviceMemory } = navigator as Navigator & { deviceMemory?: number };
+    if (deviceMemory !== undefined && deviceMemory <= 4) return null;
+    if (!usesSoftwareRenderer(gl) || !gl.getExtension('EXT_color_buffer_float')) return null;
+    const capture = link(gl, '#define CAPTURE\n');
+    const replay = link(gl, '', replayVertex, replayFragment);
+    if (!gl.getProgramParameter(capture, gl.LINK_STATUS) || !gl.getProgramParameter(replay, gl.LINK_STATUS)) return null;
+    const paint = terrainTarget(gl, replay);
+    return paint && { paint, capture: pass(capture, 0, split) };
+  }
+  let cache: ReturnType<typeof createCache> | undefined;
+  let previousView = '';
+  function render(view: string, elapsed: number, zoom: number, animate: boolean, draw: (pass: Pass) => void) {
+    // Keep the first presentation, scrubbing and reduced motion on the
+    // direct path. Spend texture memory only for a repeated animated view.
+    if (ground) {
+      let reused = false;
+      if (animate && previousView === view && cache !== null) {
+        try {
+          const target = cache ??= createCache();
+          if (target) reused = target.paint(view, elapsed, zoom, () => draw(target.capture));
+        } catch { /* Optional program or texture allocation failed. */ }
+        if (!reused) cache = null;
+      }
+      if (!reused) draw(ground);
+      previousView = view;
+    }
+    draw(moving);
+  }
+  return { screenReady: false, lastPose: '', render };
 }
 
 const wrap = (hours: number) => (hours % 24 + 24) % 24;
@@ -247,9 +293,11 @@ export function initMobilePlanet(
     drag = null;
   }
   let requestedWidth = 0;
+  const needsResize = () => requestedWidth &&
+    (canvas.width !== requestedWidth || canvas.height !== Math.round(requestedWidth * 8 / 9));
   function resize() {
     requestedWidth = renderWidth(canvas.clientWidth);
-    if (requestedWidth && canvas.width !== requestedWidth) schedule();
+    if (needsResize()) schedule();
   }
   function paint(now: number) {
     frame = 0;
@@ -315,15 +363,16 @@ export function initMobilePlanet(
     // Changing either canvas dimension clears its backing store. Wait for
     // the GPU fence and resize on the very draw that replaces those pixels.
     // The last frame stays visible during a rotation or toolbar change.
-    if (requestedWidth && canvas.width !== requestedWidth) {
-      canvas.width = requestedWidth;
+    if (needsResize()) {
+      if (canvas.width !== requestedWidth) canvas.width = requestedWidth;
       canvas.height = Math.round(requestedWidth * 8 / 9);
     }
+    const view = [canvas.width, canvas.height, yaw, zoom, hours, times.sunrise, times.sunset].join('|');
     if (!animate) {
       // The software desktop holds the rest of the world still. Keep the
       // studio clock ticking, but reuse the preserved buffer between poses.
       // Capture the actual inputs, including the first decoded monitor frame.
-      const pose = [canvas.width, yaw, zoom, hours, times.sunrise, times.sunset, scene.screenReady, nod, cell].join('|');
+      const pose = [view, scene.screenReady, nod, cell].join('|');
       const listening = playing && studioTime >= 3.6 && age < duration;
       if (drawn && !listening && scene.lastPose === pose) {
         if (playing) scheduleIdle(frameInterval());
@@ -333,13 +382,13 @@ export function initMobilePlanet(
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    for (const pass of scene.passes) {
+    scene.render(view, elapsed, zoom, revealed && (animate || !!playing), pass => {
       gl.useProgram(pass.program);
       gl.uniform3f(pass.camera, yaw, planetCamera.elevation, planetFocalLength(zoom));
       gl.uniform4f(pass.motion, elapsed, orbit, nod, cell);
       gl.uniform4f(pass.sun, -west * (1 - night) - .65 * night, 1.1 - .6 * west ** 2, 1 - night, twilight);
       gl.drawElements(gl.TRIANGLES, pass.count, gl.UNSIGNED_SHORT, pass.offset);
-    }
+    });
     if (!drawn) {
       cancelFirstDraw?.();
       cancelFirstDraw = afterFirstDraw(gl, () => {
@@ -422,13 +471,15 @@ export function initMobilePlanet(
     try {
       // Start the full program during transfer without waiting on the linker.
       if (!program) {
-        program = link(gl, true);
+        program = link(gl, '#define MOVING\n');
         gl.flush();
       }
       if (!mesh) return;
       resize();
       scene = prepare(gl, program, mesh);
-      schedule();
+      // Submit immediately while visible so the GPU can work through the
+      // next layout. The first draw fence still controls the reveal.
+      if (!paused) paint(performance.now());
     } catch {
       request.abort();
       onUnavailable();

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { packMobilePlanet } from '../../../../scripts/astrid-landing/pack-mobile-planet.mjs';
+import { terrainSize } from './mobilePlanetTerrain';
+import { planetCamera, planetFocalLength } from './planetTime';
 import { loadMobilePlanetMesh, type MobilePlanetMesh } from './mobilePlanetMesh';
 
 const original = readFileSync(new URL('./mobile-planet.bin', import.meta.url));
@@ -22,9 +24,49 @@ describe('mobile planet mesh transfer', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('ships the current bake in under 390 kB', () => {
-    // zlib versions may choose different deflate blocks for identical data.
+    // The checked-in gzip uses Python zopfli.gzip.compress(gunzipData, numiterations=15)
+    // on the uncompressed output of the packer. Compare the payload across deflaters.
     expect(gunzipSync(packed).equals(gunzipSync(packMobilePlanet(original)))).toBe(true);
     expect(packed.length).toBeLessThan(390_000);
+  });
+
+  it('keeps complete terrain faces before every moving face in the bake', () => {
+    const start = 4 + 12 * original.readUInt32LE(0);
+    const group = (offset: number) => original[4 + 12 * original.readUInt16LE(offset) + 6];
+    let last = 0;
+    for (let i = start; i < original.length; i += 6) {
+      const current = group(i);
+      if (current < last || current !== group(i + 2) || current !== group(i + 4)) {
+        throw new Error(`Out-of-order or mixed planet group at byte ${i}`);
+      }
+      last = current;
+    }
+    expect(group(start)).toBe(0);
+    expect(last).toBeGreaterThan(0);
+  });
+
+  it('fits every terrain vertex inside the replay textures at every camera angle', () => {
+    const { distance, center, elevation, zoom } = planetCamera;
+    const sin = Math.sin(elevation), cos = Math.cos(elevation);
+    const focal = planetFocalLength(zoom) / 2;
+    let right = 0, top = 0;
+    const end = 4 + 12 * original.readUInt32LE(0);
+    for (let i = 4; i < end; i += 12) {
+      if (original[i + 6] !== 0) continue;
+      const radius = Math.hypot(original.readInt16LE(i), original.readInt16LE(i + 4)) / 2048;
+      const y = original.readInt16LE(i + 2) / 2048 - center;
+      const depth = distance - y * sin;
+      // Yaw sweeps the vertex around a horizontal circle. Its rightmost
+      // projection is at the tangent. Height peaks at one of the two ends.
+      const tangent = radius / Math.sqrt(depth ** 2 - (radius * cos) ** 2);
+      right = Math.max(right, .5 + focal * 8 / 9 * tangent);
+      const near = (y * cos - radius * sin) / (depth - radius * cos);
+      const far = (y * cos + radius * sin) / (depth + radius * cos);
+      top = Math.max(top, .5 + focal * Math.max(near, far));
+    }
+    const bounds = terrainSize(900, 800, zoom);
+    expect(right * 900).toBeLessThan(bounds.right);
+    expect(top * 800).toBeLessThan(bounds.top);
   });
 
   it('handles signed coordinate boundaries, palette misses and long out-of-order references', async () => {

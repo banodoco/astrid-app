@@ -43,10 +43,18 @@ function startPlanet(refreshRate: number, animate: boolean, animateStudio = anim
     createProgram: () => ({}), createShader: () => ({}), createBuffer: () => ({}), createTexture: () => ({}),
     shaderSource: vi.fn(), compileShader: noop, attachShader: noop, deleteShader: noop, linkProgram: vi.fn(),
     getProgramParameter: vi.fn(() => true), useProgram: vi.fn(), bindBuffer: noop, bufferData: vi.fn(),
+    FRAMEBUFFER: 10, FRAMEBUFFER_COMPLETE: 11, TEXTURE0: 20, DEPTH_COMPONENT24: 24, DEPTH_COMPONENT: 25,
+    DEPTH_BITS: 26, RENDERER: 27,
+    getParameter: vi.fn((name: number): number | string => name === 26 ? 24 : 'SwiftShader'),
+    deleteTexture: vi.fn(), deleteFramebuffer: vi.fn(),
+    createFramebuffer: vi.fn(() => ({})), bindFramebuffer: vi.fn(), framebufferTexture2D: vi.fn(),
+    drawBuffers: vi.fn(), checkFramebufferStatus: vi.fn(() => 11), activeTexture: vi.fn(),
+    drawArrays: vi.fn(), uniform1i: vi.fn(), uniform1f: vi.fn(),
     vertexAttribPointer: noop, enableVertexAttribArray: noop, enable: noop, bindTexture: noop,
-    texParameteri: noop, texImage2D: noop, getUniformLocation: (_: unknown, name: string) => name,
-    isContextLost: () => false, viewport: noop, clear: noop, uniform3f: noop, uniform4f: vi.fn(),
-    drawElements: vi.fn(() => draws.push(time)), getError: vi.fn(() => 0), getExtension: () => null,
+    texParameteri: noop, texImage2D: vi.fn(), getUniformLocation: (_: unknown, name: string) => name,
+    isContextLost: () => false, viewport: vi.fn(), clear: noop, uniform3f: noop, uniform4f: vi.fn(),
+    drawElements: vi.fn((..._args: number[]) => draws.push(time)), getError: vi.fn(() => 0),
+    getExtension: vi.fn((_name: string): object | null => null),
     fenceSync: () => ({}), clientWaitSync: vi.fn(() => 2), deleteSync: vi.fn(), flush: vi.fn(),
   };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl as unknown as WebGL2RenderingContext);
@@ -56,6 +64,7 @@ function startPlanet(refreshRate: number, animate: boolean, animateStudio = anim
   const engine = initMobilePlanet(host, { onReady, onLost: vi.fn(), onTimeChange }, { hours, times },
     animate, onUnavailable, animateStudio);
   const canvas = host.querySelector('canvas')!;
+  Object.assign(gl, { canvas });
   let width = 300;
   Object.defineProperties(canvas, {
     clientWidth: { get: () => width }, clientHeight: { value: 250 }, setPointerCapture: { value: noop },
@@ -80,12 +89,48 @@ async function openPlanet(...args: Parameters<typeof startPlanet>) {
   return planet;
 }
 
+function terrainPlanet(animate = true, studio = animate, hours = 16) {
+  const vertices = new Uint8Array(24);
+  vertices[18] = 4;
+  vi.mocked(loadMobilePlanetMesh).mockResolvedValueOnce({ vertices, indices: new Uint16Array([0, 0, 0, 1, 1, 1]) });
+  const planet = startPlanet(60, animate, studio, hours);
+  planet.gl.getExtension.mockImplementation(name => name === 'EXT_color_buffer_float' ? {} : null);
+  const elements = () => planet.gl.drawElements.mock.calls;
+  const terrain = () => elements().filter(call => call[3] === 0).length;
+  const moving = () => elements().filter(call => call[3] === 6).length;
+  return { ...planet, terrain, moving };
+}
+
 describe('compact planet frame scheduling', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.ResizeObserver = originalResizeObserver;
+  });
+
+  it('submits the visible mesh as soon as it arrives and waits for presentation before revealing it', async () => {
+    const { gl, engine, onReady, advance } = startPlanet(60, true);
+    await Promise.resolve();
+    expect(gl.drawElements).toHaveBeenCalledTimes(1);
+    expect(onReady).not.toHaveBeenCalled();
+    advance();
+    expect(onReady).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
+  it('holds a mesh arriving while hidden until the page becomes visible', async () => {
+    const { gl, engine, onReady, advance } = startPlanet(60, true);
+    engine.setPaused(true);
+    await Promise.resolve();
+    advance(30);
+    expect(gl.drawElements).not.toHaveBeenCalled();
+    expect(onReady).not.toHaveBeenCalled();
+    engine.setPaused(false);
+    advance(2);
+    expect(gl.drawElements).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    engine.dispose();
   });
 
   it('links during the download, checks the first draw after the fence and relinks after context loss', async () => {
@@ -153,6 +198,124 @@ describe('compact planet frame scheduling', () => {
     advance(2);
     expect(gl.drawElements.mock.calls).toEqual([[gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0]]);
     expect(onReady).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
+  it('reuses terrain while the lamps, water and flight advance and rebuilds after input or a resize', async () => {
+    const { gl, engine, advance, terrain, moving, canvas, resizeTo } = terrainPlanet();
+    await Promise.resolve();
+    advance(2);
+    expect(terrain()).toBe(1);
+    expect(gl.createFramebuffer).not.toHaveBeenCalled();
+    engine.finishDenoise();
+    advance(60);
+    expect(terrain()).toBe(2);
+    expect(moving()).toBeGreaterThan(10);
+    expect(gl.drawArrays).toHaveBeenCalledTimes(moving() - 1);
+    expect(gl.uniform1f.mock.lastCall![1]).toBeGreaterThan(.8);
+    expect(gl.activeTexture).toHaveBeenLastCalledWith(gl.TEXTURE0);
+    expect(gl.bindFramebuffer).toHaveBeenLastCalledWith(gl.FRAMEBUFFER, null);
+    expect(gl.checkFramebufferStatus).toHaveBeenCalledTimes(1);
+    expect(gl.texImage2D.mock.lastCall!.slice(2, 5)).toEqual([gl.DEPTH_COMPONENT24, 270, 214]);
+    expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, canvas.width, canvas.height);
+
+    // Every moving view goes straight through the original renderer.
+    const reuses = gl.drawArrays.mock.calls.length;
+    for (let i = 0; i < 4; i++) {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      advance();
+    }
+    expect(terrain()).toBe(6);
+    expect(gl.drawArrays).toHaveBeenCalledTimes(reuses);
+    advance(30);
+    expect(terrain()).toBe(7);
+    expect(gl.drawArrays.mock.calls.length).toBeGreaterThan(reuses);
+    engine.setTimeOfDay({ hours: 20, times: { sunrise: 7, sunset: 19 } });
+    advance(30);
+    expect(terrain()).toBe(9);
+    engine.tune(2.6, 2);
+    advance(30);
+    expect(terrain()).toBe(11);
+    expect(gl.checkFramebufferStatus).toHaveBeenCalledTimes(2);
+    expect(gl.texImage2D.mock.lastCall![3]).toBeGreaterThan(270);
+    resizeTo(470);
+    advance(30);
+    expect(terrain()).toBe(13);
+    expect(gl.checkFramebufferStatus).toHaveBeenCalledTimes(3);
+    expect(gl.createFramebuffer).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
+  it('keeps drawing the full planet when the optional terrain target is incomplete', async () => {
+    const { gl, engine, advance, terrain, moving, onUnavailable } = terrainPlanet();
+    gl.checkFramebufferStatus.mockReturnValue(0);
+    await Promise.resolve();
+    advance(2);
+    engine.finishDenoise();
+    advance(60);
+    expect(gl.checkFramebufferStatus).toHaveBeenCalledTimes(1);
+    expect(gl.bindFramebuffer).toHaveBeenLastCalledWith(gl.FRAMEBUFFER, null);
+    expect(gl.drawArrays).not.toHaveBeenCalled();
+    expect(gl.deleteTexture).toHaveBeenCalledTimes(3);
+    expect(gl.deleteFramebuffer).toHaveBeenCalledTimes(1);
+    expect(terrain()).toBe(moving());
+    expect(moving()).toBeGreaterThan(10);
+    expect(onUnavailable).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it('returns to a direct first frame after loss and only caches the restored scene', async () => {
+    const { gl, engine, canvas, advance, onReady } = terrainPlanet();
+    await Promise.resolve();
+    advance(2);
+    engine.finishDenoise();
+    advance(30);
+    expect(gl.createFramebuffer).toHaveBeenCalledTimes(1);
+    const count = gl.drawArrays.mock.calls.length;
+    expect(count).toBeGreaterThan(0);
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    advance(30);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    advance(2);
+    expect(onReady).toHaveBeenCalledTimes(2);
+    expect(gl.drawArrays).toHaveBeenCalledTimes(count);
+    engine.finishDenoise();
+    advance(30);
+    expect(gl.drawArrays.mock.calls.length).toBeGreaterThan(count);
+    expect(gl.createFramebuffer).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
+
+  it.each([
+    ['hardware', 'Apple GPU', 8],
+    ['an unreadable renderer', '', 8],
+    ['low memory', 'SwiftShader', 4],
+  ] as const)('uses the direct renderer on %s', async (_title, renderer, deviceMemory) => {
+    vi.stubGlobal('navigator', { deviceMemory });
+    const { gl, engine, advance, terrain, moving } = terrainPlanet();
+    gl.getParameter.mockImplementation(name => name === gl.DEPTH_BITS ? 24 : renderer);
+    await Promise.resolve();
+    advance(2);
+    engine.finishDenoise();
+    advance(60);
+    expect(gl.createFramebuffer).not.toHaveBeenCalled();
+    expect(gl.linkProgram).toHaveBeenCalledTimes(2);
+    expect(gl.drawArrays).not.toHaveBeenCalled();
+    expect(terrain()).toBe(moving());
+    expect(moving()).toBeGreaterThan(10);
+    engine.dispose();
+  });
+
+  it('never allocates an animation cache for a reduced-motion view', async () => {
+    const { gl, engine, canvas, advance } = terrainPlanet(false);
+    await Promise.resolve();
+    advance(2);
+    engine.finishDenoise();
+    advance(60);
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    advance(60);
+    expect(gl.createFramebuffer).not.toHaveBeenCalled();
+    expect(gl.drawArrays).not.toHaveBeenCalled();
     engine.dispose();
   });
 

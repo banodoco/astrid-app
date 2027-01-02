@@ -18,6 +18,12 @@ export function isSoftwareRendererName(name: string | null | undefined): boolean
   return softwareRendererMarkers.some(marker => value.includes(marker));
 }
 
+export function usesSoftwareRenderer(gl: WebGL2RenderingContext | WebGLRenderingContext) {
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  return isSoftwareRendererName(typeof renderer === 'string' ? renderer : null);
+}
+
 /**
  * Probe a throwaway WebGL context for its renderer string. False when WebGL is
  * unavailable or the renderer cannot be read, so an unreadable machine keeps the
@@ -30,9 +36,7 @@ export function detectSoftwareWebGLRenderer(): boolean {
     const canvas = document.createElement('canvas');
     gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
     if (!gl) return false;
-    const debug = gl.getExtension('WEBGL_debug_renderer_info');
-    const renderer = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-    return isSoftwareRendererName(typeof renderer === 'string' ? renderer : null);
+    return usesSoftwareRenderer(gl);
   } catch {
     return false;
   } finally {

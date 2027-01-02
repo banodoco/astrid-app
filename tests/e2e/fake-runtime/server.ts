@@ -28,7 +28,7 @@ import {
 } from '../../../src/test/fakeRuntimeIdentity.mjs';
 import type { FakeObjectStore } from '../../../src/test/fakeObjectStore.ts';
 import { createFakeAcp, type FakeAcp } from './acp.ts';
-import { createSeedObjectStore, createSeedTimelines, DEMO_PROJECT_ID, DEMO_PROJECT_SLUG, type SeedName } from './seed.ts';
+import { createSeedObjectStore, createSeedTimelines, DEMO_PROJECT_ID, DEMO_PROJECT_SLUG, isSeedName, type SeedName } from './seed.ts';
 
 export const READY_PREFIX = 'FAKE_RUNTIME_READY';
 
@@ -74,6 +74,14 @@ function buildWorld(epoch: number, eventSequenceStart: number, seed: SeedName = 
         timelineId,
         // Heads never rewind across a reset: a client holding a pre-reset head must stay stale.
         headRevisionId: `seed-r${epoch}`,
+        // The commit chain the fixture starts with, so a TF-5 fixture is served at its own history
+        // depth; the demo-shaped seeds pass 0, exactly as before.
+        priorCommits: seeded.priorCommits,
+        // A seeded timeline's history is exactly the chain above: the head, plus one revision per seeded
+        // commit. `runtimeFixture`'s own default (`parent-old`, the revision the vitest history specs
+        // restore) names no seeded commit, so leaving it in serves one revision the seed never declared —
+        // the App's `composition-revisions` walk reads it back and disagrees with the `commits` walk.
+        // Every timeline this server seeds starts below its head with nothing.
         priorRevisions: [],
         parentComposition: seeded.parentComposition,
         objects: store,
@@ -194,9 +202,13 @@ export async function startFakeRuntimeServer(options: { token: string; port?: nu
       if (method !== 'POST') return errorReply(405, 'method_not_allowed', 'reset is POST only');
       // Neither heads nor the event feed rewind: a client holding a pre-reset cursor must still see new events.
       const events = live.router.state.events;
-      // `{ "seed": "empty" }` starts the demo timeline as a new, empty one; no body (or any other) is the demo seed.
+      // `{ "seed": "empty" }` starts the demo timeline as a new, empty one, and a TF-5 seed name starts
+      // it as that fixture; no body (or any other name) is the demo seed, as before.
       let seed: SeedName = 'demo';
-      try { seed = (JSON.parse(body.toString('utf8') || '{}') as { seed?: unknown }).seed === 'empty' ? 'empty' : 'demo'; } catch { seed = 'demo'; }
+      try {
+        const requested = (JSON.parse(body.toString('utf8') || '{}') as { seed?: unknown }).seed;
+        if (typeof requested === 'string' && isSeedName(requested)) seed = requested;
+      } catch { seed = 'demo'; }
       world = buildWorld(live.epoch + 1, events.length > 0 ? events[events.length - 1]!.sequence : live.eventBase, seed);
       return {
         status: 200,

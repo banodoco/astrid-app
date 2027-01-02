@@ -215,6 +215,7 @@ function StageSlider({
   label,
   valueText,
   onChange,
+  onCommit,
   className,
   thumbClassName,
 }: {
@@ -225,6 +226,10 @@ function StageSlider({
   valueText: string;
   onChange: (value: number) => void;
   className?: string;
+  /** The value the gesture settled on: pointer release, a track press, or a key. Options that
+   *  only make sense once the pointer has stopped (a seek, a save) belong here, not in
+   *  `onChange`, which fires for every pointer move of a drag. */
+  onCommit?: (value: number) => void;
   thumbClassName?: string;
 }) {
   return (
@@ -235,6 +240,9 @@ function StageSlider({
       step={step}
       thumbAlignment="edge"
       onValueChange={(next) => onChange(Array.isArray(next) ? (next[0] ?? 0) : (next as number))}
+      onValueCommitted={onCommit
+        ? (next) => onCommit(Array.isArray(next) ? (next[0] ?? 0) : (next as number))
+        : undefined}
       className={cn('group/stage-slider pointer-events-auto relative flex touch-none select-none items-center', className)}
     >
       <SliderPrimitive.Control className="flex h-full w-full cursor-pointer items-center">
@@ -356,7 +364,8 @@ function PreviewScrubber({
         step={1}
         label="Playback position"
         valueText={`${time(shown)} of ${time(durationInFrames)}`}
-        onChange={(next) => {
+        onChange={setFrame}
+        onCommit={(next) => {
           setFrame(next);
           onSeekFrame(Math.round(next));
         }}

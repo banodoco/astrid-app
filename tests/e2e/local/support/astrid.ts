@@ -40,6 +40,28 @@ export interface AstridHostResult {
   outputs?: Array<{ name: string; ordinal: number | null; object_id: string; media_type: string; size: number }>;
 }
 
+/** How `host()` and `startHost()` are called: whose capability is registered, and whether the host is one-shot. */
+export interface HostOptions { runOnce?: boolean; register?: boolean; render?: boolean }
+
+/** A host the caller started and drives: it is running when this is returned, and `finished()` is the caller's wait. */
+export interface AstridHostHandle {
+  readonly pid: number | undefined;
+  /** Everything the host has printed, prefixed by the command, for a report or a failing assertion's message. */
+  transcript(): string;
+  /** Waits for the host to exit, bounded: a hang or a non-zero exit throws naming the command and what it printed. */
+  finished(timeoutMs: number): Promise<AstridHostResult>;
+  /** Ends the host when the caller no longer needs it (teardown safety); never a substitute for waiting on a real run. */
+  stop(): Promise<void>;
+}
+
+/** The host's result: its last stdout line, which is the printout `--json`-style callers parse. */
+function parseHostResult(stdout: string, stderr: string): AstridHostResult {
+  const line = stdout.trim().split('\n').pop() ?? '';
+  try { return JSON.parse(line) as AstridHostResult; } catch {
+    throw new Error(`the host printed no result JSON (${JSON.stringify(line.slice(0, 120))}):\n${stdout.slice(-1200)}\n${stderr.slice(-1200)}`);
+  }
+}
+
 /** One Astrid call, as recorded for the run summary. */
 export interface AstridCall {
   argv: string[];
@@ -278,9 +300,45 @@ export class AstridCli {
    * credential is the Runtime's own, named by discovery, and the executor takes the worker's actor id: the Runtime binds a worker
    * credential to the executor it operates (runtime_protocol/service.py `_assert_executor_identity`).
    */
-  async host(options: { runOnce?: boolean; register?: boolean; render?: boolean }): Promise<AstridHostResult> {
+  async host(options: HostOptions): Promise<AstridHostResult> {
+    const run = await this.python(this.hostArgv(options));
+    return parseHostResult(run.stdout, run.stderr);
+  }
+
+  /**
+   * Starts `cross_client host` without waiting for it, so the caller can measure the product while the job it claims is in
+   * flight (card TF-2.4 reads the seek figure and saves an edit while a render runs). Same command and same environment as
+   * `host()`; `finished()` is the caller's wait, and it is bounded, so a hang throws naming what the host printed.
+   */
+  startHost(options: HostOptions): AstridHostHandle {
+    const argv = this.hostArgv(options);
+    const env = this.env();
+    const managed = spawnGroup(ASTRID_PYTHON, argv, { cwd: this.home, env, exactEnv: true });
+    const started = Date.now();
+    const loadAverageStart = loadavg()[0];
+    return {
+      pid: managed.child.pid,
+      transcript: () => this.redact(`$ ${argv.join(' ')}\n--- stdout\n${managed.stdout}\n--- stderr\n${managed.stderr}`),
+      finished: async (timeoutMs: number) => {
+        let hung = false;
+        const timer = setTimeout(() => { hung = true; void stopGroup(managed, 2_000); }, timeoutMs);
+        const exitCode = await managed.exited;
+        clearTimeout(timer);
+        await managed.closed;
+        await stopGroup(managed, 2_000, Boolean(this.harness.attachment));
+        this.calls.push({ argv, durationMs: Date.now() - started, exitCode, loadAverageStart, loadAverageEnd: loadavg()[0] });
+        if (hung) throw new Error(`the host hung past ${timeoutMs} ms: ${argv.join(' ')}\n${this.redact(managed.stderr).slice(-1200)}`);
+        if (exitCode !== 0) throw new Error(`the host exited ${exitCode}: ${argv.join(' ')}\n${this.redact(managed.stdout).slice(-1200)}\n${this.redact(managed.stderr).slice(-1200)}`);
+        return parseHostResult(this.redact(managed.stdout), this.redact(managed.stderr));
+      },
+      stop: () => stopGroup(managed, 2_000, Boolean(this.harness.attachment)),
+    };
+  }
+
+  /** The one command both `host()` and `startHost()` run: registers the `f2.marker` executor and, with `render`, the installed rendering pack. */
+  private hostArgv(options: HostOptions): string[] {
     const discovery = this.harness.discovery();
-    const args = ['-m', 'astrid.core.dev.cross_client', 'host',
+    return ['-m', 'astrid.core.dev.cross_client', 'host',
       '--pack-root', path.join(this.data, 'f2-packs'),
       '--worker-credential', discovery.worker_credential_file,
       '--executor-id', discovery.worker_actor,
@@ -288,8 +346,6 @@ export class AstridCli {
       ...(options.render ? ['--render'] : []),
       ...(options.register ? ['--register'] : []),
       ...(options.runOnce ? ['--run-once'] : [])];
-    const run = await this.python(args);
-    return JSON.parse(run.stdout.trim().split('\n').pop()!);
   }
 
   /**

@@ -14,13 +14,14 @@
  *
  * Inputs, all pinned in this file:
 *   * App under test: the Plan 87 product head, branch release/18/plan-87,
-*     c763e9404346b71cce6efdfc1ed8654da7703944, plus this lane's one preview
-*     media classification repair on branch fix/87-03-preview-media-classification
-*     (commit 1f50c576c, whose parent is the product head itself): the preview
-*     witness reads the media that carry picture at the sampled frame instead of
-*     Remotion's hidden premount/postmount mounts, and reports the excluded count
-*     as `non_picture_mounts` in its proof. It is checked out explicitly because
-*     the parity driver needs 87-02/87-02a/87-02b (the independently
+*     c763e9404346b71cce6efdfc1ed8654da7703944, plus this lane's preview
+*     witness change on branch fix/87-03-preview-media-classification
+*     (commit f742b2d6, whose parent is the classification repair 1f50c576c
+*     on the same branch): the DOM-visibility exclusion is reverted, so the
+*     witness again reads every canvas/video/img node under the composition and
+*     reports the hidden-ancestor count as `non_picture_mounts`, diagnostic
+*     only — it never removes a node from `media`. It is checked out explicitly
+*     because the parity driver needs 87-02/87-02a/87-02b (the independently
  *     verified source-frame witness) which only that line carries. Its manifest
  *     pins the Agent and Runtime below; assert the motion source rather than
  *     trusting a moving branch.
@@ -106,11 +107,11 @@ const RENDER_FAILURE_XML = 'p87-03-render-failure.xml';
 
 // The card's pinned inputs, verbatim from the authored workflow.
 const APP_REPO = 'https://github.com/banodoco/astrid-app';
-// The App plan product head (release/18/plan-87 @ c763e940) plus this card's one classification
-// repair, on `fix/87-03-preview-media-classification`: the preview witness reads media that carry
-// picture, not Remotion's hidden premount/postmount mounts, and reports the excluded count. That
-// commit's parent is the product head itself.
-const APP_UNDER_TEST = '1f50c576c8546d06cee5398cbf5c04321318ec6d';
+// The App plan product head (release/18/plan-87 @ c763e940) plus this card's preview witness
+// change on `fix/87-03-preview-media-classification`: the DOM-visibility exclusion is reverted, so
+// the witness reads every canvas/video/img node under the composition and reports the count of
+// nodes under a hidden ancestor as `non_picture_mounts` — diagnostic only, no node is excluded.
+const APP_UNDER_TEST = 'f742b2d6eac2c978ef57ca82df8f3c0ab050473c';
 const ASTRID_DEV_REPO = 'https://github.com/banodoco/astrid-dev';
 const ASTRID_DEV_REF = 'e705a0d7c97fbc3dbd1f9f22a96879a2a396fc3e';
 const RENDER_PARITY_PATH = 'plans/87-render-works/evidence/r16/render_parity.py';

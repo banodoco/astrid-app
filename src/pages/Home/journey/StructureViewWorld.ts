@@ -1,7 +1,7 @@
 import { ENDING_RETIME, JOURNEY_DOWNBEATS, OPENING_SECONDS, SCORE_SECONDS, levelAt } from './journeyTiming';
 
 // Build the miniature once in lake coordinates. Both the first print (SVG)
-// and the live camera (Three) look at the same faces and the same cut.
+// and the live camera (WebGL) look at the same faces and the same cut.
 export type Point = [x: number, y: number, z: number];
 export type Face = { points: Point[]; fill: string; bottom?: string };
 export const width = 284;

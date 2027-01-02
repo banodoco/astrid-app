@@ -51,6 +51,18 @@ export function JourneyPublisher({ session }: { session: Session }) {
   const marker = useRef<HTMLSpanElement>(null);
   const device = useTimelineDataSelector((data) => data.deviceClass);
   const refit = useRef<() => void>();
+  // The route can change before the provider adopts the new clip list.
+  // Keep the opening treatment tied to that list without a page-wide
+  // :has() selector targeting every button, span and div in the editor.
+  const opening = useTimelineDataSelector((state) =>
+    state.data?.config.clips.some((clip) => clip.id.startsWith('light-study-')),
+  );
+  useLayoutEffect(() => {
+    if (!opening) return;
+    const site = marker.current?.closest('.astrid-public-site');
+    site?.setAttribute('data-opening-strip', '');
+    return () => site?.removeAttribute('data-opening-strip');
+  }, [opening]);
   const rolling = useOpeningTrack(marker, section, version, reduced);
   const leavingScore = section === 1 && rolling;
   const inJourney = leavingScore || (section > 1 && !rolling);

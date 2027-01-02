@@ -1081,6 +1081,28 @@ describe('changing illustrations', () => {
     expect(view.container.querySelector('.j-edit-actors')).toBeNull();
   });
 
+  it('marks the editor during the Edit and Extend handoff and releases it on interruption', () => {
+    const page = (section: Director['section']) => (
+      <main className="astrid-public-site">
+        <JourneyStage director={frame(section, { settled: true })} />
+      </main>
+    );
+    const view = render(page(EDIT));
+    const site = view.container.querySelector('main')!;
+    expect(site).not.toHaveAttribute('data-stage-fan');
+    view.rerender(page(EXTEND));
+    expect(site).toHaveAttribute('data-stage-fan');
+    view.rerender(page(EDIT));
+    expect(site).toHaveAttribute('data-stage-fan');
+    view.rerender(page(GENERATE));
+    expect(site).not.toHaveAttribute('data-stage-fan');
+    view.rerender(page(EDIT));
+    view.rerender(page(EXTEND));
+    expect(site).toHaveAttribute('data-stage-fan');
+    act(() => vi.advanceTimersByTime(poseDuration));
+    expect(site).not.toHaveAttribute('data-stage-fan');
+  });
+
   it('passes the current illustration through a third chapter without reviving an older one', () => {
     const view = render(<JourneyStage director={frame(GENERATE, { settled: true })} />);
     view.rerender(<JourneyStage director={frame(EDIT)} />);

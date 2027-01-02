@@ -1162,15 +1162,15 @@
   }
   /* Divide the visible pane between the selected clip and two complete
      rows of tabs. Inspector values can still scroll underneath them. */
-  .astrid-public-site[data-journey][data-audience]:not([data-journey-scene='extend'], :has(.j-stage[data-fan])) .astrid-inspector-surface {
+  .astrid-public-site[data-journey][data-audience]:not([data-journey-scene='extend'], [data-journey-scene][data-stage-fan]) .astrid-inspector-surface {
     .astrid-inspector-panel-frame {
       zoom: 1;
     }
     [role='tabpanel']:has([data-clip-inspector-read-only]) {
       margin: 0;
-      > div {
-        padding: 5px;
-      }
+    }
+    [role='tabpanel'] > div:has([data-clip-inspector-read-only]) {
+      padding: 5px;
     }
     [data-clip-inspector-read-only] {
       display: grid;

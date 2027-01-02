@@ -1,7 +1,7 @@
 /* The route changes before the opening clips have rolled under the label.
    Keep the quieter treatment until the editor replaces the actual row. */
 .astrid-public-site:is([data-journey='1'],
-  [data-journey-from='1']:has(.astrid-timeline-surface [data-action-id|='light-study'])) {
+  [data-journey][data-journey-from='1'][data-opening-strip]) {
   --hero-frame: color-mix(in srgb, var(--astrid-panel) 80%, transparent);
   --hero-hairline: color-mix(in srgb, var(--astrid-ink) 13.6%, transparent);
 
@@ -30,7 +30,7 @@
     background-color: color-mix(in srgb, var(--astrid-ink) 3.2%, transparent) !important;
   }
   & .astrid-timeline-surface .clip-action[data-selected=true],
-  & .astrid-inspector-surface [role=tabpanel]:has(> :only-child > [data-clip-inspector-read-only]) > div {
+  & .astrid-inspector-surface [role=tabpanel] > div:only-child:has(> [data-clip-inspector-read-only]) {
     border-color: color-mix(in srgb, #49b3f3 80%, transparent) !important;
   }
   & .astrid-preview-transport-outlet,
@@ -70,8 +70,8 @@
     padding: 0;
     border: 0;
     background: transparent;
-    & > :is(img, div) { display: none; }
   }
+  & .astrid-example-result > :is(img, div):has(~ .hero-output) { display: none; }
   & .hero-output {
     position: absolute;
     inset: 0;

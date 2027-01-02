@@ -75,7 +75,7 @@ export function createStructureWorker(
       if (closed) return;
       closed = true;
       if (!initialized) return stop();
-      // Release Three's GPU resources before terminating a running scene.
+      // Release GPU resources before terminating a running scene.
       // An unresponsive worker must not block exit or survive the chapter.
       timer = window.setTimeout(stop, 750);
       worker.postMessage({ type: 'dispose' } satisfies SceneRequest);

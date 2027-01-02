@@ -209,8 +209,10 @@
 }
 
 /* The tray is Source. While it fills, the five editable slots are only
-   drop targets. An individual poster appears exactly as its print lands. */
-.astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
+   drop targets. An individual poster appears exactly as its print lands.
+   The publisher precedes the editor. Use that sibling for broad child
+   rules so unrelated insertions do not invalidate the entire track. */
+.astrid-timeline-surface > [data-journey-timeline]:not([data-journey-timeline='1']) ~ *
   [data-action-id|='lake']
   > * {
   visibility: hidden;
@@ -233,7 +235,7 @@
   }
 }
 .j-roll-guides > i,
-.astrid-timeline-surface:has([data-timeline-scene='generate']) [data-action-id|='lake'],
+.astrid-timeline-surface > [data-timeline-scene='generate'] ~ * [data-action-id|='lake'],
 .astrid-timeline-surface [data-action-id|='lake'][data-awaiting-print] {
   background: color-mix(in srgb, var(--j-ink) 3%, var(--astrid-panel)) !important;
   border: 1px dashed color-mix(in srgb, var(--j-ink) 22%, transparent) !important;
@@ -288,7 +290,7 @@
   transform-origin: center top;
 }
 .astrid-public-site[data-journey-scene='extend']
-  .astrid-timeline-surface:has([data-timeline-scene='extend']) {
+  .astrid-timeline-surface > [data-timeline-scene='extend'] ~ * {
   [data-editor-tour='timeline'] {
     transform: scaleY(var(--j-lane-fit, 1)) translateY(-30px);
   }
@@ -310,7 +312,7 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-landing-grid:not([data-journey-refit]):has(.j-stage[data-fan]) .astrid-timeline-surface {
+  .astrid-public-site[data-stage-fan] .astrid-landing-grid:not([data-journey-refit]) .astrid-timeline-surface {
     [data-editor-tour='timeline'] {
       transition: transform 445ms var(--j-ease) 215ms;
     }
@@ -342,7 +344,7 @@
 
 /* Compact track headers work best with one complete icon for the
    picture and sound rows. Keep the labels on desktop. */
-.astrid-timeline-surface:has([data-timeline-scene]:not([data-timeline-scene='home']))
+.astrid-timeline-surface > [data-timeline-scene]:not([data-timeline-scene='home']) ~ *
   [data-action-id='music']
   .clip-action
   > * {
@@ -389,11 +391,12 @@
     [data-testid='timeline-ruler'] {
       display: none;
     }
-    [data-action-id] .clip-action > * {
-      visibility: hidden;
-    }
   }
-  .astrid-public-site[data-journey-scene='edit'] .astrid-timeline-surface:has([data-journey-timeline]) {
+  .astrid-public-site[data-journey-scene='generate']
+    .astrid-timeline-surface > [data-timeline-scene='generate'] ~ * [data-action-id] .clip-action > * {
+    visibility: hidden;
+  }
+  .astrid-public-site[data-journey-scene='edit'] .astrid-timeline-surface > [data-journey-timeline] ~ * {
     [data-testid='timeline-ruler-labels'] > div > span,
     [data-action-id|='lake'] .truncate {
       scale: clamp(0.65, var(--j-strip-fit, 1), 1) 1.3;

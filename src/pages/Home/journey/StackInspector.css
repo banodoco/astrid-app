@@ -2,7 +2,7 @@
    the fold back into Edit. Switching when the hero departs would stretch
    its controls across the tall card before the first frame of motion. */
 @media (min-width: 641px) {
-  .astrid-public-site[data-audience]:is([data-journey-scene='extend'], :has(.j-stage[data-fan]))
+  .astrid-public-site[data-audience]:is([data-journey-scene='extend'], [data-journey-scene][data-stage-fan])
     .astrid-surface.astrid-inspector-surface {
     border-radius: 2.8% / 15%;
     padding: 0;
@@ -103,7 +103,7 @@
   }
 }
 @media (min-width: 641px) and (width < 1400px) and ((width < 1100px) or (pointer: coarse)), (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (max-height: 499px) {
-  .astrid-public-site[data-audience]:is([data-journey-scene='extend'], :has(.j-stage[data-fan]))
+  .astrid-public-site[data-audience]:is([data-journey-scene='extend'], [data-journey-scene][data-stage-fan])
     .astrid-surface.astrid-inspector-surface {
     .astrid-inspector-panel-frame {
       height: 44px;

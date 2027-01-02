@@ -13,7 +13,7 @@ import {
   type Point,
 } from './StructureViewWorld';
 
-// Project the opening pose without loading Three. Orthographic projection
+// Project the opening pose without loading WebGL. Orthographic projection
 // keeps the images affine, so the two views agree even at the edges.
 const { yaw, pitch, canoe, cursor } = voyage(0);
 const cos = Math.cos(yaw);

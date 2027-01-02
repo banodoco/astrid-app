@@ -2373,7 +2373,10 @@
     box-shadow: 0 2px 6px #2112061c, 0 12px 26px #21120630;
   }
   .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
-    &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface > * { opacity: .46; }
+    &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface >
+      :where(.j-chat-frame, .astrid-pane-skeleton, .astrid-conversation-loading, .astrid-conversation-load-error) {
+      opacity: .46;
+    }
     @media (prefers-reduced-motion: no-preference) {
       & .astrid-chat-surface > * { transition: opacity 180ms ease-out; }
     }

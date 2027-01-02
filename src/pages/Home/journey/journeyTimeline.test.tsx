@@ -357,8 +357,10 @@ describe('public timeline journey', () => {
     const frame = (section: Section, step: number) => (
       <JourneyContext.Provider value={{ section, step, paused: false, reduced: false }}>
         <PublicAstridEditorProvider example={session.example}>
-          <JourneyPublisher session={session} />
-          <Capture />
+          <main className="astrid-public-site">
+            <JourneyPublisher session={session} />
+            <Capture />
+          </main>
         </PublicAstridEditorProvider>
       </JourneyContext.Provider>
     );
@@ -367,14 +369,18 @@ describe('public timeline journey', () => {
       waitFor(() =>
         expect(view.container.querySelector('output')?.textContent).toBe(`${version}/${count}/0`),
       );
+    const site = view.container.querySelector('main')!;
     await adopted(1, 3);
+    expect(site).toHaveAttribute('data-opening-strip');
     view.rerender(frame(EDIT, 6));
     await adopted(2, 6);
+    expect(site).not.toHaveAttribute('data-opening-strip');
     view.rerender(frame(GENERATE, 0));
     await adopted(3, 6);
     view.rerender(frame(GENERATE, 7));
     view.rerender(frame(1, 0));
     await adopted(4, 3);
+    expect(site).toHaveAttribute('data-opening-strip');
     // If an intermediate result arrives after a rapid reversal, the hero
     // remains intact and the next distinct snapshot must still be adopted.
     let release!: () => void;
@@ -391,11 +397,13 @@ describe('public timeline journey', () => {
       });
     view.rerender(frame(GENERATE, 7));
     await waitFor(() => expect(delayed).toHaveBeenCalled());
+    expect(site).toHaveAttribute('data-opening-strip');
     view.rerender(frame(1, 0));
     release();
     await waitFor(() => expect(view.container.querySelector('output')?.textContent).toMatch(/\/3\/0$/));
     view.rerender(frame(EDIT, 3));
     await adopted(7, 6);
+    expect(site).not.toHaveAttribute('data-opening-strip');
     expect(save).not.toHaveBeenCalled();
     expect(draft).not.toHaveBeenCalled();
     draft.mockRestore();

@@ -178,6 +178,14 @@ export const JourneyStage = memo(function JourneyStage({
   const fan =
     (outgoing?.section === EDIT && scene === EXTEND) ||
     (outgoing?.section === EXTEND && scene === EDIT);
+  // The editor and illustration are siblings. Share their brief handoff
+  // directly so a new chat message needn't restyle every inspector child.
+  useLayoutEffect(() => {
+    if (!fan) return;
+    const site = stage.current?.closest('.astrid-public-site');
+    site?.setAttribute('data-stage-fan', '');
+    return () => site?.removeAttribute('data-stage-fan');
+  }, [fan]);
   const splice =
     outgoing?.section === GENERATE && scene === EDIT
       ? 'edit'

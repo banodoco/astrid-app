@@ -26,7 +26,8 @@ function alignMarks(button: HTMLButtonElement, section: Section) {
   const observer = new ResizeObserver(align);
   observer.observe(sheet);
   observer.observe(copy);
-  align();
+  // Both observed boxes get an initial notification before paint. Reading
+  // here would also lay out the entire page during its first React commit.
   return () => {
     observer.disconnect();
     button.style.removeProperty('--marks-top');

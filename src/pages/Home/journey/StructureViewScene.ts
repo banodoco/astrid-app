@@ -1,40 +1,18 @@
-import * as THREE from 'three';
-import { JOURNEY_DOWNBEATS } from './journeyTiming';
-import { buoyAt, center, frames, height, lakeModel, voyage, width, type Face } from './StructureViewWorld';
+import { prepareStructure, type StructureImage } from './StructureViewPainter';
 
 export type SceneSize = { width: number; height: number; ratio: number };
 export type StructureScene = ReturnType<typeof renderStructure>;
 
-// Pack all the triangles for each independently moving part into one draw.
-// The transparent glass and reflected faces share planes, so render the
-// layers in illustration order instead of fighting over the depth buffer.
-function mesh(faces: Face[]) {
-  const vertices: number[] = [];
-  const colors: number[] = [];
-  const triangles: number[] = [];
-  const color = new THREE.Color();
-  for (const { points, fill, bottom } of faces) {
-    const start = vertices.length / 3;
-    points.forEach((point, i) => {
-      const paint = i > 1 && bottom ? bottom : fill;
-      color.set(paint.slice(0, 7));
-      colors.push(color.r, color.g, color.b, paint.length > 7 ? parseInt(paint.slice(7), 16) / 255 : 1);
-      vertices.push(...point);
-      if (i > 1) triangles.push(start, start + i - 1, start + i);
-    });
+async function load(url: string): Promise<StructureImage> {
+  if (typeof document === 'undefined') {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('The preview could not load');
+    return createImageBitmap(await response.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
-  geometry.setIndex(triangles);
-  const material = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    depthTest: false,
-    side: THREE.DoubleSide,
-  });
-  material.forceSinglePass = true;
-  return new THREE.Mesh(geometry, material);
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
 }
 
 export function renderStructure(
@@ -43,120 +21,90 @@ export function renderStructure(
   firstFrame: () => void,
   onFailure: () => void,
 ) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, depth: false });
-  renderer.autoClearDepth = false;
-  renderer.sortObjects = false;
-  const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-width / 2, width / 2, height / 2, -height / 2, 1, 1000);
-  // A worker has no HTMLImageElement. Flip at decode time because WebGL
-  // ignores the texture's flipY flag when uploading an ImageBitmap.
-  const loader =
-    typeof document === 'undefined'
-      ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' })
-      : new THREE.ImageLoader();
+  const context = canvas.getContext('webgl2');
+  if (!context) throw new Error('WebGL2 is unavailable for the 3D panel');
+  const gl = context as WebGL2RenderingContext;
+  const cleanup: (() => void)[] = [];
+  const images: StructureImage[] = [];
+  let render: ReturnType<typeof prepareStructure> | undefined;
   let loaded = 0;
   let playing = false;
   let disposed = false;
-
-  function toPlane(url: string, index: number) {
-    const { x, y, z, width, height } = frames[index];
-    const map = new THREE.Texture();
-    loader.load(
-      url,
-      (image) => {
-        if (disposed) {
-          if ('close' in image) image.close();
-          return;
-        }
-        // Match the SVG's xMidYMid slice without stretching a long hold.
-        const aspect = width / height / (image.width / image.height);
-        map.repeat.set(Math.min(1, aspect), Math.min(1, 1 / aspect));
-        map.offset.set((1 - map.repeat.x) / 2, (1 - map.repeat.y) / 2);
-        map.image = image;
-        map.needsUpdate = true;
-        loaded++;
-        if (playing && loaded === clips.length) renderer.setAnimationLoop(draw);
-      },
-      undefined,
-      onFailure,
-    );
-    map.colorSpace = THREE.SRGBColorSpace;
-    const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
-      new THREE.MeshBasicMaterial({ map, transparent: true, depthTest: false }),
-    );
-    plane.position.set(x + width / 2, y - height / 2, z);
-    return plane;
-  }
-  const model = lakeModel();
-  const canoe = mesh(model.canoe);
-  const paddle = mesh(model.paddle);
-  paddle.position.set(8, 14, 2);
-  canoe.add(paddle);
-  const cursor = mesh(model.cursor);
-  const buoys = JOURNEY_DOWNBEATS.map((beat) => {
-    const marker = mesh(model.buoy);
-    marker.position.set(...buoyAt(beat));
-    return marker;
-  });
-  scene.add(mesh(model.landscape), canoe, ...buoys, mesh(model.glass), ...clips.map(toPlane), cursor);
-
-  let painted = false;
-  function resize({ width, height, ratio }: SceneSize) {
-    renderer.setDrawingBufferSize(width, height, ratio);
-    if (painted) renderer.render(scene, camera);
-  }
-
-  let start = performance.now();
+  let frame = 0;
+  let start = 0;
   let elapsed = 0;
   let last = 0;
+
+  function releaseImages() {
+    for (const image of images) if (image && 'close' in image) image.close();
+    images.length = 0;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    cancelAnimationFrame(frame);
+    releaseImages();
+    for (const release of cleanup) release();
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+
+  function fail() {
+    if (disposed) return;
+    dispose();
+    onFailure();
+  }
+
   function draw(now: number) {
     if (disposed || !playing) return;
+    frame = requestAnimationFrame(draw);
     if (now - last < 1000 / 30 - 2) return;
     last = now;
-    // Loading textures is not camera travel. The first draw must match the
-    // SVG even when a worker starts slowly. Resume keeps the previous phase.
-    if (!painted) start = now;
-    elapsed = now - start;
-    const pose = voyage(elapsed);
-    camera.rotation.set(-pose.pitch, pose.yaw, 0, 'YXZ');
-    camera.position.set(0, 0, 500).applyQuaternion(camera.quaternion);
-    camera.position.y += center;
-    cursor.position.set(...pose.cursor);
-    canoe.position.set(...pose.canoe);
-    paddle.rotation.z = pose.paddle;
-    canoe.material.opacity = paddle.material.opacity = pose.opacity;
-    buoys.forEach((buoy, i) => buoy.scale.setScalar(pose.scales[i]));
-    renderer.render(scene, camera);
-    if (!painted) {
-      painted = true;
-      firstFrame();
+    // A selection can be hidden again while decoding. Defer allocation
+    // and upload until a frame is actually requested. Start the camera
+    // on the SVG pose, regardless of how long the download took.
+    const first = !render;
+    if (!render) {
+      try {
+        render = prepareStructure(gl, images, cleanup);
+      } catch {
+        return fail();
+      }
+      releaseImages();
+      start = now;
     }
+    elapsed = now - start;
+    render(elapsed);
+    if (first) firstFrame();
   }
+
+  clips.forEach((url, index) => {
+    void load(url).then((image) => {
+      if (disposed) {
+        if ('close' in image) image.close();
+        return;
+      }
+      images[index] = image;
+      loaded++;
+      if (playing && loaded === clips.length) frame = requestAnimationFrame(draw);
+    }, fail);
+  });
   return {
-    resize,
+    resize({ width, height, ratio }: SceneSize) {
+      if (disposed) return;
+      canvas.width = width * ratio;
+      canvas.height = height * ratio;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      render?.(elapsed);
+    },
     play(running: boolean) {
       if (disposed || playing === running) return;
       playing = running;
-      // The final texture starts the camera if still requested. A slow
-      // download needs no frame callbacks while the SVG is on screen.
       if (loaded !== clips.length) return;
       start = performance.now() - elapsed;
-      renderer.setAnimationLoop(running ? draw : null);
+      if (running) frame = requestAnimationFrame(draw);
+      else cancelAnimationFrame(frame);
     },
-    dispose() {
-      disposed = true;
-      renderer.setAnimationLoop(null);
-      scene.traverse((object) => {
-        if (object instanceof THREE.Mesh) {
-          object.geometry.dispose();
-          object.material.map?.image?.close?.();
-          object.material.map?.dispose();
-          object.material.dispose();
-        }
-      });
-      renderer.dispose();
-      renderer.forceContextLoss();
-    },
+    dispose,
   };
 }

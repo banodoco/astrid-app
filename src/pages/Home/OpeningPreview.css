@@ -1,0 +1,57 @@
+/* Only claim the monitor once the clip is available. The editor keeps its
+   own readiness markers, retry affordance and three reserved layout boxes. */
+.astrid-editor-stage .astrid-player-surface {
+  &:has(> [data-opening-preview]) > :is(.astrid-pane-skeleton, [data-astrid-mink-circle]) {
+    visibility: hidden !important;
+  }
+  & > [data-opening-preview] {
+    position: absolute;
+    inset: 8px;
+    z-index: 24;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    overflow: hidden;
+    visibility: visible;
+    pointer-events: auto;
+    background: var(--astrid-preview-poster) center / cover no-repeat;
+
+    & video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    & button {
+      position: absolute;
+      bottom: min(9%, 18px);
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 48px;
+      background: #201911b8;
+      color: #fffaf0;
+      border: 0;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+    & svg { width: 19px; height: 19px; fill: currentColor; }
+    & input {
+      position: absolute;
+      bottom: -1px;
+      width: 78%;
+      height: 26px;
+      appearance: none;
+      background: transparent;
+      &::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: #20191155; }
+      &::-moz-range-track { height: 3px; border-radius: 2px; background: #20191155; }
+      &::-webkit-slider-thumb {
+        appearance: none;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-top: -3.5px;
+        background: #e76d2a;
+      }
+      &::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; border: 0; background: #e76d2a; }
+      cursor: pointer;
+    }
+    & :is(button,input):focus-visible { outline: 2px solid white; outline-offset: -2px; }
+    @media (max-width: 640px) { inset: 5px; }
+  }
+}

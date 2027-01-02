@@ -4,6 +4,9 @@ import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } 
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
 import { isEditorImportFailure, loadEditorPayload } from './publicEditorDelivery';
 import { useOpeningFilm } from './useOpeningFilm';
+import { OpeningPreview, handOffOpening, type OpeningSession } from './OpeningPreview';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview';
+import { LIGHT_STUDY_METADATA } from './content/light-study-v1/metadata';
 import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import './PublicAstridHero.css';
 import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
@@ -64,7 +67,7 @@ async function loadPublicAstridMountedEditor(attempt: number, requestFilm: Retur
   } = await loadEditorPayload(loadSplitEditor, attempt);
   let openingVideo: PublicAstridMountedEditorProps['openingVideo'];
   const initialTimelineData = await preparePublicAstridEditor?.(example, source => {
-    openingVideo = requestFilm(source);
+    openingVideo = requestFilm(source, 'editor');
   });
   return {
     default: (props: Omit<PublicAstridMountedEditorProps, 'example' | 'initialTimelineData' | 'openingVideo' | 'inspectorPanel' | 'conversationPanel'>) => (
@@ -190,6 +193,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const [editorLoadStatus, setEditorLoadStatus] = useState<'initial' | 'loading' | 'failed' | 'ready'>('initial');
   const [editorReloadFollowup, setEditorReloadFollowup] = useState(false);
   const requestFilm = useOpeningFilm(visualActive && state.audience === 'app', editorAttempt);
+  const workingPreview = useRef<PreviewHandle>(null);
+  const openingSession = useRef<OpeningSession>({}).current;
   const [LazyPublicAstridMountedEditor, setLazyPublicAstridMountedEditor] = useState(
     () => lazy(() => loadPublicAstridMountedEditor(0, requestFilm)),
   );
@@ -646,8 +651,18 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       setDelayedFilm(false);
       return;
     }
-    const timer = window.setTimeout(() => setDelayedFilm(true), 450);
-    return () => window.clearTimeout(timer);
+    // Give the visitor a painted frame to navigate away. A slow layout
+    // can otherwise consume the entire grace period before the first paint.
+    let timer: number | undefined;
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        timer = window.setTimeout(() => setDelayedFilm(true), 450);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [waitingForFilm]);
 
   // Before callouts mount, size the preview for readiness. Once revealed, their stage pass owns it.
@@ -742,9 +757,38 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => document.removeEventListener('click', onDocumentClick);
   }, [visualActive]);
 
+  const showOpening = waitingForFilm && delayedFilm && !editorRevealed && editorAttempt === 0
+    && ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.id === LIGHT_STUDY_METADATA.id;
   const filmLoader = useMemo(() => waitingForFilm && delayedFilm && (
-    <MinkCircle reducedMotion={prefersReducedMotion} size={44} />
-  ), [waitingForFilm, delayedFilm, prefersReducedMotion]);
+    <>
+      <MinkCircle reducedMotion={prefersReducedMotion} size={44} />
+      {showOpening && <OpeningPreview request={requestFilm} session={openingSession} />}
+    </>
+  ), [waitingForFilm, delayedFilm, prefersReducedMotion, showOpening, requestFilm, openingSession]);
+  useLayoutEffect(() => {
+    if (readiness.phase === 'error') {
+      handOffOpening(openingSession, null, false);
+      openingSession.focus = undefined;
+      return;
+    }
+    if (!editorRevealed) {
+      if (!showOpening) {
+        openingSession.playing = false;
+        openingSession.focus = undefined;
+        openingSession.video?.pause();
+      }
+      return;
+    }
+    const focus = openingSession.focus;
+    const active = visualActive && appView && atHero;
+    handOffOpening(openingSession, workingPreview.current, active);
+    if (active && focus && document.activeElement === document.body) {
+      editorStageRef.current?.querySelector<HTMLButtonElement>(
+        '.astrid-preview-transport button:is([aria-label="Play"],[aria-label="Pause"])'
+      )?.focus({ preventScroll: true });
+    }
+    openingSession.focus = undefined;
+  }, [readiness.phase, editorRevealed, showOpening, openingSession, visualActive, appView, atHero]);
   const openingFrame = atHero ? <PublicAstridEditorFrame appView={appView} filmLoader={filmLoader} /> : null;
   const switchAudience = useCallback((audience: ExperienceState['audience']) => updateState({ audience }), [updateState]);
   const returnToApp = useCallback(() => {
@@ -886,6 +930,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                     compactInspector={environment.phone}
                     timelineRowHeight={timelineRowHeight}
                     filmLoader={filmLoader}
+                    workingPreview={workingPreview}
                     attempt={editorAttempt}
                     active={visualActive}
                     playerRef={playerRef}

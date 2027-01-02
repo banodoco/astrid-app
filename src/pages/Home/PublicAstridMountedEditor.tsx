@@ -1,4 +1,4 @@
-import { Component, lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback, type RefObject } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { PropertiesPanelBody } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanelBody.tsx';
 import { useOptionalPreviewMediaFailure, type PreviewVideoRequest } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
@@ -54,6 +54,7 @@ export interface PublicAstridMountedEditorProps {
   audience: 'app' | 'agent';
   timelineRowHeight?: number;
   filmLoader?: ReactNode;
+  workingPreview?: RefObject<PreviewHandle>;
   attempt: number;
   active?: boolean;
   playerRef: RefCallback<HTMLElement>;
@@ -153,6 +154,7 @@ function EditorSurfaces({
   audience,
   timelineRowHeight = 52,
   filmLoader,
+  workingPreview,
   attempt,
   active = true,
   playerRef,
@@ -206,7 +208,8 @@ function EditorSurfaces({
   // One player for the public surface: the mount point owns its handles and hands the
   // same refs to the preview and to the activity policy, which used to share them
   // through the editor store.
-  const previewRef = useRef<PreviewHandle>(null);
+  const localPreview = useRef<PreviewHandle>(null);
+  const previewRef = workingPreview ?? localPreview;
   const playerContainerRef = useRef<HTMLDivElement>(null);
 
   return (

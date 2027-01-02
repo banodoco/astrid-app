@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { PreviewVideoRequest } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
+import { VISION_PATH } from './publicAstridLinks';
 import { conservePublicData } from './publicAstridNetwork';
 
 // Native video and the WebCodecs reader can both issue Range requests. An
@@ -35,6 +36,7 @@ function requestFilm(source: string) {
 
 export function useOpeningFilm(eligible: boolean, attempt: number) {
   const visible = useRef(false);
+  const editorHasSource = useRef(false);
   const request = useRef<ReturnType<typeof requestFilm>>();
   useLayoutEffect(() => {
     visible.current = eligible;
@@ -45,10 +47,18 @@ export function useOpeningFilm(eligible: boolean, attempt: number) {
   useLayoutEffect(() => () => {
     request.current?.dispose();
     request.current = undefined;
+    editorHasSource.current = false;
   }, [attempt]);
-  return useCallback((source: string): PreviewVideoRequest | undefined => {
-    if (!visible.current || document.hidden || location.hash || !navigator.onLine || conservePublicData()
+  return useCallback((source: string, owner?: 'editor'): PreviewVideoRequest | undefined => {
+    if (request.current) return request.current.source === source ? request.current : undefined;
+    // If the editor resolved on Agent or on a hidden page, it already
+    // chose its ordinary URL. Don't fetch a second blob when Home returns.
+    if (editorHasSource.current) return;
+    if (owner === 'editor') editorHasSource.current = true;
+    // The address changes before a slow Vision chunk replaces Home.
+    if (!visible.current || document.hidden || location.pathname === VISION_PATH || location.hash
+      || !navigator.onLine || conservePublicData()
       || typeof URL.createObjectURL !== 'function') return;
-    return request.current ??= requestFilm(source);
+    return request.current = requestFilm(source);
   }, []);
 }

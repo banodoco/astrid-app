@@ -23,7 +23,7 @@
     &:not([data-revealed='true'], [data-editor-load-state='failed'], [data-editor-load-state='loading']) {
       .astrid-editor-tilt { opacity: 1; pointer-events: none; }
       .astrid-surface { pointer-events: none; }
-      .astrid-surface > :not(.astrid-pane-skeleton, [data-astrid-mink-circle]),
+      .astrid-surface > :not(.astrid-pane-skeleton, [data-astrid-mink-circle], [data-opening-preview]),
       .astrid-preview-transport-outlet { visibility: hidden; }
       .astrid-player-surface > [data-astrid-mink-circle] {
         inset: 50% auto auto 50%;

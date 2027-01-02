@@ -36,12 +36,23 @@ describe('opening film transfer', () => {
     expect(create).toHaveBeenCalledOnce();
     view.rerender({active: false, attempt: 0});
     expect(revoke).not.toHaveBeenCalled();
+    expect(view.result.current(film)).toBe(opening);
+    expect(view.result.current('/other.mp4')).toBeUndefined();
+    expect(fetch).toHaveBeenCalledOnce();
     view.rerender({active: true, attempt: 0});
     expect(view.result.current(film)).toBe(opening);
     view.rerender({active: true, attempt: 1});
     expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:opening');
     expect(view.result.current(film)).not.toBe(opening);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a late opening to the editor once it chose its ordinary URL on Agent', () => {
+    const view = renderHook(active => useOpeningFilm(active, 0), {initialProps: false});
+    expect(view.result.current(film, 'editor')).toBeUndefined();
+    view.rerender(true);
+    expect(view.result.current(film)).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('guards late editor imports when the tab, page or App view is no longer active', () => {
@@ -60,6 +71,8 @@ describe('opening film transfer', () => {
 
   it('leaves deep links, offline and data-saving connections to normal player loading', () => {
     const {result} = renderHook(() => useOpeningFilm(true, 0));
+    history.replaceState(null, '', '/vision');
+    expect(result.current(film)).toBeUndefined();
     history.replaceState(null, '', '/home#generate');
     expect(result.current(film)).toBeUndefined();
     history.replaceState(null, '', '/home');

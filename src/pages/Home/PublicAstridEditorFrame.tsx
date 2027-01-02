@@ -20,13 +20,13 @@ interface EditorFrameProps {
 export function PublicAstridEditorFrame({ appView, playerRef, preview, filmLoader, children }: EditorFrameProps) {
   const opening = !preview;
   return (
-    <div className="astrid-editor-tilt" aria-hidden={opening || undefined}>
+    <div className="astrid-editor-tilt" aria-hidden={(opening && !filmLoader) || undefined}>
       <div className="astrid-editor-surfaces" data-astrid-editor-root={!opening || undefined}>
         <section
           className="astrid-surface astrid-player-surface"
           ref={playerRef}
           aria-label="Composition preview"
-          aria-hidden={opening || !appView}
+          aria-hidden={(opening && !filmLoader) || !appView}
           data-astrid-player-state={appView ? 'active' : 'background'}
         >
           {preview ?? <div />}

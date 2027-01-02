@@ -10,6 +10,7 @@ const shell = 'assets/publicBootstrap-aBCd321_.js';
 const css = 'assets/publicBootstrap-h7JCOkdq.css';
 const shared = 'assets/vendor-react-jIQ2ptk6.js';
 const workspace = 'assets/workspace-NFpMvhQP.js';
+const decoder = 'assets/preview-decoder-d3c0d3d4d3c0d3d4.js';
 const editor = 'assets/preview-editor-4e9b82ba919817a3.js';
 
 describe('public asset compression', () => {
@@ -22,7 +23,7 @@ describe('public asset compression', () => {
 
   it('encodes the final public files including CSS and packed editor but skips unrelated dynamic chunks', async () => {
     const source = 'const sample = "abc";\n'.repeat(300) + '//# sourceMappingURL=sample.map';
-    const files = [shell, css, shared, workspace, editor];
+    const files = [shell, css, shared, workspace, editor, decoder];
     await Promise.all(files.map(file => writeFile(path.join(dir, file), source)));
     const bundle = {
       [shell]: { type: 'chunk', name: 'publicBootstrap', fileName: shell, imports: [shared],
@@ -30,11 +31,12 @@ describe('public asset compression', () => {
       [shared]: { type: 'chunk', name: 'vendor-react', fileName: shared, imports: [] },
       [workspace]: { type: 'chunk', name: 'workspace', fileName: workspace, imports: [] },
       [css]: { type: 'asset', fileName: css },
+      [decoder]: { type: 'asset', fileName: decoder },
       [editor]: { type: 'asset', fileName: editor },
     };
     const write = createPublicCompressionPlugin().writeBundle as (options: { dir: string }, items: unknown) => Promise<void>;
     await write({ dir }, bundle);
-    for (const file of [shell, css, shared, editor]) {
+    for (const file of [shell, css, shared, editor, decoder]) {
       const encoded = await readFile(path.join(dir, file + '.br'));
       expect(brotliDecompressSync(encoded).toString()).toBe(source);
     }

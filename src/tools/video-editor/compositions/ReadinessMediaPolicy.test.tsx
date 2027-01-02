@@ -3,7 +3,7 @@ import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ReadinessImage} from '@astrid/packs/rendering/shared/readiness-image';
 import {ReadinessVideo} from './ReadinessVideo.tsx';
-import {PublicPreviewMediaFailureProvider} from './PreviewMediaFailureContext.tsx';
+import {PreviewDecoderLoadError, PublicPreviewMediaFailureProvider} from './PreviewMediaFailureContext.tsx';
 
 const state = vi.hoisted(() => ({environment: {isRendering: false, isClientSideRendering: false}, timelineFrame: 0, imageProps: {} as any,
   videoProps: {} as any, unmounted: vi.fn(), throwVideo: false, unblock: vi.fn()}));
@@ -55,6 +55,24 @@ describe('owned media preview and export policy', () => {
     await act(async () => { await ready; });
     expect(onError).toHaveBeenCalledOnce();
     expect(state.unblock).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', {name: 'Retry video'}));
+    expect(state.videoProps.src).toBe('/movie.mp4');
+  });
+
+  it('reuses an intact opening after a script error but discards it after a media error', async () => {
+    const onError = vi.fn();
+    const opening = {source: '/movie.mp4', ready: Promise.resolve('blob:opening')};
+    render(
+      <PublicPreviewMediaFailureProvider enabled openingVideo={opening}>
+        <ReadinessVideo clipId="video" src="/movie.mp4" onError={onError} />
+      </PublicPreviewMediaFailureProvider>,
+    );
+    await act(async () => { await opening.ready; });
+    expect(state.videoProps.src).toBe('blob:opening');
+    act(() => state.videoProps.onError(new PreviewDecoderLoadError(new Error('missing script'))));
+    fireEvent.click(screen.getByRole('button', {name: 'Retry video'}));
+    expect(state.videoProps.src).toBe('blob:opening');
+    act(() => state.videoProps.onError(new Error('bad media')));
     fireEvent.click(screen.getByRole('button', {name: 'Retry video'}));
     expect(state.videoProps.src).toBe('/movie.mp4');
   });

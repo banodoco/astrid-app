@@ -7,6 +7,14 @@ export type PreviewMediaFailure = Readonly<{
   identity: string;
 }>;
 
+/** No attempt was made to decode the media itself. */
+export class PreviewDecoderLoadError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'Video decoder failed to load');
+    this.name = 'PreviewDecoderLoadError';
+  }
+}
+
 /** The owner retains the decoded URL for the player lifetime. A failed
  * transfer resolves to null and a retry uses the original source. */
 export type PreviewVideoRequest = Readonly<{

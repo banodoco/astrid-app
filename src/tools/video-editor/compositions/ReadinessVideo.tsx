@@ -1,9 +1,9 @@
-import {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type FC, type ReactNode} from 'react';
+import {forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type FC, type MutableRefObject, type ReactNode} from 'react';
 import {Internals, useBufferState, useRemotionEnvironment} from 'remotion';
 import {type MediaErrorAction} from '@remotion/media';
 import {ManagedOffthreadVideo, ManagedVideo as Video} from '@astrid/packs/rendering/shared/managed-media';
 import {MediaErrorBoundary} from './MediaErrorBoundary.tsx';
-import {useOptionalPreviewMediaFailure} from './PreviewMediaFailureContext.tsx';
+import {PreviewDecoderLoadError, useOptionalPreviewMediaFailure, type PreviewVideoRequest} from './PreviewMediaFailureContext.tsx';
 
 type VideoProps = ComponentProps<typeof Video> & {
   clipId: string;
@@ -15,8 +15,10 @@ type VideoProps = ComponentProps<typeof Video> & {
 // Only preview substitutes a recoverable failure; renderer failures stay strict.
 export const ReadinessVideo: FC<VideoProps> = ({clipId, resetKey, ...props}) => {
   const environment = useRemotionEnvironment();
+  // Survive the inner decoder's retry key without retaining another shot's data.
+  const retryOpening = useRef<PreviewVideoRequest>();
   if (environment.isRendering || environment.isClientSideRendering) return <Video {...props} />;
-  return <PreviewVideo key={`${clipId}:${resetKey ?? ''}:${props.src}:${props.trimBefore}:${props.trimAfter}:${props.playbackRate}`} clipId={clipId} {...props} />;
+  return <PreviewVideo retryOpening={retryOpening} key={`${clipId}:${resetKey ?? ''}:${props.src}:${props.trimBefore}:${props.trimAfter}:${props.playbackRate}`} clipId={clipId} {...props} />;
 };
 
 // Buffer just this shot. The player, transport and editor stay mounted even
@@ -64,7 +66,7 @@ function hasPicture(frame: CanvasImageSource) {
   return !(frame instanceof HTMLVideoElement) || (!frame.seeking && frame.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
 }
 
-const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnError, onVideoFrame, fallbackOffthreadVideoProps, ...props}) => {
+const PreviewVideo: FC<VideoProps & {retryOpening: MutableRefObject<PreviewVideoRequest | undefined>}> = ({retryOpening, clipId, fallback, onError: consumerOnError, onVideoFrame, fallbackOffthreadVideoProps, ...props}) => {
   const policy = useOptionalPreviewMediaFailure();
   const [preparedUrl, setPreparedUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -88,17 +90,19 @@ const PreviewVideo: FC<VideoProps> = ({clipId, fallback, onError: consumerOnErro
     <button type="button" onClick={() => {setFailed(false); setAttempt(value => value + 1);}}>Retry video</button>
   </div>;
   const failure = fallback ?? defaultFailure;
+  // Retry a failed transfer or decode from the canonical URL. If only the
+  // decoder script failed, the host's verified blob is still untouched.
+  const opening = policy?.enabled && policy.openingVideo?.source === props.src
+    && (retryOpening.current === policy.openingVideo || (!attempt && policy.retryTokenFor(clipId, props.src) === 0))
+    ? policy.openingVideo : undefined;
   // Returning undefined keeps Remotion's default error action, as before.
   const handleFailure = (error: unknown): MediaErrorAction | undefined => {
+    retryOpening.current = error instanceof PreviewDecoderLoadError ? opening : undefined;
     setFailed(true);
     consumerOnError?.(error as never);
     return undefined;
   };
   if (failed) return failure;
-  // Keep the canonical source in the timeline, readiness evidence and error
-  // policy. Only the decoder consumes the host-owned URL on the first try.
-  const opening = !attempt && policy?.enabled && policy.openingVideo?.source === props.src
-    && policy.retryTokenFor(clipId, props.src) === 0 ? policy.openingVideo : undefined;
   if (opening && !preparedUrl) {
     return <PendingVideo ready={opening.ready} onReady={setPreparedUrl} onError={handleFailure} />;
   }

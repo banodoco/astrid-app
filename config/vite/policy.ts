@@ -23,8 +23,19 @@ export function manualVendorChunk(id: string): string | undefined {
     return 'vendor-extension-settings';
   }
 
+  // These generated catalogs expose the same descriptor API. Keep the
+  // implementations separate even when Rollup wraps them in namespace exports.
+  if (id.endsWith('/packs/rendering/elements/catalog.ts')) return 'editor-catalog';
+  if (id.endsWith('/packs/rendering/elements/public-catalog.ts')) return 'public-catalog';
+
   if (!id.includes("node_modules")) {
     return undefined;
+  }
+
+  // The decoder consumes the sinks and their input dependencies. Targeting
+  // the entire package would also bring export-only muxers into playback.
+  if (id.includes('/node_modules/mediabunny/') && id.endsWith('/media-sink.js')) {
+    return 'vendor-media-input';
   }
 
   // The public pages preload React. A substring match on /react/ also

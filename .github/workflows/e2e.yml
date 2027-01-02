@@ -1,6 +1,10 @@
 # The three Playwright lanes (the third lane is three jobs, one per npm script) that used to run nowhere (config/testing/skipRegistry.mjs LANES:
 # playwright-default, playwright-timeline, playwright-extension-a11y-visual-cross-browser).
 # Every config attaches config/testing/playwrightSkipGuard.ts, so an undeclared skip fails the job.
+# Each job runs its config's own reporters (github in CI) plus the built-in json reporter, written to a file inside
+# the directory that job already uploads. The json report carries, per test: file, title, project, status/disposition,
+# retry attempt number and the first failure, so evidence can be compared by exact test ID instead of log prose.
+# `--reporter` replaces the configured list, so the config's reporters are repeated in their existing order.
 name: E2E
 
 on:
@@ -37,10 +41,13 @@ jobs:
       - run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg
-      - run: npx playwright test --config playwright.config.ts
+      - name: Run the default lane
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/playwright-default.json
+        run: npx playwright test --config playwright.config.ts --reporter=github,json,./config/testing/playwrightSkipGuard.ts
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: playwright-default-results, path: test-results, if-no-files-found: ignore }
+        with: { name: playwright-default-results, path: test-results, if-no-files-found: warn, retention-days: 90 }
 
       - name: Save npm cache on main or int branches (C-08)
         if: ${{ always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/int/') || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '/main'))) && steps.c08-app-e2e-6.outputs.cache-hit != 'true' }}
@@ -65,10 +72,13 @@ jobs:
           node-version: "20.19.0"
       - run: npm ci --legacy-peer-deps
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e:timeline
+      - name: Run the timeline lane
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/playwright-timeline.json
+        run: npm run test:e2e:timeline -- --reporter=github,json,./config/testing/playwrightSkipGuard.ts
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: playwright-timeline-results, path: test-results, if-no-files-found: ignore }
+        with: { name: playwright-timeline-results, path: test-results, if-no-files-found: warn, retention-days: 90 }
 
   # The timeline lane's second project: H.264 cases that need installed Google Chrome.
       - name: Save npm cache on main or int branches (C-08)
@@ -107,10 +117,13 @@ jobs:
           printf '#!/bin/sh\nexec /opt/magick.AppImage --appimage-extract-and-run "$@"\n' | sudo tee /usr/local/bin/magick > /dev/null
           sudo chmod +x /usr/local/bin/magick
           magick -version
-      - run: npm run test:e2e:chrome-export
+      - name: Run the Chrome-export lane
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/playwright-timeline-chrome-export.json
+        run: npm run test:e2e:chrome-export -- --reporter=github,json,./config/testing/playwrightSkipGuard.ts
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: playwright-timeline-chrome-export-results, path: test-results, if-no-files-found: ignore }
+        with: { name: playwright-timeline-chrome-export-results, path: test-results, if-no-files-found: warn, retention-days: 90 }
 
       - name: Save npm cache on main or int branches (C-08)
         if: ${{ always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/int/') || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '/main'))) && steps.c08-app-e2e-4.outputs.cache-hit != 'true' }}
@@ -135,10 +148,13 @@ jobs:
           node-version: "20.19.0"
       - run: npm ci --legacy-peer-deps
       - run: npx playwright install --with-deps chromium firefox webkit
-      - run: npm run test:e2e:extension-accessibility
+      - name: Run the extension accessibility lane
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: artifacts/playwright-extension-accessibility.json
+        run: npm run test:e2e:extension-accessibility -- --reporter=github,json,./config/testing/playwrightSkipGuard.ts
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: extension-accessibility-results, path: artifacts, if-no-files-found: ignore }
+        with: { name: extension-accessibility-results, path: artifacts, if-no-files-found: warn, retention-days: 90 }
 
       - name: Save npm cache on main or int branches (C-08)
         if: ${{ always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/int/') || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '/main'))) && steps.c08-app-e2e-3.outputs.cache-hit != 'true' }}
@@ -163,10 +179,13 @@ jobs:
           node-version: "20.19.0"
       - run: npm ci --legacy-peer-deps
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e:extension-visual
+      - name: Run the extension visual lane
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: artifacts/playwright-extension-visual.json
+        run: npm run test:e2e:extension-visual -- --reporter=github,json,./config/testing/playwrightSkipGuard.ts
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: extension-visual-results, path: artifacts, if-no-files-found: ignore }
+        with: { name: extension-visual-results, path: artifacts, if-no-files-found: warn, retention-days: 90 }
 
       - name: Save npm cache on main or int branches (C-08)
         if: ${{ always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/int/') || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '/main'))) && steps.c08-app-e2e-2.outputs.cache-hit != 'true' }}
@@ -191,10 +210,13 @@ jobs:
           node-version: "20.19.0"
       - run: npm ci --legacy-peer-deps
       - run: npx playwright install --with-deps chrome chromium firefox webkit
-      - run: npm run test:e2e:extension-cross-browser
+      - name: Run the extension cross-browser lane
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: artifacts/playwright-extension-cross-browser.json
+        run: npm run test:e2e:extension-cross-browser -- --reporter=github,json,./config/testing/playwrightSkipGuard.ts
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: extension-cross-browser-results, path: artifacts, if-no-files-found: ignore }
+        with: { name: extension-cross-browser-results, path: artifacts, if-no-files-found: warn, retention-days: 90 }
       - name: Save npm cache on main or int branches (C-08)
         if: ${{ always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/int/') || (startsWith(github.ref, 'refs/heads/release/') && endsWith(github.ref, '/main'))) && steps.c08-app-e2e-1.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4

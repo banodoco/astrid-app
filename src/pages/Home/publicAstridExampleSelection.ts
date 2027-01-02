@@ -17,6 +17,6 @@ export function formatPublicAstridExampleClipCount(clipCount: number): string {
 
 /** Called with the lazy editor import so full timeline/media/script data never enters the landing shell. */
 export async function loadActivePublicAstridExample(): Promise<PublicAstridExampleBundle> {
-  const { LIGHT_STUDY_PUBLIC_EXAMPLE } = await import('./content/light-study-v1/public-example.ts');
-  return LIGHT_STUDY_PUBLIC_EXAMPLE;
+  const { example } = await import('./content/light-study-v1/public-example.ts');
+  return example;
 }

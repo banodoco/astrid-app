@@ -6,11 +6,11 @@ import {
   useTimelineDataSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
-import { SCALE_SECONDS } from '@/tools/video-editor/lib/coordinate-utils.ts';
-import { MAX_TIMELINE_SCALE_WIDTH } from '@/tools/video-editor/lib/timeline-scale.ts';
-import { useJourney } from './JourneyContext.ts';
+import { EDIT, GENERATE, useJourney } from './JourneyContext.ts';
+import { sceneFor } from './journeyMotion.ts';
 import type { createJourneySession } from './journeyTimeline.ts';
-import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming.ts';
+import { JOURNEY_DOWNBEATS, waveformPath } from './journeyTiming.ts';
+import { scoreScale, useOpeningTrack } from './useOpeningTrack';
 import './journeyTimeline.css';
 
 // Precomputed from the registered track. Rendering the bars as one strip
@@ -36,7 +36,11 @@ function waveformStrips() {
 type Session = ReturnType<typeof createJourneySession>;
 
 export function JourneyPublisher({ session }: { session: Session }) {
-  const { section, step, reduced } = useJourney();
+  const { section, step, reduced, settled, playing } = useJourney();
+  // The Reusable workstreams card opens on Beat-sync. Hold the uncut
+  // picture while the editor moves in so the cursor finds three real
+  // edges to move when they appear, just as on a continuous scroll.
+  const timelineStep = section === EDIT && step === 3 && playing && !reduced && !settled ? 2 : step;
   const client = useQueryClient();
   const version = useTimelineDataSelector((data) => data.data?.configVersion);
   const loaded = version !== undefined;
@@ -47,13 +51,27 @@ export function JourneyPublisher({ session }: { session: Session }) {
   const marker = useRef<HTMLSpanElement>(null);
   const device = useTimelineDataSelector((data) => data.deviceClass);
   const refit = useRef<() => void>();
-  const inJourney = section > 1;
+  // The route can change before the provider adopts the new clip list.
+  // Keep the opening treatment tied to that list without a page-wide
+  // :has() selector targeting every button, span and div in the editor.
+  const opening = useTimelineDataSelector((state) =>
+    state.data?.config.clips.some((clip) => clip.id.startsWith('light-study-')),
+  );
+  useLayoutEffect(() => {
+    if (!opening) return;
+    const site = marker.current?.closest('.astrid-public-site');
+    site?.setAttribute('data-opening-strip', '');
+    return () => site?.removeAttribute('data-opening-strip');
+  }, [opening]);
+  const rolling = useOpeningTrack(marker, section, version, reduced);
+  const leavingScore = section === 1 && rolling;
+  const inJourney = leavingScore || (section > 1 && !rolling);
 
   useEffect(() => {
     // Let the first read finish so TanStack can cancel superseded refetches.
-    if (!loaded || !session.publish(section, step)) return;
+    if (!loaded || rolling || !session.publish(section, timelineStep)) return;
     void client.invalidateQueries({ queryKey: timelineQueryKey(session.example.timelineId) });
-  }, [loaded, session, section, step, client]);
+  }, [loaded, rolling, session, section, timelineStep, client]);
 
   // The gutter can change after the scroller has finished resizing.
   useLayoutEffect(() => {
@@ -74,10 +92,7 @@ export function JourneyPublisher({ session }: { session: Session }) {
     const fit = (beforePaint = false) => {
       if (!scroller.clientWidth) return;
       const gutter = parseFloat(getComputedStyle(scroller).getPropertyValue('--label-width')) || 0;
-      // A phone can briefly have the desktop gutter. Allow this read-only
-      // view to zoom out further than the toolbar until the labels catch up.
-      const target = Math.floor(((scroller.clientWidth - gutter) * SCALE_SECONDS) / SCORE_SECONDS);
-      const width = Math.min(MAX_TIMELINE_SCALE_WIDTH, Math.max(1, target));
+      const width = scoreScale(scroller.clientWidth - gutter);
       const { scaleWidth, setScaleWidth } = zoom.current;
       // Fit both directions before paint. Otherwise the final cut can be
       // clipped on a phone or stranded halfway across the desktop row.
@@ -118,6 +133,13 @@ export function JourneyPublisher({ session }: { session: Session }) {
     };
   }, [loaded, inJourney]);
   return (
-    <span ref={marker} hidden data-journey-timeline={section} data-version={version} data-reduced={reduced} />
+    <span
+      ref={marker}
+      hidden
+      data-journey-timeline={section}
+      data-timeline-scene={sceneFor(leavingScore ? GENERATE : section)}
+      data-version={version}
+      data-reduced={reduced}
+    />
   );
 }

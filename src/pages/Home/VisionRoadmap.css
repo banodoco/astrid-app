@@ -143,6 +143,11 @@
 }
 .astrid-roadmap-origin { left: var(--track-gutter); width: calc((100% - 2 * var(--track-gutter)) / 10); transform: translateX(-50%); }
 .astrid-roadmap-milestone { left: 100%; width: 100%; transform: translateX(-50%); cursor: pointer; }
+/* The first interval has its own caption. Centre the starting point
+   over the leading gutter to keep the two labels from colliding. */
+.astrid-roadmap-origin :is(.astrid-roadmap-sigil, .astrid-roadmap-focus) {
+  translate: calc(-.5 * var(--track-gutter)) 0;
+}
 .astrid-roadmap-from { display: none; }
 /* The version sits on its checkpoint. The icon, label and their hit area
    describe the entire interval leading up to that checkpoint. */
@@ -180,7 +185,7 @@
 .astrid-roadmap-milestone[aria-expanded="true"] .astrid-roadmap-sigil {
   color: var(--astrid-accent);
 }
-@media (min-width: 761px) and (hover: hover) {
+@media ((width > 760px) or ((pointer: coarse) and (width >= 720px) and (height >= 600px))) and (hover: hover) {
   .astrid-roadmap-milestone:hover .astrid-roadmap-sigil { color: var(--astrid-accent); transform: translateY(-2px); }
 }
 .astrid-roadmap-more {
@@ -274,7 +279,7 @@
   font: 400 11px/1.3 Inter, system-ui, sans-serif;
 }
 .astrid-roadmap-release-count, .astrid-roadmap-target-word { display: none; }
-@media (min-width: 761px) {
+@media ((width > 760px) or ((pointer: coarse) and (width >= 720px) and (height >= 600px))) {
   /* Counts describe work between versions. The target stays inside the
      destination button so a press anywhere on its label opens that version. */
   .astrid-roadmap-interval { --target-position: 50%; }
@@ -374,10 +379,10 @@
   border-radius: 1px;
   border: 2px solid var(--astrid-accent);
 }
-.astrid-roadmap-mark[data-state="Final"] { background: var(--roadmap-done-ink); border-color: var(--roadmap-done-ink); }
+.astrid-roadmap-mark:is([data-state="Final"], [data-state="Released"]) { background: var(--roadmap-done-ink); border-color: var(--roadmap-done-ink); }
 .astrid-roadmap-mark[data-state="Draft"] { border-color: var(--roadmap-future-ink); }
-.astrid-roadmap-release[data-state="Final"] small,
-.astrid-roadmap-release-open[data-state="Final"]:not([aria-expanded="true"]) .astrid-roadmap-release-copy {
+.astrid-roadmap-release:is([data-state="Final"], [data-state="Released"]) small,
+.astrid-roadmap-release-open:is([data-state="Final"], [data-state="Released"]):not([aria-expanded="true"]) .astrid-roadmap-release-copy {
   color: var(--roadmap-done-ink);
 }
 .astrid-roadmap-group[data-progress="future"]:not([aria-expanded="true"]) > span {
@@ -399,7 +404,7 @@
   outline-offset: -2px;
   border-radius: 4px;
 }
-@media (min-width: 761px) {
+@media ((width > 760px) or ((pointer: coarse) and (width >= 720px) and (height >= 600px))) {
   /* Keep the caption in view when tabbing backwards on a scrolled tablet. */
   .astrid-roadmap-milestone { scroll-margin-inline-start: 56px; }
   .astrid-vision-roadmap .astrid-roadmap-milestone:focus-visible { outline: none; }
@@ -534,7 +539,7 @@
 .astrid-roadmap-projects .astrid-roadmap-target-note { font-size: 11px; color: var(--astrid-muted); margin: 0 0 8px; }
 .astrid-roadmap-projects[data-targeted] a { color: var(--astrid-muted); }
 
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-roadmap {
     --roadmap-inset: 16px;
     scroll-margin-top: 88px;
@@ -715,7 +720,7 @@
     animation: astrid-roadmap-active-pose var(--sigil-duration) steps(1, end) infinite;
   }
 }
-@media (min-width: 761px) and (hover: hover) and (prefers-reduced-motion: no-preference) {
+@media ((width > 760px) or ((pointer: coarse) and (width >= 720px) and (height >= 600px))) and (hover: hover) and (prefers-reduced-motion: no-preference) {
   .astrid-roadmap-milestone:hover .astrid-roadmap-sigil-rest {
     animation: astrid-roadmap-rest-pose var(--sigil-duration) steps(1, end) infinite;
   }

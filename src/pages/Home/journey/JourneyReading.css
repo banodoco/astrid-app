@@ -1,5 +1,5 @@
 /* Give the same words room to wrap when type outgrows the sticky frame. */
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .j-home-link {
     font-size: 1rem;
     line-height: 1.5;
@@ -18,7 +18,7 @@
       width: min(100%, 520px);
       margin: auto;
     }
-    .j-stage :is(.j-history, .j-caption, .j-project, .j-shot > span) {
+    .j-stage :is(.j-project, .j-shot > span) {
       display: none;
     }
     .j-story .j-page-pin {
@@ -75,12 +75,7 @@
       display: block;
       border-bottom: var(--j-edge);
     }
-    .j-readouts span {
-      white-space: normal;
-    }
-    .j-note::before,
-    .j-machines i,
-    .j-tabs button svg {
+    .j-note::before {
       display: none;
     }
     .j-copy .j-note .j-eyebrow {
@@ -102,53 +97,8 @@
       font-size: 1rem;
       line-height: 1.4;
     }
-    .j-copy .j-tabs {
-      border-radius: 12px;
-      align-items: stretch;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .j-copy .j-tabs button {
-      font-size: 0.82rem;
-      padding: 8px 2px;
-      word-break: normal;
-      white-space: normal;
-      line-height: 1.16;
-    }
-    .j-copy .j-tabs::before {
-      border-radius: 10px;
-    }
-    .j-stage .j-stack :is(.j-label, .j-runtime, .j-agent, .j-analysis-route, .j-model-route) {
+    .j-stage .j-stack :is(.j-runtime, .j-agent) {
       display: none;
-    }
-    .j-copy .j-machines {
-      border-radius: 12px;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 12px;
-      padding: 12px;
-    }
-    .j-copy .j-machines > div {
-      min-width: 0;
-      grid-template-columns: minmax(0, 1fr);
-      justify-self: stretch;
-    }
-    .j-machines > div:last-child > span {
-      inline-size: auto;
-      white-space: normal;
-    }
-    .j-machines strong,
-    .j-machines span {
-      font-size: 0.875rem;
-    }
-
-    .j-readouts :is(code, strong, .j-stamp, .j-sample, .j-standby) {
-      font-size: 0.8rem;
-    }
-    .j-readouts :is(.j-sample, .j-standby) {
-      position: static;
-      translate: none;
-    }
-    .j-readouts strong {
-      flex-wrap: wrap;
     }
   }
 }

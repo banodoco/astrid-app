@@ -10,13 +10,19 @@ describe('public Astrid sky preview control', () => {
   const sessions: Array<ReturnType<typeof createPublicAstridSkySession>> = [];
   afterEach(() => { sessions.splice(0).forEach((session) => session.destroy()); });
 
-  function setup(hours: number | null) {
+  function setup(hours: number | null, showControls = true) {
     const session = createPublicAstridSkySession({ environment, now: () => NOON_UTC });
     sessions.push(session);
     session.mount();
-    render(<PublicAstridSkyPreview session={session} request={{ hours }} />);
+    render(<PublicAstridSkyPreview session={session} request={{ hours }} showControls={showControls} />);
     return session;
   }
+
+  it('can pin the planet on a Vision link without showing the clock overlay', () => {
+    const session = setup(3, false);
+    expect(session.getSnapshot().hours).toBe(3);
+    expect(screen.queryByRole('group')).toBeNull();
+  });
 
   it('pins the sky session clock to the requested time', () => {
     const session = setup(3);

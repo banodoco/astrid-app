@@ -1,5 +1,6 @@
 import { requireAstridElementHost, type AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
+import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { TimelineHostServiceHooks } from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
 /**
  * Internal host-only provider wiring for the embed/browser host.
@@ -19,14 +20,12 @@ import { useOwnedResourceDisposal } from '@/tools/video-editor/hooks/useOwnedRes
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLayoutEffect } from 'react';
-import { createProposalPersistenceBridge, type ProposalPersistenceProvider } from '@/tools/video-editor/lib/proposal-runtime.ts';
-import { useEffectRegistry } from '@/tools/video-editor/hooks/useEffectRegistry.ts';
+import type { ProposalPersistenceProvider } from '@/tools/video-editor/lib/proposal-runtime.ts';
 import { type VideoEditorEffectCatalog } from '@/tools/video-editor/hooks/useEffectResources.ts';
 import { type VideoEditorSequenceComponentCatalog } from '@/tools/video-editor/hooks/useSequenceResources.ts';
 import type { DataProvider, ExtensionPersistenceService } from '@/tools/video-editor/data/DataProvider.ts';
 import {
   VideoEditorRuntimeProvider,
-  useVideoEditorRuntime,
   type VideoEditorRuntimeContextValue,
 } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import {
@@ -34,6 +33,7 @@ import {
   useEditorRuntimeAssembly,
   useEditorRuntimeSync,
   type EditorRuntimeAssembly,
+  type InstalledEditorServices,
 } from '@/tools/video-editor/contexts/editorRuntimeAssembly.tsx';
 import type { PackageStateInventoryEntry } from '@/tools/video-editor/runtime/extensionSurface.ts';
 import type { AstridExtension } from '@astrid/editor-sdk';
@@ -46,7 +46,7 @@ import type {
   VideoEditorToastHost,
   VideoEditorTelemetryHost,
 } from '@/tools/video-editor/runtime/ports.ts';
-import { createLivePermissionService } from '@/tools/video-editor/runtime/livePermissions.ts';
+import type { createLivePermissionService } from '@/tools/video-editor/runtime/livePermissions.ts';
 import type { ExtensionStateRepository } from '@/tools/video-editor/runtime/extensionStateRepository';
 import type { ExtensionSettingsSnapshot } from '@/tools/video-editor/runtime/extensionStateRepository';
 import {
@@ -91,17 +91,20 @@ export interface EditorRuntimeProviderProps {
   children: ReactNode;
 }
 
-// Only callers supplying scoped services need the installed editor's UI.
-// Keep that value import in EditorRuntimeProvider, outside the public entry.
+// Only installed hosts activate extensions. Keep their UI and settings
+// validator behind EditorRuntimeProvider, outside the public entry.
 type RuntimeRootProps = EditorRuntimeProviderProps & (
-  | { hostServices?: never; scopedContent?: never }
-  | { scopedContent: typeof VideoEditorRuntimeContent }
+  | { hostServices?: never; scopedContent?: never; initialTimelineData?: TimelineData;
+      enableMutationServices: false; enableRenderExport: false; enableLiveServices: false; installed?: never }
+  | { scopedContent: typeof VideoEditorRuntimeContent; initialTimelineData?: never;
+      installed: InstalledEditorServices }
 );
 
 function EditorRuntimeProviderInner({
   Content,
   children,
   timelineId,
+  initialTimelineData,
   userId,
   effectCatalog,
   sequenceComponentCatalog,
@@ -122,6 +125,7 @@ function EditorRuntimeProviderInner({
   Content: typeof VideoEditorRuntimeContent;
   children: ReactNode;
   timelineId: string;
+  initialTimelineData?: TimelineData;
   userId: string | null;
   effectCatalog?: VideoEditorEffectCatalog | null;
   sequenceComponentCatalog?: VideoEditorSequenceComponentCatalog | null;
@@ -147,6 +151,7 @@ function EditorRuntimeProviderInner({
     effectsQueryData,
     projectId: hostServices?.scope.projectId ?? null,
     timelineId,
+    initialTimelineData,
     projectObjects,
     effectsQueryEnabled: !effectCatalog && Boolean(userId),
     effectCatalog,
@@ -162,21 +167,6 @@ function EditorRuntimeProviderInner({
       notificationRegistryRef: settingsNotificationRegistryRef,
     },
   });
-
-  const draftRuntime = useVideoEditorRuntime();
-
-  // Pre-existing embed-host behavior (suspected redundant, preserved as-is):
-  // a second useEffectRegistry call outside the EffectRegistryProvider, which
-  // registers into a standalone throwaway registry. The scaffold's effect
-  // registry bridge performs the registration that actually matters.
-  useEffectRegistry(
-    sync.effectsQueryData?.map((effect) => ({
-      slug: effect.slug,
-      code: effect.code,
-    })),
-    sync.effectResources.effects,
-    { projectId: draftRuntime.project.projectId, provider: draftRuntime.provider },
-  );
 
   useLayoutEffect(() => {
     sync.store.getState().setMounted(true);
@@ -221,6 +211,7 @@ export function EditorRuntimeRoot(props: RuntimeRootProps) {
 
 function EditorRuntimeProviderInstance({
   Content,
+  installed,
   astridElementHost,
   timelineEditability,
   effectsQueryData,
@@ -229,6 +220,7 @@ function EditorRuntimeProviderInstance({
   enableRenderExport = true,
   dataProvider,
   timelineId,
+  initialTimelineData,
   timelineName,
   userId = null,
   effectCatalog,
@@ -244,14 +236,18 @@ function EditorRuntimeProviderInstance({
   processManager: hostProcessManager,
   timelineOverlaysEnabled = false,
   children,
-}: EditorRuntimeProviderProps & { Content: typeof VideoEditorRuntimeContent }) {
+}: EditorRuntimeProviderProps & {
+  Content: typeof VideoEditorRuntimeContent;
+  installed?: InstalledEditorServices;
+  initialTimelineData?: TimelineData;
+}) {
   const elementHost = requireAstridElementHost(astridElementHost);
   const extensionStateRepository = enableMutationServices ? suppliedExtensionStateRepository : null;
   // The permission service only exists while the host advertises live-service
   // access. A changed flag disposes the old instance through effect cleanup.
   const livePermissionServiceRef = useRef<ReturnType<typeof createLivePermissionService> | null>(null);
-  if (enableLiveServices && !livePermissionServiceRef.current) {
-    livePermissionServiceRef.current = createLivePermissionService();
+  if (installed && enableLiveServices && !livePermissionServiceRef.current) {
+    livePermissionServiceRef.current = installed.createLivePermissionService();
   } else if (!enableLiveServices) {
     livePermissionServiceRef.current = null;
   }
@@ -282,6 +278,7 @@ function EditorRuntimeProviderInstance({
   // can now supply real extension document/profile behavior without a Runtime.
   const loadAssetProfile = useMemo(() => dataProvider.loadAssetProfile?.bind(dataProvider), [dataProvider]);
   const assembly = useEditorRuntimeAssembly({
+    installed,
     extensions: effectiveExtensions,
     documents: enableMutationServices ? dataProvider.documents : undefined,
     loadAssetProfile: enableMutationServices ? loadAssetProfile : undefined,
@@ -419,7 +416,7 @@ function EditorRuntimeProviderInstance({
   // gate downstream readiness on success. Each effect cancels its own observer.
   useEffect(() => {
     const svc = persistedServiceRef.current;
-    if (!svc) {
+    if (!svc || !installed) {
       // No persistence service — inner already has a null bridge.
       return;
     }
@@ -431,7 +428,7 @@ function EditorRuntimeProviderInstance({
     persistenceInitializationRef.current.ready.then(() => {
       if (cancelled) return;
       proposalPersistenceBridgeRef.current = svc.capabilities.proposals
-        ? createProposalPersistenceBridge(svc)
+        ? installed.createProposalPersistenceBridge(svc)
         : null;
       setPersistenceInitVersion((v) => v + 1);
     }).catch((err: unknown) => {
@@ -448,7 +445,7 @@ function EditorRuntimeProviderInstance({
     return () => {
       cancelled = true;
     };
-  }, [enableMutationServices, userId, timelineId, dataProvider]);
+  }, [installed, enableMutationServices, userId, timelineId, dataProvider]);
   useOwnedResourceDisposal(persistedServiceRef.current, (service) => service?.dispose());
 
   // ---- stub hosts for browser-embedded contexts that don't provide full Astrid shell ----
@@ -590,6 +587,7 @@ function EditorRuntimeProviderInstance({
         effectsQueryData={effectsQueryData}
         userId={userId}
         timelineId={timelineId}
+        initialTimelineData={initialTimelineData}
         effectCatalog={effectCatalog}
         sequenceComponentCatalog={sequenceComponentCatalog}
         assembly={assembly}

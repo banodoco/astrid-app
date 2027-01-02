@@ -1,7 +1,8 @@
-/* The live inspector keeps the hero box while it moves. At the angle of
-   the stack its inner controls occupy a much wider, shallower rectangle. */
+/* Use the shallow controls only while the stack is on screen, including
+   the fold back into Edit. Switching when the hero departs would stretch
+   its controls across the tall card before the first frame of motion. */
 @media (min-width: 641px) {
-  .astrid-public-site[data-audience][data-journey]:not([data-journey='1'])
+  .astrid-public-site[data-audience]:is([data-journey-scene='extend'], [data-journey-scene][data-stage-fan])
     .astrid-surface.astrid-inspector-surface {
     border-radius: 2.8% / 15%;
     padding: 0;
@@ -77,15 +78,22 @@
     }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-inspector-panel-frame {
+  .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-highlight='3'])
+    .astrid-inspector-panel-frame {
     outline: 2px solid var(--j-orange);
     outline-offset: -2px;
+  }
+}
+@media (max-width: 640px) {
+  .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-highlight='3'])
+    .astrid-surface.astrid-inspector-surface {
+    outline: 3px solid var(--j-orange);
   }
 }
 /* Counter the temporary vertical stretch while the tall inspector
    folds into the much flatter row. Only the live contents need to move. */
 @media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'] .astrid-inspector-panel-frame > div {
+  .astrid-public-site[data-journey-scene='extend'] .astrid-inspector-panel-frame > div {
     animation: j-unfold-tabs 780ms cubic-bezier(0.5, 0, 0.38, 1) 45ms backwards;
   }
 }
@@ -94,8 +102,8 @@
     scale: 1 0.16;
   }
 }
-@media (min-width: 641px) and (max-width: 1099px), (min-width: 1100px) and (max-height: 499px) {
-  .astrid-public-site[data-audience][data-journey]:not([data-journey='1'])
+@media (min-width: 641px) and (width < 1400px) and ((width < 1100px) or (pointer: coarse)), (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (max-height: 499px) {
+  .astrid-public-site[data-audience]:is([data-journey-scene='extend'], [data-journey-scene][data-stage-fan])
     .astrid-surface.astrid-inspector-surface {
     .astrid-inspector-panel-frame {
       height: 44px;
@@ -108,24 +116,6 @@
 
     [data-clip-inspector-read-only] > :first-child {
       display: none;
-    }
-  }
-}
-
-/* On a one-line panel the incoming model needs a fifth slot. Allow for
-   the unscaled option at the end of the cable, even on a narrow phone. */
-@media (max-width: 1099px), (max-height: 499px) {
-  .astrid-public-site[data-journey='2'][data-journey-step='2']
-    .astrid-surface.astrid-inspector-surface
-    [role='tablist'].grid-cols-4 {
-    padding-inline-end: 22%;
-
-    @media (max-width: 1099px) {
-      padding-inline-end: 9%;
-    }
-
-    @media (max-width: 640px) {
-      padding-inline-end: clamp(5%, 120px - 14vw, 28%);
     }
   }
 }

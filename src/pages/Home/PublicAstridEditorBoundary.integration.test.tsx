@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
+import { preparePublicAstridEditor } from './PublicAstridMountedEditor.tsx';
+import { PublicAstridInitialSelection, PublicAstridTimeline } from './PublicAstridEditorParts.tsx';
+import { JourneyContext, EDIT, type Section } from './journey/JourneyContext.ts';
+import { createJourneySession } from './journey/journeyTimeline.ts';
+import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-example.ts';
 import { REPLACEMENT_PUBLIC_EXAMPLE } from './__tests__/fixtures/replacementPublicAstridExample.ts';
 import {
   useProposalRuntimeFromStoreSafe,
   useTimelineChromeContextSafe,
+  useTimelineDataSelector,
   useTimelineEditorDataSafe,
   useTimelineEditorOpsSafe,
+  useTimelineOpsSelector,
   useTimelineOpsFromStoreSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { EffectRegistryProvider, useEffectRegistrySnapshot } from '@/tools/video-editor/effects/registry/EffectRegistryContext.tsx';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import { useTimelineCommandsService } from '@/tools/video-editor/hooks/useTimelineCommandsService.ts';
@@ -55,6 +63,110 @@ function documentView(data: TimelineData) {
 }
 
 describe('mounted public Astrid editor write boundary', () => {
+  it('registers built-in effects only in its own registry, leaving a surrounding editor untouched', async () => {
+    function Probe({name}: {name: string}) {
+      const {records} = useEffectRegistrySnapshot();
+      return <output aria-label={name}>{records.map(record => record.effectId).join(' ')}</output>;
+    }
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const view = render(
+      <EffectRegistryProvider>
+        <Probe name="surrounding editor" />
+        <PublicAstridEditorProvider example={LIGHT_STUDY_PUBLIC_EXAMPLE} initialTimelineData={opening}>
+          <Probe name="public editor" />
+        </PublicAstridEditorProvider>
+      </EffectRegistryProvider>,
+    );
+    expect(await view.findByLabelText('public editor')).toHaveTextContent('fade');
+    expect(view.getByLabelText('surrounding editor')).toBeEmptyDOMElement();
+  });
+
+  it('shows the opening cut and accepts keyboard selection even before a viewport observation', async () => {
+    // The test environment's ResizeObserver never fires.
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const session = createJourneySession(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const ready = vi.fn();
+    const view = render(
+      <PublicAstridEditorProvider example={session.example} initialTimelineData={opening}>
+        <PublicAstridInitialSelection />
+        <PublicAstridTimeline active rowHeight={52} onReady={ready} />
+      </PublicAstridEditorProvider>,
+    );
+    expect(ready).toHaveBeenCalled();
+    const clips = view.container.querySelectorAll<HTMLElement>('.clip-action[role="button"]');
+    expect(clips).toHaveLength(3);
+    expect(view.getByTestId('timeline-ruler-labels')).toHaveTextContent('0:25');
+    await waitFor(() => expect(clips[0]).toHaveAttribute('data-selected', 'true'));
+    clips[1].focus();
+    fireEvent.keyDown(clips[1], { key: 'Enter' });
+    expect(clips[1]).toHaveAttribute('data-selected', 'true');
+    expect(clips[0]).not.toHaveAttribute('data-selected');
+  });
+
+  it('publishes the Edit snapshot on a direct link even before the parent query subscribes', async () => {
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const session = createJourneySession(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const read = vi.spyOn(session.example.dataProvider, 'loadTimeline');
+    function Selection() {
+      const selected = useTimelineDataSelector(state => state.selectedClipId);
+      return <output>{selected}</output>;
+    }
+    const view = render(
+      <JourneyContext.Provider value={{section: EDIT, step: 6, paused: true, reduced: true}}>
+        <PublicAstridEditorProvider example={session.example} initialTimelineData={opening}>
+          <PublicAstridInitialSelection />
+          <JourneyPublisher session={session} />
+          <Selection />
+        </PublicAstridEditorProvider>
+      </JourneyContext.Provider>,
+    );
+    await waitFor(() => expect(view.getByRole('status')).toHaveTextContent('lake-01'));
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts on resolved clips without a second read, then accepts real selection and chapter changes', async () => {
+    const request = vi.fn();
+    const opening = await preparePublicAstridEditor(LIGHT_STUDY_PUBLIC_EXAMPLE, request);
+    expect(opening?.resolvedConfig.clips[0].assetEntry?.src).toMatch(/first-light\.mp4$/);
+    expect(request).toHaveBeenCalledExactlyOnceWith(opening?.resolvedConfig.clips[0].assetEntry?.src);
+    const session = createJourneySession(LIGHT_STUDY_PUBLIC_EXAMPLE);
+    const read = vi.spyOn(session.example.dataProvider, 'loadTimeline');
+    const registry = vi.spyOn(session.example.dataProvider, 'loadAssetRegistry');
+    const save = vi.spyOn(session.example.dataProvider, 'saveTimeline');
+    const snapshots: (TimelineData | null)[] = [];
+    function Selection() {
+      const data = useTimelineDataSelector(state => state.data);
+      const selected = useTimelineDataSelector(state => state.selectedClipId);
+      const select = useTimelineOpsSelector(ops => ops.selectClip);
+      snapshots.push(data);
+      return <button type="button" onClick={() => select('light-study-02')}>{selected}</button>;
+    }
+    const frame = (section: Section) => (
+      <JourneyContext.Provider value={{section, step: 0, paused: true, reduced: true}}>
+        <PublicAstridEditorProvider example={session.example} initialTimelineData={opening}>
+          <PublicAstridInitialSelection />
+          <JourneyPublisher session={session} />
+          <Selection />
+        </PublicAstridEditorProvider>
+      </JourneyContext.Provider>
+    );
+    const view = render(frame(1));
+    const button = view.getByRole('button');
+    expect(snapshots[0]).toBe(opening);
+    await waitFor(() => expect(button).toHaveTextContent('light-study-01'));
+    expect(read).not.toHaveBeenCalled();
+    expect(registry).not.toHaveBeenCalled();
+    act(() => button.click());
+    expect(button).toHaveTextContent('light-study-02');
+    view.rerender(frame(EDIT));
+    await waitFor(() => expect(button).toHaveTextContent('lake-01'));
+    expect(read).toHaveBeenCalledTimes(1);
+    view.rerender(frame(1));
+    await waitFor(() => expect(button).toHaveTextContent('light-study-01'));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('keeps config, registry, history and bundle state fixed while exposing browse-only runtime services', async () => {
     const snapshot: MountedSnapshot = {
       runtime: null,
@@ -177,6 +289,9 @@ describe('mounted public Astrid editor write boundary', () => {
   });
 
   it('loads a different timeline package through the same shared editor runtime', async () => {
+    const request = vi.fn();
+    expect(await preparePublicAstridEditor(REPLACEMENT_PUBLIC_EXAMPLE, request)).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
     const snapshot: MountedSnapshot = {
       runtime: null,
       data: null,

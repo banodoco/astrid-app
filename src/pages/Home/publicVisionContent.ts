@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { conservePublicData } from './publicAstridNetwork';
+import { latestPublishedRelease, verifiedRelease } from './publicVisionHighlights';
 
 // CI publishes this static file from reviewed Astrid Dev main commits.
 // The browser uses HTTP caching and never needs an Astrid App content release.
@@ -62,7 +64,8 @@ export interface PublicVisionRoadmapRelease {
   number: number;
   title: string;
   kind: 'patch' | 'minor' | 'major';
-  state: 'Draft' | 'Final';
+  state: 'Draft' | 'Final' | 'Released';
+  version?: string;
   highlightMarkdown: string;
   githubUrl: string;
   projectIds: string[];
@@ -204,7 +207,9 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
                 !Number.isSafeInteger(release.number) || release.number <= lastNumber ||
                 !nonempty(release.title) || !nonempty(release.highlightMarkdown) ||
                 !['patch', 'minor', 'major'].includes(String(release.kind)) ||
-                !['Draft', 'Final'].includes(String(release.state)) ||
+                !['Draft', 'Final', 'Released'].includes(String(release.state)) ||
+                (release.version !== undefined && (typeof release.version !== 'string' ||
+                  !/^\d+\.\d+\.\d+$/.test(release.version))) ||
                 !validIds(release.projectIds) ||
                 release.githubUrl !== sourceBlob + 'releases/' + release.number + '.md') return false;
             if (release.kind !== 'patch' &&
@@ -225,43 +230,85 @@ const CACHE_KEY = 'astrid-public-vision';
 
 /** One validated snapshot and one request owner for both Home preloading and
  * Vision. Joining an in-flight preload must not start a second cold request. */
-let fresh: PublicVisionContent | null = null;
+// An access-controlled static build can carry its signed-off revision in
+// the document. Validate it just like a response before painting any copy.
+function embeddedVision(): PublicVisionContent | null {
+  if (typeof document === 'undefined') return null;
+  const raw = document.getElementById('astrid-vision-snapshot')?.textContent;
+  if (!raw) return null;
+  try {
+    return parsePublicVisionContent(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+const bundled = embeddedVision();
+let fresh: PublicVisionContent | null = bundled;
 let pending: Promise<PublicVisionContent> | null = null;
 let cacheRead = false;
-let cached: PublicVisionContent | null = null;
+// Retain the exact source alongside its validated value. A repeat response
+// (e.g. opening Vision after Home warmed it) can reuse the React tree without
+// parsing every project, writing storage or assuming a revision is unique.
+let cached: { raw: string; content: PublicVisionContent } | null = null;
 
 function readCachedVision(): PublicVisionContent | null {
-  if (cacheRead) return cached;
+  if (cacheRead) return cached?.content ?? null;
   cacheRead = true;
   try {
     const raw = window.localStorage.getItem(CACHE_KEY);
-    return cached = raw ? parsePublicVisionContent(JSON.parse(raw)) : null;
+    if (!raw) return null;
+    cached = { raw, content: parsePublicVisionContent(JSON.parse(raw)) };
+    return cached.content;
   } catch {
     // A missing, unreadable or outdated snapshot simply warms nothing.
-    return cached = null;
+    return null;
   }
 }
 
-function writeCachedVision(content: PublicVisionContent) {
+function writeCachedVision(raw: string) {
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify(content));
+    window.localStorage.setItem(CACHE_KEY, raw);
   } catch {
     // Storage may be unavailable or full; the session copy still stands.
   }
 }
 
+// The wordmark follows the existing preload and any subsequent Vision
+// retry. Only a change to the published version needs to repaint Home.
+const versionListeners = new Set<() => void>();
+function subscribeVersion(listener: () => void) {
+  versionListeners.add(listener);
+  return () => { versionListeners.delete(listener); };
+}
+function publishedVersion() {
+  const latest = latestPublishedRelease((fresh ?? readCachedVision())?.roadmap);
+  return latest?.version && latest.number >= verifiedRelease.number ? latest.version : verifiedRelease.version;
+}
+
+export function usePublishedVersion() {
+  return useSyncExternalStore(subscribeVersion, publishedVersion, () => verifiedRelease.version);
+}
+
 function requestPublicVisionContent(): Promise<PublicVisionContent> {
+  if (bundled) return Promise.resolve(bundled);
   if (pending) return pending;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 10_000);
   pending = fetch(PUBLIC_VISION_URL, {
-    signal: controller.signal, credentials: 'omit', mode: 'cors', cache: 'default',
+    signal: controller.signal, credentials: 'same-origin', mode: 'cors', cache: 'default',
   }).then(async response => {
     if (!response.ok) throw new Error('Vision feed unavailable');
-    return parsePublicVisionContent(await response.json());
-  }).then(next => {
+    const raw = await response.text();
+    if (cached?.raw === raw) {
+      fresh = cached.content;
+      return fresh;
+    }
+    const next = parsePublicVisionContent(JSON.parse(raw));
     fresh = next;
-    writeCachedVision(next);
+    cached = { raw, content: next };
+    cacheRead = true;
+    writeCachedVision(raw);
+    for (const listener of versionListeners) listener();
     return next;
   }).finally(() => {
     window.clearTimeout(timeout);
@@ -273,6 +320,9 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
 /** Warm the same bounded request the Vision page will join. */
 export function preloadPublicVisionContent() {
   if (fresh || typeof fetch !== 'function') return;
+  // On metered or very slow connections, leave the bandwidth for Home.
+  // The wordmark can use the cached release until Vision is actually opened.
+  if (conservePublicData()) return;
   void requestPublicVisionContent().catch(() => {});
 }
 

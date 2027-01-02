@@ -1,21 +1,28 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { formatSkyPreviewHours, SKY_PREVIEW_STEP_MINUTES, type PublicAstridSkyPreviewRequest } from './publicAstridSkyPreviewParam';
 import './PublicAstridSkyPreview.css';
 
 const PLAY_DAY_MS = 30_000;
 
-/** Owner-only time-of-day scrubber (see publicAstridSkyPreview.ts); rendered only when `?sky=` asks for it. */
-export function PublicAstridSkyPreview({ session, request }: { session: PublicAstridSkySession; request: PublicAstridSkyPreviewRequest }) {
+/** Timed Vision links set the camera before first paint without floating controls. */
+export function PublicAstridSkyPreview({ session, request, showControls = true }: {
+  session: PublicAstridSkySession;
+  request: PublicAstridSkyPreviewRequest;
+  showControls?: boolean;
+}) {
+  useLayoutEffect(() => {
+    if (request.hours !== null) session.setManualHours(request.hours);
+  }, [session, request.hours]);
+  return showControls ? <SkyControls session={session} /> : null;
+}
+
+function SkyControls({ session }: { session: PublicAstridSkySession }) {
   const controls = useSyncExternalStore(session.subscribeControls, session.getControlsSnapshot, session.getControlsSnapshot);
   const [playing, setPlaying] = useState(false);
   const pinned = controls.settings.hours !== null;
   const hoursRef = useRef(controls.hours);
   hoursRef.current = controls.hours;
-
-  useEffect(() => {
-    if (request.hours !== null) session.setManualHours(request.hours);
-  }, [session, request]);
 
   useEffect(() => {
     if (!playing) return undefined;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 
@@ -42,7 +43,8 @@ test('pillars and principles use the same progressive disclosure of characterist
       .toHaveText('A single defining sentence.');
 
     for (const entry of [feed.pillars[0], feed.principles[0]]) {
-      const opener = page.getByRole('button', { name: 'Explore ' + entry.title + ': gaps and projects' });
+      // The website gives known subjects a shorter editorial title (publicVisionHighlights.ts).
+      const opener = page.getByRole('button', { name: 'Explore ' + displayedSubject(entry).title + ': gaps and projects' });
       await opener.click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();

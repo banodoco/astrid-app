@@ -1,3 +1,4 @@
+import {studio,earcupNotes} from './listening.js'
 import {T,G,V,box,cone,rod,beam,ball,ring,rock,mesh,moving,district,wood,grain,bark,ivory,brass,ink,sin,cos,mix,step,TAU} from './kit.js'
 import {MINK_BONES as B} from './folk.js'
 
@@ -60,7 +61,8 @@ export function artistTail(frame,{coat,tailTip}){
  const tip=G(p,...pts[18])
  rod(tip,tailTip,[0,0,0],[-.079,.006,.064],.046,.036)
  ball(tip,tailTip,-.079,.006,.064,.036)
- moving(tip,t=>tip.rotation.y=.204*sin(t*1.7))
+ moving(tip,t=>tip.rotation.y=.204*sin(t*1.7)+.42*studio.sway)
+ earcupNotes(frame)
 }
 export function headphones(head){
  const frame=G(head,0,B.ear.y-.105,B.ear.z+.057)
@@ -76,7 +78,19 @@ export function headphones(head){
   ball(frame,ivory,j*(width-.023),-.013,0,.056,.124,.116)
   ball(frame,0x85432b,j*(width+.016),-.013,0,.037,.094,.088)
   rod(frame,0x754026,[j*(width+.024),-.013,0],[j*(width+.063),-.013,0],.065,.056,16)
-  ring(frame,brass,j*(width+.06),-.013,0,.056,.005).rotation.y=Math.PI/2
+  const trim=ring(frame,brass,j*(width+.06),-.013,0,.056,.005)
+  trim.rotation.y=Math.PI/2
+  // A small pulse of gold leads the notes out of the earcups.
+  const gleam=new T.MeshBasicMaterial({color:0xffe691,transparent:true,depthWrite:false})
+  const flash=new T.Mesh(new T.TorusGeometry(.062,.005,6,24),gleam)
+  flash.rotation.copy(trim.rotation);flash.position.copy(trim.position)
+  frame.add(flash)
+  moving(flash,()=>{
+   const intensity=step(-.4,.74,studio.pulse)*studio.groove
+   flash.visible=intensity>.01
+   gleam.opacity=.84*intensity
+   flash.scale.setScalar(1+.26*intensity)
+  })
   for(let k=0;k<4;k++){
    const a=k*Math.PI/4
    const x=.036*sin(a),y=.036*cos(a)
@@ -133,7 +147,7 @@ export function artistLimb(p,j,{coat,paw:glove}){
  if(j>0){
   const gs=gpuState(t),r=gs.reach,act=Math.max(r,gs.lift)
   // Natural seated forward-left lean during PC tower double-whack, tracking shoulder seamlessly.
-  const lRx=.30*r,lRy=.02*r,lRz=-.32*r
+  const lRx=.30*r-.063*studio.groove+.086*studio.pulse,lRy=.02*r,lRz=-.32*r-.047*studio.sway
   if(body){
    body.rotation.x+=lRx
    body.rotation.y=lRy
@@ -143,7 +157,7 @@ export function artistLimb(p,j,{coat,paw:glove}){
   shVec.set(shRel[0],shRel[1],shRel[2]).applyEuler(leanEuler)
   shPivot.position.set(shVec.x,bodyYSit+shVec.y,shVec.z)
   shPivot.rotation.set(.243*r-.18*gs.lift,.2878*r,0)
-  arm.rotation.x=baseRx*(1-act)-.4233*r-.42*gs.lift+.16*gs.whack
+  arm.rotation.x=baseRx*(1-act)-.4233*r-.42*gs.lift+.16*gs.whack-.16*studio.groove+.123*studio.pulse
   arm.rotation.y=baseRy*(1-r)+.7061*r
   arm.rotation.z=-.08*gs.lift
  }else{

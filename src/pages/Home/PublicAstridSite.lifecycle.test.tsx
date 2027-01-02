@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
 import { visionFixture } from '../../../tests/fixtures/public-vision';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadPublicRoom } from './publicRooms';
 import { PublicAstridSite } from './PublicAstridSite';
+import { usePublicAstridEnvironment } from './publicAstridLifecycle';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 
-const previewLoad = vi.hoisted(() => ({ decoded: true }));
+const previewLoad = vi.hoisted(() => ({ decoded: true, controls: true }));
+const editorLoad = vi.hoisted(() => ({ pending: null as Promise<void> | null }));
 const conversationLoad = vi.hoisted(() => ({ defer: false, ready: null as null | (() => void) }));
+
+beforeAll(async () => {
+  await Promise.all([loadPublicRoom('home'), loadPublicRoom('vision')]);
+});
 
 vi.mock('./PublicAstridSky.tsx', async (original) => ({
   ...await original<typeof import('./PublicAstridSky')>(),
@@ -15,26 +22,31 @@ vi.mock('./PublicAstridSky.tsx', async (original) => ({
 }));
 vi.mock('./publicAstridExampleSelection.ts', async (original) => ({
   ...await original<typeof import('./publicAstridExampleSelection')>(),
-  loadActivePublicAstridExample: async () => ({}),
+  loadActivePublicAstridExample: async () => {
+    if (editorLoad.pending) await editorLoad.pending;
+    return {};
+  },
 }));
 vi.mock('./PublicAstridMountedEditor.tsx', async () => {
   const React = await import('react');
-  return { PublicAstridMountedEditor: ({ active, attempt, conversationActive, onConversationReady }: { active: boolean; attempt: number; conversationActive: boolean; onConversationReady: (attempt: number) => void }) => {
+  return { PublicAstridMountedEditor: ({ active, attempt, compactInspector, conversationActive, onConversationReady }: { active: boolean; attempt: number; compactInspector: boolean; conversationActive: boolean; onConversationReady: (attempt: number) => void }) => {
     const [selection, setSelection] = React.useState('first');
     React.useEffect(() => {
       conversationLoad.ready = () => onConversationReady(attempt);
       if (!conversationLoad.defer) conversationLoad.ready();
     }, [attempt, onConversationReady]);
-    return <div data-testid="editor" data-active={active}>
+    return <div data-testid="editor" data-active={active} data-compact-inspector={compactInspector}>
       <button onClick={() => setSelection('second')}>Select second clip</button>
       <span data-testid="selection">{selection}</span>
       <div className="astrid-editor-tilt"><div className="astrid-editor-surfaces">
         <div className="astrid-player-surface" data-astrid-preview-frame-ready={previewLoad.decoded} />
-        <div className="astrid-timeline-surface" />
+        <div className="astrid-timeline-surface"><div className="timeline-scroll" /></div>
         <div className="astrid-chat-surface" />
         <div data-astrid-inspector-ready="true" />
       </div></div>
-      <div className="astrid-preview-transport-outlet" />
+      <div className="astrid-preview-transport-outlet">
+        <div className="astrid-preview-transport">{previewLoad.controls && <button type="button">Play</button>}</div>
+      </div>
     </div>;
   } };
 });
@@ -47,6 +59,8 @@ type DeferredTransition = {
 };
 let transitions: DeferredTransition[];
 let motion: boolean;
+let coarse: boolean;
+let phone: boolean;
 let hidden: boolean;
 let frames: Map<number, FrameRequestCallback>;
 let queries: Map<string, Set<() => void>>;
@@ -109,8 +123,8 @@ async function mountedHome() {
     await act(async () => { await Promise.resolve(); });
     expect(screen.getByTestId('editor')).toBeInTheDocument();
   });
-  // The bounded third-party readiness fallback is deliberately preserved.
-  await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
+  // Reach both the editor readiness fallback and the end of the opening sky lift.
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_700); });
   await paint();
   await paint();
   return view;
@@ -123,6 +137,8 @@ beforeEach(() => {
   frames = new Map();
   queries = new Map();
   motion = false;
+  coarse = false;
+  phone = false;
   hidden = false;
   // Start with an explicit App URL to exercise both audience paths.
   window.history.replaceState(null, '', '/home?experience=app');
@@ -134,7 +150,10 @@ beforeEach(() => {
     if (!queries.has(media)) queries.set(media, new Set());
     const listeners = queries.get(media)!;
     return {
-      media, get matches() { return media.includes('prefers-reduced-motion') && motion; },
+      media, get matches() {
+        return (media.includes('prefers-reduced-motion') && motion) || (media.includes('pointer: coarse') && coarse)
+          || (media === '(max-width: 640px)' && phone);
+      },
       onchange: null,
       addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
       removeEventListener: (_event: string, listener: () => void) => listeners.delete(listener),
@@ -152,7 +171,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  editorLoad.pending = null;
   previewLoad.decoded = true;
+  previewLoad.controls = true;
   conversationLoad.defer = false;
   conversationLoad.ready = null;
   cleanup();
@@ -165,20 +186,178 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
-  it('keeps the journey usable and the hero gated when the video has not decoded', async () => {
+  it('keeps the first environment through unchanged startup and pageshow notifications', () => {
+    const renderEnvironment = vi.fn();
+    const { result } = renderHook(() => {
+      const environment = usePublicAstridEnvironment();
+      renderEnvironment(environment);
+      return environment;
+    });
+    const opening = result.current;
+    act(() => window.dispatchEvent(new Event('pageshow')));
+    changeMotion(false);
+    changeVisibility(false);
+    expect(renderEnvironment).toHaveBeenCalledOnce();
+    expect(result.current).toBe(opening);
+    changeMotion(true);
+    expect(result.current.reducedMotion).toBe(true);
+    phone = true;
+    act(() => window.dispatchEvent(new Event('pageshow')));
+    expect(result.current.phone).toBe(true);
+    changeVisibility(true);
+    expect(result.current.visible).toBe(false);
+  });
+
+  it('defers a late editor mount in a hidden tab and keeps it mounted after returning', async () => {
+    let finish!: () => void;
+    editorLoad.pending = new Promise<void>(resolve => { finish = resolve; });
+    render(<PublicAstridSite />);
+    expect(screen.queryByTestId('editor')).toBeNull();
+    changeVisibility(true);
+    await act(async () => { finish(); await editorLoad.pending; });
+    expect(screen.queryByTestId('editor')).toBeNull();
+    changeVisibility(false);
+    await vi.waitFor(async () => {
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByTestId('editor')).toHaveAttribute('data-active', 'true');
+    });
+    const mounted = screen.getByTestId('editor');
+    changeVisibility(true);
+    expect(screen.getByTestId('editor')).toBe(mounted);
+    expect(mounted).toHaveAttribute('data-active', 'false');
+  });
+
+  it('shows the homepage without holding startup for the poster or video', async () => {
+    const BrowserImage = window.Image;
+    vi.stubGlobal('Image', function Image() {
+      const image = new BrowserImage();
+      image.decode = () => new Promise<void>(() => {});
+      return image;
+    });
+    previewLoad.decoded = false;
+    render(<PublicAstridSite />);
+    expect(screen.getByRole('button', { name: 'Watch a day go by' })).toBeVisible();
+    expect(document.querySelector('[data-boot-hold], [data-boot-mink-target]')).toBeNull();
+    expect(document.querySelector('.astrid-editor-stage')).toHaveAttribute('data-astrid-media-ready', 'false');
+  });
+
+  it('lets keyboard focus skip the opening notes without replaying on blur or an audience round trip', async () => {
+    await mountedHome();
+    const home = document.querySelector('.astrid-public-site')!;
+    expect(home).toHaveAttribute('data-astrid-direct-entry', 'app');
+    const link = home.querySelector<HTMLAnchorElement>('article[data-callout="models"] a')!;
+    act(() => link.focus());
+    expect(link).toHaveFocus();
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+    act(() => link.blur());
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'App' }));
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
+  it('does not restage the opening after reduced motion has shown all notes', async () => {
+    motion = true;
+    await mountedHome();
+    const home = document.querySelector('.astrid-public-site')!;
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+    changeMotion(false);
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
+  it('immediately exposes an early tap on the last phone note even without focus', async () => {
+    phone = true;
+    await mountedHome();
+    const home = document.querySelector('.astrid-public-site')!;
+    const last = home.querySelector('article[data-callout="models"] button')!;
+    expect(home).toHaveAttribute('data-astrid-direct-entry', 'app');
+    fireEvent.click(last);
+    expect(last).not.toHaveFocus();
+    expect(last).toHaveAttribute('aria-expanded', 'true');
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
+  it('holds a decoded picture until the playback portal and the actual track are mounted', async () => {
+    previewLoad.controls = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage')!;
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
+    expect(stage).toHaveAttribute('data-journey-ready', 'true');
+    expect(stage).toHaveAttribute('data-revealed', 'false');
+    const timeline = stage.querySelector('.astrid-timeline-surface')!;
+    const track = timeline.querySelector('.timeline-scroll')!;
+    await act(async () => {
+      track.remove();
+      stage.querySelector('.astrid-preview-transport')!.append(document.createElement('button'));
+    });
+    expect(stage).toHaveAttribute('data-revealed', 'false');
+    await act(async () => timeline.append(track));
+    expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
+    expect(stage).toHaveAttribute('data-revealed', 'true');
+  });
+
+  it('reveals the editor over a still and accepts a late frame without replaying the entrance', async () => {
     previewLoad.decoded = false;
     await mountedHome();
     const stage = document.querySelector('.astrid-editor-stage');
     expect(stage).toHaveAttribute('data-journey-ready', 'true');
-    expect(stage).toHaveAttribute('data-revealed', 'false');
+    expect(stage).toHaveAttribute('data-revealed', 'true');
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    const editor = screen.getByTestId('editor');
+    fireEvent.click(screen.getByText('Select second clip'));
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-    expect(screen.getByText('Still loading the video…')).toBeVisible();
+    expect(stage!.querySelector('.astrid-editor-load-failure')).toBeNull();
+    expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
     expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
     await act(async () => {
       stage!.querySelector('.astrid-player-surface')!.setAttribute('data-astrid-preview-frame-ready', 'true');
     });
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
+    expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(screen.getByTestId('selection')).toHaveTextContent('second');
+  });
+
+  it('keeps a metadata-only native video behind the poster until a real frame arrives', async () => {
+    previewLoad.decoded = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage')!;
+    const player = stage.querySelector('.astrid-player-surface')!;
+    const composition = document.createElement('div');
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_METADATA });
+    await act(async () => {
+      composition.append(video);
+      player.append(composition);
+      // WebKit can fire Remotion's frame callback before the native picture is available.
+      player.setAttribute('data-astrid-preview-frame-ready', 'true');
+    });
     expect(stage).toHaveAttribute('data-revealed', 'true');
-    expect(screen.queryByText('Still loading the video…')).toBeNull();
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    fireEvent.error(video);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA });
+    fireEvent.loadedData(video);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
+  });
+
+  it('does not release the opening poster when the separate Preview overlay decodes', async () => {
+    previewLoad.decoded = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage')!;
+    const player = stage.querySelector('.astrid-player-surface')!;
+    const overlay = document.createElement('span');
+    overlay.className = 'j-orbit-film';
+    const clip = document.createElement('video');
+    Object.defineProperty(clip, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA });
+    await act(async () => {
+      overlay.append(clip);
+      player.append(overlay);
+    });
+    fireEvent.loadedData(clip);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    await act(async () => player.setAttribute('data-astrid-preview-frame-ready', 'true'));
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
   });
 
   it('reveals direct Agent entry only after the conversation has mounted', async () => {
@@ -194,14 +373,17 @@ describe('public Site lifecycle and navigation ownership', () => {
     await paint();
     const stage = document.querySelector('.astrid-editor-stage');
     expect(stage).toHaveAttribute('data-revealed', 'false');
+    expect(stage!.querySelector('[data-astrid-mink-circle]')).toBeNull();
+    expect(stage!.querySelector('[role="status"]')).toHaveTextContent('Loading the shared editor');
     act(() => conversationLoad.ready?.());
-    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    expect(stage!.querySelector('.astrid-editor-loading')).toBeNull();
     expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
     expect(stage).toHaveAttribute('data-revealed', 'true');
     view.unmount();
   });
 
   it('retains Home state and scroll across repeated round trips, with no hidden callout frames', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     const view = await mountedHome();
     const home = document.querySelector('.astrid-public-site')!;
     const editor = screen.getByTestId('editor');
@@ -252,6 +434,36 @@ describe('public Site lifecycle and navigation ownership', () => {
     view.unmount();
     expect(frames.size).toBe(0);
     for (const listeners of queries.values()) expect(listeners.size).toBe(0);
+  });
+
+  it('keeps the first real touch live on every Vision return without a document capture', async () => {
+    coarse = true;
+    await mountedHome();
+    deferTransitions();
+    const home = document.querySelector('.astrid-public-site')!;
+    const forward = home.querySelector('.j-page-links a:last-of-type')!;
+    const contact = { identifier: 0, clientX: 340, clientY: 780 };
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    const tap = (target: Element) => {
+      fireEvent.touchStart(target, { touches: [contact] });
+      fireEvent.touchEnd(target, { touches: [], changedTouches: [contact] });
+    };
+    for (let trip = 0; trip < 3; trip++) {
+      tap(screen.getByRole('link', { name: 'Vision' }));
+      expect(home.parentElement).toHaveAttribute('inert');
+      tap(screen.getByRole('link', { name: 'Astrid home' }));
+      expect(back).toHaveBeenCalledTimes(trip + 1);
+      historyAt('/home?experience=app');
+      expect(home.parentElement).not.toHaveAttribute('inert');
+      expect(forward.isConnected).toBe(true);
+      tap(forward);
+      expect(location.hash).toBe('#generate');
+      fireEvent.click(home.querySelector('.j-page-links a:first-of-type')!);
+      expect(location.hash).toBe('#tour-start');
+      expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(transitions).toHaveLength(0);
   });
 
   it('restores App immediately on a same-page return and rejects the deferred Vision commit', async () => {
@@ -353,6 +565,7 @@ describe('public Site lifecycle and navigation ownership', () => {
     // it never reloads the hero; a parked page must own no frames.
     expect(document.querySelector('.astrid-vision')).toHaveAttribute('hidden', '');
     expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-astrid-visual-active', 'false');
+    expect(document.querySelector('.j-sheet .astrid-button')).toHaveAttribute('data-active', 'true');
     expect(frames.size).toBe(0);
     await update(returning);
     changeVisibility(false);
@@ -462,6 +675,7 @@ describe('room scroll snapshot ownership', () => {
     else delete (window.history as Partial<History>).scrollRestoration;
   });
   it('restores instant scroll inside the snapshot callback and retires only its own transition style', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     await mountedHome();
     deferTransitions();
     const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
@@ -481,7 +695,86 @@ describe('room scroll snapshot ownership', () => {
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition-style');
   });
 
-  it('leaves same-page hash navigation to the journey director', async () => {
+  it('restores both reading positions on history traversal but opens a fresh link at the manifesto', async () => {
+    vi.stubGlobal('innerWidth', 1440);
+    await mountedHome();
+    deferTransitions();
+    const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
+    const badge = screen.getByRole('link', { name: 'Vision' });
+    home.toggleAttribute('data-brand-pinned', true);
+    const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(210);
+    badge.focus();
+    fireEvent.click(badge);
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('pinned');
+    await update(transitions[0]);
+    await finish(transitions[0]);
+
+    scroll.mockReturnValue(1350);
+    historyAt('/home?experience=app');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('brand');
+    await update(transitions[1]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 210, behavior: 'instant' });
+    expect(badge).toHaveFocus();
+    await finish(transitions[1]);
+
+    scroll.mockReturnValue(210);
+    historyAt('/vision');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('sheet');
+    await update(transitions[2]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 1350, behavior: 'instant' });
+    await finish(transitions[2]);
+
+    scroll.mockReturnValue(1350);
+    historyAt('/home?experience=app');
+    await update(transitions[3]);
+    await finish(transitions[3]);
+    scroll.mockReturnValue(210);
+    fireEvent.click(badge);
+    await update(transitions[4]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: 'instant' });
+    await finish(transitions[4]);
+  });
+
+  it('preserves the deck and editor when the closing sky and globe trade places', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    await mountedHome();
+    const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
+    const editor = screen.getByTestId('editor');
+    fireEvent.click(screen.getByText('Select second clip'));
+    fireEvent.keyDown(home, { key: 'End' });
+    expect(home).toHaveAttribute('data-chapter-deck');
+    expect(home).toHaveAttribute('data-journey', '5');
+    deferTransitions();
+    const link = screen.getByRole('link', { name: 'Read the full vision' });
+    fireEvent.click(link);
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('finale');
+    await update(transitions[0]);
+    await finish(transitions[0]);
+    vi.mocked(window.scrollTo).mockClear();
+    historyAt('/home?experience=app#vision');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('finale');
+    await update(transitions[1]);
+    expect(link).toHaveFocus();
+    expect(home).toHaveAttribute('data-chapter-deck');
+    expect(home).toHaveAttribute('data-journey', '5');
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(screen.getByTestId('selection')).toHaveTextContent('second');
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    await finish(transitions[1]);
+    expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition-style');
+
+    fireEvent.click(link);
+    await update(transitions[2]);
+    await finish(transitions[2]);
+    historyAt('/home?experience=app#edit');
+    await update(transitions[3]);
+    expect(home).toHaveAttribute('data-journey', '3');
+    expect(home).toHaveFocus();
+    await finish(transitions[3]);
+  });
+
+  it('leaves same-page hash navigation to the deck', async () => {
+    vi.stubGlobal('innerWidth', 390);
     await mountedHome();
     deferTransitions();
     const chapter = document.getElementById('generate')!;
@@ -489,28 +782,45 @@ describe('room scroll snapshot ownership', () => {
     vi.mocked(window.scrollTo).mockClear();
     historyAt('/home?experience=app#generate');
     fireEvent(window, new HashChangeEvent('hashchange'));
-    expect(chapter.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+    expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-journey', '2');
+    expect(chapter.scrollIntoView).not.toHaveBeenCalled();
     expect(transitions).toHaveLength(0);
     expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
+  it('passes the current phone layout to the inspector without resetting the editor on rotation', async () => {
+    phone = true;
+    await mountedHome();
+    const editor = screen.getByTestId('editor');
+    expect(editor).toHaveAttribute('data-compact-inspector', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Select second clip' }));
+    phone = false;
+    act(() => queries.get('(max-width: 640px)')?.forEach(listener => listener()));
+    expect(editor).toHaveAttribute('data-compact-inspector', 'false');
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(screen.getByTestId('selection')).toHaveTextContent('second');
+  });
+
   it('restores the visible chapter after rotation even when the URL names an earlier one', async () => {
+    vi.stubGlobal('innerWidth', 1440);
     window.history.replaceState(null, '', '/home?experience=app#generate');
     await mountedHome();
     const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
     const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(3200);
     vi.stubGlobal('innerHeight', 800);
     let spacing = 1000;
-    ['extend', 'generate', 'edit', 'vision'].forEach((id, i) => {
+    ['generate', 'edit', 'extend', 'vision'].forEach((id, i) => {
       vi.spyOn(document.getElementById(id)!, 'getBoundingClientRect').mockImplementation(
         () => ({ top: (i + 1) * spacing - window.scrollY } as DOMRect));
     });
     fireEvent(window, new Event('resize'));
     await paint();
+    await paint();
     expect(home).toHaveAttribute('data-journey', '4');
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
     scroll.mockReturnValue(0);
     spacing = 700;
+    vi.stubGlobal('innerWidth', 1600);
     vi.stubGlobal('innerHeight', 400);
     const oldURL = window.location.href;
     const staleAnchor = document.getElementById('generate')!;

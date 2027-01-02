@@ -1,0 +1,382 @@
+.j-render-status {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 2cqw, 14px);
+  font: 400 clamp(10px, 2.8cqw, 13px)/1.2 var(--j-mono);
+  white-space: nowrap;
+}
+/* Let the active 16:9 exposure occupy the space that all five vertical
+   reels will share. Keep the shot order fixed throughout the crop. */
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
+  .j-tray .j-shot { transition: flex-grow 450ms var(--j-ease); }
+  .j-lakes[data-generating='true'] .j-shot[data-featured='true'] { flex-grow: 3; }
+  .j-lakes[data-generating='true'] .j-image { transition: none; }
+}
+.j-render-engine {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.j-render-engine svg {
+  height: 1.25em;
+  width: 1.25em;
+}
+.j-render-step {
+  font-variant-numeric: tabular-nums;
+}
+.j-render-step b {
+  display: inline-block;
+  width: 2ch;
+  text-align: right;
+  font-weight: inherit;
+}
+.j-render-step b:empty::before {
+  content: '00';
+}
+.j-render-count {
+  color: var(--j-receipt);
+  font-size: 1.08em;
+  font-variant-numeric: tabular-nums;
+}
+.j-render-count b {
+  display: inline-block;
+  font-weight: inherit;
+  text-align: right;
+  width: 2ch;
+}
+.j-movie-flag {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  display: grid;
+  place-items: center;
+  width: clamp(16px, 6cqw, 20px);
+  aspect-ratio: 1;
+  background: #17141bd6;
+  color: #fff;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff42;
+}
+.j-movie-flag svg {
+  width: 52%;
+  height: 52%;
+  margin-left: 6%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-movie-flag, .j-render-count b {
+    animation: j-arrival 320ms var(--j-rise);
+  }
+  @container (width >= 55px) and (height >= 96px) {
+    .j-image:has(video[data-rolling]) .j-movie-flag {
+      display: none;
+    }
+  }
+}
+@keyframes j-arrival {
+  from { transform: translateY(3px) scale(0.8); }
+  55% { transform: translateY(-1px) scale(1.09); }
+}
+.j-render-track {
+  flex: 1;
+  height: 5px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 5px;
+  overflow: hidden;
+  /* Five images followed by their five animated counterparts. */
+  mask: linear-gradient(90deg, #000 calc(100% - 2px), transparent 0) 0 0 / calc((100% + 2px) / 10) 100%;
+}
+.j-render-track i {
+  display: block;
+  height: 100%;
+  background: var(--j-orange);
+  transform-origin: left;
+  border-radius: inherit;
+}
+@container illustration (width < 455px) {
+  .j-render-engine span {
+    display: none;
+  }
+}
+@container illustration (width < 570px) {
+  .j-render-step > span:not(.j-render-output) {
+    display: none;
+  }
+}
+@container illustration (width < 570px) and (height >= 205px) {
+  .j-render-status {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 7px 0;
+    font-size: clamp(10px, 3.4cqw, 13px);
+  }
+  .j-render-step,
+  .j-render-result {
+    margin-right: 1em;
+  }
+  .j-render-track {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+}
+@container illustration (width < 320px) or ((height < 205px) and (width < 380px)) {
+  .j-tray[data-framing='true'] .j-render-result {
+    display: none;
+  }
+  .j-tray[data-framing='true'] .j-render-count {
+    justify-self: end;
+    grid-column: 3;
+  }
+}
+@container illustration (width < 300px) {
+  .j-render-engine svg {
+    display: none;
+  }
+  .j-render-step,
+  .j-render-result {
+    margin-right: 0.5em;
+    word-spacing: -0.22em;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The portrait is the middle of the landscape. Show the area we'll
+     keep while the banks are still visible. The guide keeps the height
+     of the picture as each aperture narrows, including on two rows. */
+  .j-tray[data-framing='true'] .j-image::before,
+  .j-tray[data-framing='true'] .j-image::after {
+    position: absolute;
+    aspect-ratio: 9 / 16;
+    inset: 2px auto 2px 50%;
+    translate: -50% 0;
+    z-index: 1;
+  }
+  .j-tray[data-framing='true'] .j-image::before {
+    content: '';
+    top: 0;
+    bottom: 0;
+    /* A pair of registration marks holds the original shoreline between
+       the crop corners, even as the prints change rows on a phone. */
+    background:
+      linear-gradient(90deg, #ffe6ad 14%, transparent 14% 86%, #ffe6ad 86%) center var(--waterline) / 100% 2px
+        no-repeat,
+      linear-gradient(90deg, #271724b8 14%, transparent 14% 86%, #271724b8 86%) center var(--waterline) / 100%
+        4px no-repeat;
+    box-shadow: 0 0 0 220px #18101e91;
+    opacity: 0;
+    animation: j-crop-matte 1540ms ease calc(var(--i) * 105ms);
+  }
+  /* A fast reader can leave during denoising. Clear the remaining
+     grain in shot order just before each picture leaves the sheet. */
+  .j-stage[data-splice='edit'] :is(.j-grain, .j-empty-frame) {
+    filter: opacity(0);
+    transition: filter 135ms ease-out calc(var(--i) * 90ms);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      transition: filter 110ms ease-out calc(var(--i) * 45ms);
+    }
+  }
+  .j-stage[data-splice='edit'] .j-shot[data-denoising='true'] .j-image {
+    animation-fill-mode: none;
+  }
+  /* Leave the exact aperture and its lake number behind. The other
+     pictures stay in the tray, including their moving crop guides. */
+  .j-shot .j-image[data-departed] {
+    --j-shot-ring: none;
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    outline: 1px dashed color-mix(in srgb, var(--j-receipt) 48%, transparent);
+    outline-offset: -1px;
+    box-shadow: none;
+  }
+  .j-image[data-departed] > *,
+  .j-image[data-departed]::before,
+  .j-image[data-departed]::after {
+    visibility: hidden;
+  }
+  /* Use the same focus colour for the developing print and the single
+     playing movie. Keep the duration off the poster until playback. */
+  .j-lakes {
+    --j-shot-ring: 0 0 0 clamp(1.25px, 0.3vw, 2px) var(--j-orange);
+  }
+  .j-tray[data-portrait='true'][data-framing='false'] .j-image {
+    transition: box-shadow 180ms ease-out;
+  }
+  .j-image:has(video[data-rolling]) {
+    box-shadow: var(--j-shot-ring);
+  }
+  .j-shot-duration {
+    display: none;
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 4px 5px;
+    overflow: hidden;
+    border-radius: 4px;
+    background: #19171ed6;
+    color: white;
+    font: 500 10px/1 var(--j-mono);
+  }
+  .j-shot-duration svg {
+    width: 9px;
+    height: 9px;
+  }
+  .j-shot-duration::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--j-orange);
+    transform: scaleX(var(--played, 0));
+    transform-origin: left;
+    transition: transform 160ms linear;
+  }
+  @container (width >= 55px) and (height >= 96px) {
+    video[data-rolling] + .j-shot-duration {
+      display: flex;
+      animation: j-lake-duration 180ms ease-out;
+    }
+  }
+  [data-portrait='true'] .j-render-track:not([aria-valuenow='0']) i {
+    transition: transform 125ms var(--j-rise);
+  }
+  /* The bar shows the entire batch. The active preview owns the
+     individual step counter. Both clocks come from stillTiming. */
+  .j-lakes[data-generating='true'] .j-render-track i {
+    animation: j-lake-progress calc(5 * var(--exposure)) linear both;
+  }
+  .j-shot[data-denoising='true'] {
+    --start: calc(var(--i) * var(--exposure));
+  }
+  .j-shot[data-denoising='true'] .j-image {
+    animation: j-focus var(--exposure) var(--j-rise) var(--start) backwards;
+  }
+  .j-shot[data-denoising='true'] > span {
+    animation: j-exposing var(--exposure) linear var(--start) backwards;
+  }
+  /* Both the full frame and its phone thumbnail wait on the same exposure
+     clock as the canvas. No additional timers or animation events. */
+  .j-shot[data-denoising='true'] {
+    --grain: url("./lake-grain.webp");
+  }
+  .j-empty-frame {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--astrid-panel) 84%, var(--astrid-line));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--astrid-muted) 32%, transparent);
+    color: var(--astrid-muted);
+    opacity: 0;
+    animation: j-frame-wait 1ms step-end var(--start) backwards;
+    pointer-events: none;
+  }
+  .j-shot .j-empty-frame svg {
+    width: clamp(14px, 30%, 25px);
+    height: auto;
+    padding: 0;
+    color: inherit;
+    background: none;
+    border-radius: 0;
+    opacity: 0.72;
+  }
+  .j-grain {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background:
+      var(--grain),
+      var(--grain) calc(20px * var(--i)) calc(37px * var(--i)) / 230px,
+      hsl(calc(342 + 11 * var(--i)) 23% 60%);
+    animation: j-denoise var(--exposure) linear var(--start) backwards;
+  }
+  .j-grain canvas {
+    width: 100%;
+    height: 100%;
+    vertical-align: top;
+  }
+  /* Hold the exposure and its featured slot during a handoff. The
+     separate filter transition still clears the unfinished prints. */
+  .j-illustration[data-leaving='true'] .j-lakes :is(.j-render-track i, .j-empty-frame, .j-grain),
+  .j-illustration[data-leaving='true'] .j-shot[data-denoising='true'] :is(.j-image, span),
+  [data-journey-paused='true'] .j-lakes .j-render-track i,
+  [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::before,
+  [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::after,
+  [data-journey-paused='true'] .j-shot-duration,
+  [data-journey-paused='true'] .j-empty-frame,
+  [data-journey-paused='true'] .j-grain,
+  [data-journey-paused='true'] .j-shot[data-denoising='true'] .j-image,
+  [data-journey-paused='true'] .j-shot[data-denoising='true'] > span {
+    animation-play-state: paused;
+  }
+}
+@keyframes j-lake-duration {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
+}
+@keyframes j-crop-matte {
+  12%,
+  78% {
+    opacity: 1;
+  }
+}
+@keyframes j-lake-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.5);
+  }
+}
+@keyframes j-focus {
+  from {
+    opacity: 0.62;
+    scale: 0.965;
+  }
+  21% {
+    opacity: 1;
+    scale: 1.015;
+    box-shadow: var(--j-shot-ring);
+    animation-timing-function: step-end;
+  }
+  94% {
+    scale: 1.015;
+    box-shadow: var(--j-shot-ring);
+    animation-timing-function: ease-in-out;
+  }
+  to {
+    scale: 1;
+  }
+}
+@keyframes j-exposing {
+  from {
+    opacity: 0.78;
+  }
+  8% {
+    opacity: 1;
+    color: var(--j-receipt);
+    animation-timing-function: step-end;
+  }
+  86% {
+    color: var(--j-receipt);
+    opacity: 1;
+  }
+}
+@keyframes j-frame-wait {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes j-denoise {
+  from,
+  53% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 0.82;
+  }
+  94%,
+  to {
+    opacity: 0;
+  }
+}

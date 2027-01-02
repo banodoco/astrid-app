@@ -17,7 +17,7 @@ export type RasterResponse = { pixels: ArrayBuffer; changed: readonly PublicAstr
 export function createJourneyRaster(
   renderer: PublicAstridSkyRenderer,
   canvases: PublicAstridSkyCanvases,
-  publishTone: (darkness: number) => void,
+  publishFrame: (frame: Frame) => void,
 ) {
   let worker: Worker;
   try {
@@ -44,7 +44,7 @@ export function createJourneyRaster(
 
   function paintHere(input: Frame) {
     renderer.paint(input, canvases);
-    publishTone(input.state.night);
+    publishFrame(input);
   }
 
   function fallback() {
@@ -115,7 +115,7 @@ export function createJourneyRaster(
         });
         // A newer target may be waiting. Match the reading contrast to the
         // four images actually on screen, including on a fast flick.
-        publishTone(pending.state.night);
+        publishFrame(pending);
       }
     } catch {
       fallback();

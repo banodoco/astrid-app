@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 // Exercise the production Home and original decoded media. Apple WebKit owns
@@ -8,6 +8,12 @@ const folder = 'test-results/vision-captures';
 function record(name: string, value: unknown) {
   mkdirSync(folder, { recursive: true });
   writeFileSync(`${folder}/${name}.json`, JSON.stringify(value, null, 2));
+}
+
+async function chooseExperience(page: Page, mode: string) {
+  const home = page.locator('.astrid-public-site');
+  if ((await home.getAttribute('data-audience')) === mode) return;
+  await home.locator('.astrid-audience-phrase').tap();
 }
 
 test.describe('feedback follow-up mobile capability cards', () => {
@@ -42,7 +48,7 @@ test.describe('feedback follow-up mobile capability cards', () => {
       const from = direction === 0 ? 'app' : 'agent';
       const to = direction === 0 ? 'agent' : 'app';
       for (const pair of pairs) {
-        await page.locator(`.astrid-audience-switch button[data-audience="${from}"]`).tap();
+        await chooseExperience(page, from);
         await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', from);
         await page.waitForTimeout(1300);
         const chip = page.locator(`article[data-callout="${pair[direction]}"]`);
@@ -68,7 +74,7 @@ test.describe('feedback follow-up mobile capability cards', () => {
             sample();
           }, { capture: true, once: true });
         });
-        await page.locator(`.astrid-audience-switch button[data-audience="${to}"]`).tap();
+        await chooseExperience(page, to);
         await expect.poll(() => page.evaluate(() => (window as unknown as { chipTraceDone: boolean }).chipTraceDone), { timeout: 15000 }).toBe(true);
         const frames = await page.evaluate(() => (window as unknown as { chipTrace: { mode: string; cards: { id: string; height: number; body: number; expanded: string | null }[] }[] }).chipTrace);
         const incoming = frames.filter(frame => frame.mode === to);
@@ -85,13 +91,13 @@ test.describe('feedback follow-up mobile capability cards', () => {
       }
     }
     await page.screenshot({ path: `${folder}/feedback-home-chips-${info.project.name}.png` });
-    await page.locator('.astrid-audience-switch button[data-audience="app"]').tap();
+    await chooseExperience(page, 'app');
     await page.waitForTimeout(1000);
     await page.locator('article[data-callout="effects"] .astrid-callout-toggle').tap();
     await page.waitForTimeout(300);
-    await page.locator('.astrid-audience-switch button[data-audience="agent"]').tap();
+    await chooseExperience(page, 'agent');
     await page.waitForTimeout(70);
-    await page.locator('.astrid-audience-switch button[data-audience="app"]').tap();
+    await chooseExperience(page, 'app');
     await page.waitForTimeout(1100);
     await expect(page.locator('.astrid-callouts > article[data-open="true"]')).toHaveCount(0);
     expect(await page.locator('.astrid-callout-content .astrid-callout-body').evaluateAll(nodes => nodes.every(node => node.getBoundingClientRect().height < 1))).toBe(true);
@@ -122,6 +128,29 @@ async function stablePlayerProjection(page: import('@playwright/test').Page): Pr
     throw new Error('Player did not reach stable geometry');
   });
 }
+// Cold WebGL startup can block Playwright's next poll after the transition
+// has finished. Measure removal in the page, under the same five-second limit.
+async function waitForVisionTransition(page: Page) {
+  const limit = 5000;
+  const elapsed = await page.evaluate(bound => {
+    const root = document.documentElement;
+    const moving = () => root.hasAttribute('data-astrid-page-transition');
+    if (!moving()) return 0;
+    return new Promise<number>(resolve => {
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        if (moving()) return;
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(performance.now() - start);
+      });
+      const timer = setTimeout(() => { observer.disconnect(); resolve(bound); }, bound);
+      observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
+    });
+  }, limit);
+  expect(elapsed, 'the outbound transition releases before scrolling').toBeLessThan(limit);
+}
+
 test.describe('desktop player projection', () => {
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
   for (const audience of ['app', 'agent']) {
@@ -173,16 +202,20 @@ test.describe('desktop player projection', () => {
       }
       await page.mouse.move(0, 0);
       const reference = await stablePlayerProjection(page);
+      const wordmark = page.locator('.astrid-public-site .astrid-brand-name');
+      const origin = await wordmark.boundingBox();
+      expect(origin).not.toBeNull();
       for (const fraction of [1, .5]) {
         await page.getByRole('link', { name: 'Vision', exact: true }).click();
         await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4);
-        await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
+        await waitForVisionTransition(page);
         await page.evaluate(fraction => window.scrollTo({ top: (document.documentElement.scrollHeight - innerHeight) * fraction, behavior: 'instant' }), fraction);
         await page.waitForTimeout(350);
         expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
         await page.evaluate(() => {
           const state = window as unknown as { playerReturn: { frames: (PlayerProjection & { source: string })[]; done: boolean } };
-          const trace = state.playerReturn = { frames: [], done: false };
+          const trace: typeof state.playerReturn = { frames: [], done: false };
+          state.playerReturn = trace;
           let finishedFrames = 0, frame = 0;
           const read = (source: string) => {
             const home = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
@@ -197,12 +230,25 @@ test.describe('desktop player projection', () => {
           const observer = new MutationObserver(() => read('mutation'));
           observer.observe(document.documentElement, { attributes: true, subtree: true,
             attributeFilter: ['data-astrid-page-transition', 'data-astrid-page-transition-style', 'data-astrid-lifecycle'] });
+          // WebKit can deliver just a few rAF callbacks during a real return.
+          // Also measure when the page uncovers the player and the wordmark
+          // starts moving. A skipped transition cannot supply these samples.
+          const events = new AbortController();
+          const sampleMotion = (event: AnimationEvent) => {
+            if (!event.pseudoElement.startsWith('::view-transition-')) return;
+            if (event.animationName === 'astrid-page-turn' || event.animationName === 'astrid-brand-word-follow') {
+              read(`${event.animationName}:${event.type}`);
+            }
+          };
+          for (const type of ['animationstart', 'animationend'] as const) {
+            document.addEventListener(type, sampleMotion, { capture: true, signal: events.signal });
+          }
           const start = performance.now();
           const tick = () => {
             read('frame');
             if (trace.frames.length && !document.documentElement.hasAttribute('data-astrid-page-transition')) finishedFrames++;
             if (finishedFrames >= 8 || performance.now() - start > 12000) {
-              observer.disconnect(); cancelAnimationFrame(frame); trace.done = true; return;
+              events.abort(); observer.disconnect(); cancelAnimationFrame(frame); trace.done = true; return;
             }
             frame = requestAnimationFrame(tick);
           };
@@ -212,9 +258,22 @@ test.describe('desktop player projection', () => {
         await expect.poll(() => page.evaluate(() => (window as unknown as { playerReturn: { done: boolean } }).playerReturn.done), { timeout: 20000 }).toBe(true);
         const trace = await page.evaluate(() => (window as unknown as { playerReturn: { frames: (PlayerProjection & { source: string })[]; done: boolean } }).playerReturn);
         const settled = await stablePlayerProjection(page);
-        records.push({ kind: 'real-return', fraction, reference, settled, trace }); save();
-        expect.soft(trace.frames.filter(s => s.phase === 'brand').length, 'sample the actual scrolled transition').toBeGreaterThan(5);
-        expect.soft(trace.frames.some(s => s.phase === null), 'include the final layer-name restoration').toBe(true);
+        const destination = await wordmark.boundingBox();
+        records.push({ kind: 'real-return', fraction, reference, settled, trace, origin, destination }); save();
+        const samples = trace.frames.filter(s => s.phase === 'brand').map(s => s.source);
+        expect.soft(samples.length, 'sample the actual scrolled transition').toBeGreaterThan(5);
+        expect.soft(samples, 'the page uncovers the player while the wordmark moves').toEqual(expect.arrayContaining([
+          'frame', 'astrid-page-turn:animationstart', 'astrid-page-turn:animationend',
+          'astrid-brand-word-follow:animationstart',
+        ]));
+        // WebKit can retire the last view-transition pseudo-element before
+        // dispatching its animationend. Check the actual restored elements.
+        expect.soft(trace.frames.some(s => s.phase === null && s.name === reference.name),
+          'include the final layer-name restoration').toBe(true);
+        expect(destination).not.toBeNull();
+        for (const axis of ['x', 'y', 'width', 'height'] as const) {
+          expect.soft(Math.abs(destination![axis] - origin![axis]), `wordmark shifted on ${axis}`).toBeLessThan(.75);
+        }
         for (const sample of [...trace.frames, settled]) {
           expect.soft(sample.scroll).toBe(0);
           for (const [i, value] of sample.rect.entries()) {
@@ -233,7 +292,7 @@ test.describe('desktop player projection', () => {
 // media/readiness, navigation, or any overflow/scroll implementation.
 test.describe('landscape tablet visible viewport', () => {
   test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 2,
-    screen: { width: 1180, height: 820 }, viewport: { width: 1180, height: 700 } });
+    contextOptions: { screen: { width: 1180, height: 820 } }, viewport: { width: 1180, height: 700 } });
   for (const audience of ['app', 'agent']) {
     test(`Home has no toolbar-sized tail on ${audience} return`, async ({ page, request }, info) => {
       test.setTimeout(180000);
@@ -245,7 +304,7 @@ test.describe('landscape tablet visible viewport', () => {
       await page.goto('/home', { waitUntil: 'domcontentloaded' });
       await expect(page.locator('.astrid-callouts > article')).toHaveCount(3, { timeout: 60000 });
       const home = page.locator('.astrid-public-site');
-      if (audience === 'agent') await home.getByRole('button', { name: 'Agent', exact: true }).tap();
+      if (audience === 'agent') await chooseExperience(page, 'agent');
       await expect(home).toHaveAttribute('data-audience', audience);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(1800);
@@ -275,17 +334,23 @@ test.describe('landscape tablet visible viewport', () => {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
         const geometry = await home.evaluate(node => ({
           viewport: innerHeight, scroll: scrollY, document: document.documentElement.scrollHeight,
-          // The hero band is the journey's first row (`.j-intro`, grid-area 1/1, min-height 100svh).
-          // `.astrid-landing-grid` spans both journey rows for the sticky showcase, so it is
-          // hero + story and can never fit the viewport.
+          coarse: matchMedia('(pointer: coarse)').matches,
+          deck: node.hasAttribute('data-chapter-deck'),
+          chapters: node.querySelectorAll('.j-chapter').length,
           heroHeight: node.querySelector('.j-intro')!.getBoundingClientRect().height,
           home: node.getBoundingClientRect().toJSON(), minimum: getComputedStyle(node).minHeight,
-          controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions', '.astrid-hero-note'].map(selector => ({
+          controls: ['.astrid-brand', 'h1', '.astrid-hero-subtitle', '.astrid-hero-actions', '.astrid-hero-note'].map(selector => ({
             selector, rect: node.querySelector(selector)!.getBoundingClientRect().toJSON(),
           })),
         }));
         samples.push({ height, geometry }); save();
-        expect.soft(geometry.document, 'journey below the hero').toBeGreaterThan(height * 4);
+        expect.soft(geometry.chapters).toBe(3);
+        expect.soft(geometry.deck).toBe(geometry.coarse);
+        if (geometry.deck) {
+          expect.soft(geometry.document, 'no outer scroll range on the tablet').toBeLessThanOrEqual(height + 1);
+        } else {
+          expect.soft(geometry.document, 'desktop retains its chapter anchors').toBeGreaterThan(height * 4);
+        }
         expect.soft(geometry.heroHeight, 'hero fits the visible scene').toBeLessThanOrEqual(height + 1);
         expect.soft(geometry.scroll, 'no empty Home scroll offset to remember').toBe(0);
         for (const box of geometry.controls) {
@@ -300,7 +365,8 @@ test.describe('landscape tablet visible viewport', () => {
         expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
         await page.evaluate(() => {
           const w = window as unknown as { landscapeReturn: { frames: { y: number; top: number; overflow: number }[]; done: boolean } };
-          const trace = w.landscapeReturn = { frames: [], done: false };
+          const trace: typeof w.landscapeReturn = { frames: [], done: false };
+          w.landscapeReturn = trace;
           let finished = 0;
           const started = performance.now();
           const read = () => {

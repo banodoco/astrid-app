@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 16 72" shape-rendering="crispEdges">
+  <!-- Nine 16 x 8 frames, full to empty. Each successive row loses
+       one scattered group of pixels and keeps every other cell still. -->
+  <path d="M0 0H16V8H0Z"/>
+  <defs>
+    <g id="step1"><path d="M5 0h1v1h-1ZM13 0h1v1h-1ZM6 1h1v1h-1ZM12 1h1v1h-1ZM1 2h1v1h-1ZM15 2h1v1h-1ZM2 3h1v1h-1ZM11 3h1v1h-1ZM3 4h1v1h-1ZM8 4h1v1h-1ZM0 5h1v1h-1ZM10 5h1v1h-1ZM4 6h1v1h-1ZM9 6h1v1h-1ZM7 7h1v1h-1ZM14 7h1v1h-1Z"/></g>
+    <g id="step2"><use xlink:href="#step1"/><path d="M3 0h1v1h-1ZM15 0h1v1h-1ZM2 1h1v1h-1ZM14 1h1v1h-1ZM4 2h1v1h-1ZM8 2h1v1h-1ZM0 3h1v1h-1ZM9 3h1v1h-1ZM1 4h1v1h-1ZM10 4h1v1h-1ZM7 5h1v1h-1ZM12 5h1v1h-1ZM6 6h1v1h-1ZM13 6h1v1h-1ZM5 7h1v1h-1ZM11 7h1v1h-1Z"/></g>
+    <g id="step3"><use xlink:href="#step2"/><path d="M1 0h1v1h-1ZM10 0h1v1h-1ZM4 1h1v1h-1ZM10 1h1v1h-1ZM7 2h1v1h-1ZM13 2h1v1h-1ZM5 3h1v1h-1ZM8 3h1v1h-1ZM5 4h1v1h-1ZM15 4h1v1h-1ZM2 5h1v1h-1ZM14 5h1v1h-1ZM7 6h1v1h-1ZM11 6h1v1h-1ZM0 7h1v1h-1ZM8 7h1v1h-1Z"/></g>
+    <g id="step4"><use xlink:href="#step3"/><path d="M7 0h1v1h-1ZM9 0h1v1h-1ZM0 1h1v1h-1ZM15 1h1v1h-1ZM3 2h1v1h-1ZM11 2h1v1h-1ZM6 3h1v1h-1ZM10 3h1v1h-1ZM0 4h1v1h-1ZM14 4h1v1h-1ZM4 5h1v1h-1ZM8 5h1v1h-1ZM5 6h1v1h-1ZM15 6h1v1h-1ZM1 7h1v1h-1ZM12 7h1v1h-1Z"/></g>
+    <g id="step5"><use xlink:href="#step4"/><path d="M2 0h1v1h-1ZM14 0h1v1h-1ZM7 1h1v1h-1ZM11 1h1v1h-1ZM5 2h1v1h-1ZM9 2h1v1h-1ZM1 3h1v1h-1ZM15 3h1v1h-1ZM4 4h1v1h-1ZM12 4h1v1h-1ZM6 5h1v1h-1ZM13 5h1v1h-1ZM0 6h1v1h-1ZM8 6h1v1h-1ZM3 7h1v1h-1ZM10 7h1v1h-1Z"/></g>
+    <g id="step6"><use xlink:href="#step5"/><path d="M6 0h1v1h-1ZM12 0h1v1h-1ZM1 1h1v1h-1ZM9 1h1v1h-1ZM2 2h1v1h-1ZM10 2h1v1h-1ZM3 3h1v1h-1ZM13 3h1v1h-1ZM6 4h1v1h-1ZM11 4h1v1h-1ZM5 5h1v1h-1ZM9 5h1v1h-1ZM2 6h1v1h-1ZM14 6h1v1h-1ZM4 7h1v1h-1ZM13 7h1v1h-1Z"/></g>
+    <g id="step7"><use xlink:href="#step6"/><path d="M4 0h1v1h-1ZM8 0h1v1h-1ZM5 1h1v1h-1ZM13 1h1v1h-1ZM0 2h1v1h-1ZM12 2h1v1h-1ZM7 3h1v1h-1ZM14 3h1v1h-1ZM2 4h1v1h-1ZM9 4h1v1h-1ZM3 5h1v1h-1ZM11 5h1v1h-1ZM1 6h1v1h-1ZM10 6h1v1h-1ZM6 7h1v1h-1ZM15 7h1v1h-1Z"/></g>
+  </defs>
+  <use xlink:href="#step7" y="8"/>
+  <use xlink:href="#step6" y="16"/>
+  <use xlink:href="#step5" y="24"/>
+  <use xlink:href="#step4" y="32"/>
+  <use xlink:href="#step3" y="40"/>
+  <use xlink:href="#step2" y="48"/>
+  <use xlink:href="#step1" y="56"/>
+</svg>

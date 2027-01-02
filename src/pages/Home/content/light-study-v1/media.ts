@@ -1,3 +1,4 @@
+import { FIRST_LIGHT } from './opening';
 import firstLightThumbUrl from '../../light-study-assets/first-light-thumb.webp?url';
 import passingShapesThumbUrl from '../../light-study-assets/passing-shapes-thumb.webp?url';
 import quietFinishThumbUrl from '../../light-study-assets/quiet-finish-thumb.webp?url';
@@ -10,10 +11,8 @@ const mediaUrl = (id: LightStudyAssetId) => `${import.meta.env.BASE_URL}astrid/l
 
 export const LIGHT_STUDY_MEDIA = Object.freeze({
   'first-light': Object.freeze({
-    videoUrl: mediaUrl('first-light'),
+    ...FIRST_LIGHT,
     thumbnailUrl: firstLightThumbUrl,
-    sha256: '3d29a7834b8fafb27fe9cad0ab4fe21bbda9e7bf7c8a6f3cdcac2714eca0fc40',
-    duration: 8,
   }),
   'passing-shapes': Object.freeze({
     videoUrl: mediaUrl('passing-shapes'),

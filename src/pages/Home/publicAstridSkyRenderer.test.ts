@@ -58,6 +58,10 @@ describe('bounded sky raster passes', () => {
     expect(dirty({ ...input, lift: 0.2 })).toEqual([...PUBLIC_ASTRID_SKY_LAYERS]);
     const sun = { ...input, state: skyState(12, { sunrise: 7.25, sunset: 19 }) };
     expect(publicAstridSkyLayerKey(sun, 'sky')).toBe(publicAstridSkyLayerKey({ ...sun, phase: 0.6 }, 'sky'));
+    const day = publicAstridSkyLayerKey(sun, 'stars');
+    expect(day).not.toBe(publicAstridSkyLayerKey(input, 'stars'));
+    expect(day).toBe(publicAstridSkyLayerKey({ ...sun, tick: 20, reveal: 0.7, lift: 0.25 }, 'stars'));
+    expect(day).not.toBe(publicAstridSkyLayerKey({ ...sun, rows: sun.rows + 1 }, 'stars'));
   });
 
   it('updates occlusion when the visible body or its surroundings disappear', () => {
@@ -73,7 +77,7 @@ describe('bounded sky raster passes', () => {
     const noon = { ...input, state: skyState(13, { sunrise: 7, sunset: 19 }) };
     paint(noon);
     expect(paint({ ...noon, showMoon: false })).toEqual([]);
-    expect(paint({ ...noon, showSun: false })).toEqual([...PUBLIC_ASTRID_SKY_LAYERS]);
+    expect(paint({ ...noon, showSun: false })).toEqual(['sky', 'far', 'near']);
   });
 
   it('reuses all four ImageData buffers and resizes only changed grid dimensions', () => {

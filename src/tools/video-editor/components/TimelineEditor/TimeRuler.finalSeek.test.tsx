@@ -183,7 +183,7 @@ const FOCUSED_PANEL_ID = PANEL_PREVIEW_MAIN;
 /** A second live player beside it, whose frames must never move the one shared clock. */
 const SIBLING_PANEL_ID = 'preview:side';
 
-function OwnerChain() {
+function OwnerChain({scrollLeft}: {scrollLeft: number}) {
   const previewRef = useRef<PreviewHandle>(null);
   const siblingRef = useRef<PreviewHandle>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -244,7 +244,7 @@ function OwnerChain() {
         scaleWidth={100}
         scaleSplitCount={10}
         startLeft={0}
-        scrollLeft={0}
+        scrollLeft={scrollLeft}
         totalWidth={100}
         gestureOwner={owner}
         setGestureOwner={setOwner}
@@ -265,8 +265,8 @@ function OwnerChain() {
   );
 }
 
-function mountedRuler() {
-  const view = render(<OwnerChain />);
+function mountedRuler(scrollLeft = 0) {
+  const view = render(<OwnerChain scrollLeft={scrollLeft} />);
   settle();
   const ruler = view.getByTestId('timeline-ruler');
   const hit = ruler.lastElementChild!;
@@ -288,7 +288,7 @@ function mountedRuler() {
       y: 0,
       toJSON() {},
     }) as DOMRect;
-  return { hit, captures };
+  return { ruler, hit, captures };
 }
 
 function beginDrag(hit: Element, pointerType = 'mouse') {
@@ -329,6 +329,38 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+it.each([0.5, 2])('seeks to the displayed tick on taps and drags inside a %sx scaled editor', (scale) => {
+  const { ruler, hit } = mountedRuler(10);
+  Object.defineProperty(ruler, 'offsetWidth', { value: 100 });
+  ruler.getBoundingClientRect = () => new DOMRect(17, 0, 100 * scale, 30 * scale);
+  const touch = (type: string, localX: number) => point(hit, type, 17 + localX * scale, 7, 'touch');
+
+  touch('pointerdown', 20);
+  touch('pointerup', 20);
+  settle();
+  expect(boundary.player.seekTo).toHaveBeenLastCalledWith(90);
+
+  touch('pointerdown', 20);
+  touch('pointermove', 40);
+  flushFrame();
+  touch('pointerup', 60);
+  settle();
+  expect(observed.forwards).toEqual([['click', 3], ['drag', 5], ['click', 7]]);
+  expect(boundary.player.seekTo).toHaveBeenLastCalledWith(210);
+});
+
+it.each([[0, 100], [100, 0], [100, 99.5], [100, 100.4]])(
+  'keeps one-to-one seeking for unmeasured or rounded widths (%i layout, %f displayed)', (layout, displayed) => {
+    const { ruler, hit } = mountedRuler();
+    Object.defineProperty(ruler, 'offsetWidth', { value: layout });
+    ruler.getBoundingClientRect = () => new DOMRect(17, 0, displayed, 30);
+    point(hit, 'pointerdown', 57);
+    point(hit, 'pointerup', 57);
+    settle();
+    expect(observed.forwards).toEqual([['click', 4]]);
+  },
+);
 
 it('commits the final release through explicit seek while preview feedback holds the drag guard', () => {
   const { hit, captures } = mountedRuler();

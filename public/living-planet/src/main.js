@@ -1,3 +1,4 @@
+import {studio} from './listening.js'
 import {T,world,tick,district,spots,V,clamp,mix,step,rand,TAU,sin,cos} from './kit.js'
 import {land} from './terrain.js'
 import {rivers,touchWater} from './water.js'
@@ -12,7 +13,8 @@ import {targetAt,warmPicking} from './picking.js'
 import {clockMenu,lightAt,hhmm,minuteOfDay} from './daylight.js'
 import {discovery} from './guide.js'
 import {diagnostics} from './readout.js'
-import {renderer,render,camera,finishDenoise,prepareScreen,prepareWorld} from './renderer.js'
+import {renderer,render,camera,prepareScreen,prepareWorld} from './renderer.js'
+import {afterFirstDraw} from '../../../src/pages/Home/planet/firstFrame.js'
 
 const $=s=>document.querySelector(s),canvas=$('#world'),rad=Math.PI/180,level=.285
 const icons={
@@ -34,6 +36,10 @@ const defaultZoom=embed?Math.max(.4,Math.min(3.6,Number(opts.get('zoom'))||2.40)
 // The parent reserves a 3.15 × 2.8 disc surface around the natural view.
 const filmHeight=embed?2.8:1
 let hostVisible=true,userDriven=false
+// Preserve the opening pose and leave the main thread to the host until
+// its matching preview gives way. Input and resize can still request frames.
+let awaitingReveal=embed&&parent!==window&&!reduced
+let cancelFirstDraw
 if(embed){
  canvas.removeAttribute('aria-describedby')
  canvas.setAttribute('aria-label','Astrid living planet. Drag horizontally or use left and right arrows to turn through the day.')
@@ -41,6 +47,10 @@ if(embed){
 const stats=opts.has('stats')&&!embed?diagnostics(renderer):null
 let targetA=Number(opts.get('angle'))||0,angle=targetA,tilt=level,targetTilt=level,zoom=defaultZoom,targetZoom=defaultZoom
 const initial=Number(opts.get('hour'))
+function localSun(sun){
+ return sun&&[sun.sunrise,sun.sunset,sun.before,sun.after].every(Number.isFinite)&&sun.before+sun.after>0?sun:null
+}
+let solar=embed?localSun(Object.fromEntries(['sunrise','sunset','before','after'].map(key=>[key,Number(opts.get(key))]))):null
 let hours=16,clock=hours,paused=reduced,compare=false,selected=null
 let aim=V(),point=V(),buttons=[],lastDegree=-1,lastIndex=-1,lastMinute=-1,t=0,intro=embed||reduced?2:0
 let lightHour,light
@@ -134,7 +144,8 @@ function rotate(delta){
 }
 const gestures=attachGestures(canvas,{
  embed,
- hover(e){hoverPoint.clientX=e.clientX;hoverPoint.clientY=e.clientY;cursor=hoverPoint;if(paused)updateHover()},
+ hover(e){
+  hoverPoint.clientX=e.clientX;hoverPoint.clientY=e.clientY;cursor=hoverPoint;if(paused)updateHover()},
  leave:hideHint,
  orbit(dx,dy){
   if(selected)reset()
@@ -169,7 +180,8 @@ addEventListener('message',e=>{
   return
  }
  if(embed&&d?.type==='living-planet:denoise-finish'){
-  finishDenoise()
+  awaitingReveal=false
+  invalidate()
   return
  }
  if(embed&&d?.type==='living-planet:tune'){
@@ -187,6 +199,12 @@ addEventListener('message',e=>{
   if(gestures.count)return
   userDriven=false
   gestures.stop()
+  // Keep the same longitude for the same hour on entry, Now and Back.
+  // Advance by the shortest arc, preserving an explicit camera adjustment.
+  targetA+=(mod(d.hours-hours+12,24)-12)*15
+  angle=targetA
+  solar=localSun(d.sun)??solar
+  lightHour=undefined
   setTime(d.hours,true)
  }else if(minuteOfDay(hours)!==minuteOfDay(d.hours))setTime(d.hours)
 })
@@ -230,15 +248,18 @@ function resize(){for(let c of [sky,sparks]){c.width=innerWidth;c.height=innerHe
 window.addEventListener('resize',()=>{if(!embed)resize();invalidate()})
 function markLost(){
  if(!embed||parent===window)return
+ cancelFirstDraw?.()
+ awaitingReveal=!reduced
  delete document.documentElement.dataset.drawn
  parent.postMessage({type:'living-planet:lost'},location.origin)
 }
 function refreshVisibility(){
  const visible=hostVisible&&!document.hidden
  frames.visibility(visible)
- if(!visible){markLost();return}
- if(embed)delete document.documentElement.dataset.drawn
- if(!prepared||renderer.getContext().isContextLost())return
+ // The embedded canvas preserves its pixels. A dialog, scroll or tab
+ // switch is a pause, not a lost render context.
+ if(!visible){cancelFirstDraw?.();return}
+ if(!prepared||awaitingReveal||renderer.getContext().isContextLost())return
  // A queued animation frame can be later than the first composited frame.
  // Re-measure the host and repaint without advancing simulation time.
  try{loop(performance.now(),0,true)}catch(error){frames.visibility(false);failure(error)}
@@ -332,6 +353,7 @@ function loop(now,dt,resumed){
  angle=mix(angle,targetA,f);tilt=mix(tilt,targetTilt,f);zoom=mix(zoom,targetZoom,f);clock=mix(clock,hours,f);aim.lerp(point,f)
  if(!paused||t===0){
   t+=dt
+  studio.facing=cos(angle*rad-.093)>.62
   for(let i=0;i<tick.length;i++)tick[i](t,paused?0:dt)
  }
  if(selected?.p.userData.live&&!selected.airborne&&!selected.focus){
@@ -341,7 +363,7 @@ function loop(now,dt,resumed){
  }
  const done=paused&&intro>=1.59&&settled({angle,targetA,zoom,targetZoom,tilt,targetTilt,hours,clock,aim,point})
  if(done){angle=targetA;zoom=targetZoom;tilt=targetTilt;clock=hours;aim.copy(point)}
- if(clock!==lightHour){lightHour=clock;light=lightAt(clock)}
+ if(clock!==lightHour){lightHour=clock;light=lightAt(clock,solar)}
  const {day}=light
  intro+=dt;season(day,t)
  if(!embed){atmosphere(light);hud()}
@@ -353,28 +375,35 @@ function loop(now,dt,resumed){
  }
  const first=embed&&!notice.hidden
  if(!render(angle*rad,tilt,(compare?1.061:.918)*zoom,light,t,aim,now,resumed,done,first)){
-  if(document.documentElement.hasAttribute('data-drawn'))markLost()
+  if(renderer.getContext().isContextLost())markLost()
   return embed&&hostVisible&&!document.hidden
  }
  notice.hidden=true
  if(embed&&parent!==window&&!document.documentElement.hasAttribute('data-drawn')){
-  document.documentElement.dataset.drawn=''
-  parent.postMessage({type:'living-planet:ready'},location.origin)
+  cancelFirstDraw?.()
+  cancelFirstDraw=afterFirstDraw(renderer.getContext(),()=>{
+   document.documentElement.dataset.drawn=''
+   parent.postMessage({type:'living-planet:ready'},location.origin)
+  })
  }
  guide?.paint(camera,now,!!selected||!!gestures.count||intro<1.33,done)
  if(!embed)updateHover()
  stats?.end(done)
- return first||!done
+ return !awaitingReveal&&(first||!done)
 }
-try{
- const screenReady=prepareScreen()
- district(92371,land)
- district(2215003590,rivers)
- district(1850040866,front)
- district(2201389431,forest)
- district(3736092064,finish)
- district(90286,trails)
- district(216335,nature)
+async function buildWorld(){
+ // Keep the seed order deterministic, but give input and the composited
+ // preview a turn between expensive districts on slower desktop CPUs.
+ let start=performance.now()
+ for(const [seed,build] of [[92371,land],[2215003590,rivers],[1850040866,front],
+  [2201389431,forest],[3736092064,finish],[90286,trails],[216335,nature]]){
+  district(seed,build)
+  if(embed&&performance.now()-start>10){
+   if(window.scheduler?.yield)await window.scheduler.yield()
+   else await new Promise(resolve=>setTimeout(resolve,0))
+   start=performance.now()
+  }
+ }
  lanterns()
  const worldReady=prepareWorld()
  if(!embed)warmPicking()
@@ -383,8 +412,11 @@ try{
   hideHint();invalidate()
  })
  if(!embed&&opts.has('compare'))match()
- Promise.all([screenReady,worldReady]).then(()=>{
-  prepared=true
-  frames.visibility(hostVisible&&!document.hidden)
- },failure)
-}catch(e){failure(e)}
+ return worldReady
+}
+async function startPlanet(){
+ await Promise.all([prepareScreen(),buildWorld()])
+ prepared=true
+ frames.visibility(hostVisible&&!document.hidden)
+}
+startPlanet().catch(failure)

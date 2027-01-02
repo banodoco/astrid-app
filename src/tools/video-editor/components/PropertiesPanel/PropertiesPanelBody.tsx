@@ -6,6 +6,8 @@ import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type Re
 import { Button } from '@/shared/components/ui/button.tsx';
 import { BulkClipPanelBody, type BulkClipPanelProps } from '@/tools/video-editor/components/PropertiesPanel/BulkClipPanelBody.tsx';
 import { ClipPanelBody, type ClipPanelBodyProps } from '@/tools/video-editor/components/PropertiesPanel/ClipPanelBody.tsx';
+import { getRegisteredClipTypeDescriptor } from '@/tools/video-editor/clip-types/index.ts';
+import { isEditorParamsSchema } from '@/tools/video-editor/clip-types/defineClipType.ts';
 import { getVisibleClipTabs } from '@/tools/video-editor/lib/clip-inspector.ts';
 import { NO_EFFECT } from '@/tools/video-editor/components/PropertiesPanel/clip-panel-primitives.tsx';
 import { useDataLanes } from '@/tools/video-editor/data-kinds/useDataLanes';
@@ -13,7 +15,7 @@ import { ShaderInspector } from '@/tools/video-editor/components/ShaderInspector
 import {
   useTimelineEditorData,
   useTimelineEditorOps,
-  useTimelinePlaybackContext,
+  useTimelinePlaybackSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useShaderEffectRegistrySnapshot } from '@/tools/video-editor/shaders/registry/ShaderEffectRegistryContext.tsx';
 import type { EditorVariantPicker, VariantObservations } from '@/tools/video-editor/runtime/editorHostObservations.ts';
@@ -30,7 +32,7 @@ import {
   DataItemInspectorSection,
   DataLaneSummarySection,
   InspectorRegistrySections,
-} from './PropertiesPanel.tsx';
+} from './InspectorSections.tsx';
 
 export interface PropertiesPanelProps {
   /** Timeline-scoped assets live behind this tab so they do not hide the editor tabs. */
@@ -44,6 +46,7 @@ export interface PropertiesPanelBodyProps extends PropertiesPanelProps {
   EffectCreator?: ComponentType<EffectCreatorPanelProps>;
   extensionManager?: ReactNode;
   processDashboard?: ReactNode;
+  compactReadOnly?: boolean;
   ClipInspector?: ComponentType<ClipPanelBodyProps>;
   BulkInspector?: ComponentType<BulkClipPanelProps & {effectResources: VideoEditorEffectCatalog}>;
 }
@@ -54,6 +57,7 @@ function PropertiesPanelComponent({
   VariantPicker,
   EffectCreator,
   extensionManager,
+  compactReadOnly,
   ClipInspector = ClipPanelBody,
   BulkInspector = BulkClipPanelBody,
 }: PropertiesPanelBodyProps) {
@@ -75,7 +79,14 @@ function PropertiesPanelComponent({
     preferences,
     inspectorTarget,
   } = useTimelineEditorData();
-  const { currentTime } = useTimelinePlaybackContext();
+  // The built-in read-only panel needs the playhead only for live
+  // keyframes. Keep host-supplied inspectors subscribed to their clock.
+  const staticPreview = readOnly && ClipInspector === ClipPanelBody;
+  const descriptor = staticPreview && !compactReadOnly && selectedClip
+    ? getRegisteredClipTypeDescriptor(selectedClip.clipType)
+    : undefined;
+  const followsPlayback = !staticPreview || (descriptor && isEditorParamsSchema(descriptor.paramsSchema));
+  const currentTime = useTimelinePlaybackSelector(playback => followsPlayback ? playback.currentTime : 0);
   const {
     clearSelection,
     handleUpdateClips,
@@ -392,6 +403,7 @@ function PropertiesPanelComponent({
           />
         ) : (
           <ClipInspector
+            compactReadOnly={compactReadOnly}
             readOnly={readOnly}
             effectResources={effectResources}
             VariantPicker={VariantPicker}

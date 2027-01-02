@@ -1,0 +1,609 @@
+/* The five plates turn together. Keep the example and its cable in
+   the same stationary coordinates as the messenger. */
+.j-stack-plates {
+  display: contents;
+}
+@media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
+  .j-stack-plates {
+    display: block;
+    position: absolute;
+    inset: 0;
+  }
+}
+/* Each layer has one hit area, from the legend to the far edge of its
+   actual editor surface. The five accessible controls climb from Runtime. */
+.j-layer-list {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.j-layer-button {
+  position: absolute;
+  left: -6%;
+  width: 76%;
+  height: 14%;
+  background: transparent;
+  color: var(--j-ink);
+  padding: 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  translate: 0 -50%;
+  font:
+    500 clamp(11px, 0.91vw, 14px)/1.2 system-ui,
+    sans-serif;
+  text-shadow: 0 0 10px var(--astrid-paper);
+  cursor: pointer;
+  touch-action: manipulation;
+  border-radius: 12px;
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  .j-layer-button:nth-child(1) {
+    top: 82%;
+  }
+  .j-layer-button:nth-child(2) {
+    top: 67.5%;
+  }
+  .j-layer-button:nth-child(3) {
+    top: 52.5%;
+  }
+  .j-layer-button:nth-child(4) {
+    top: 36.6%;
+  }
+  .j-layer-button:nth-child(5) {
+    top: 17.4%;
+  }
+}
+[data-journey-scene='extend'] .j-illustration[data-leaving='false'] .j-layer-button {
+  pointer-events: auto;
+}
+.j-layer-button span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: flex-end;
+  width: 18%;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+}
+.j-layer-button span::after {
+  content: '';
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0 #ff7a2e33;
+  transition: box-shadow 0.22s;
+}
+.j-layer-button:focus-visible {
+  outline: 2px solid var(--j-orange);
+  outline-offset: -2px;
+}
+/* Highlight the requested layer on a tap, or the delivered layer
+   during playback. Only the wire controls the result itself. */
+.j-stack[data-highlight] .j-layer-button[aria-selected='true'] span {
+  color: var(--j-accent);
+  font-weight: 650;
+}
+.j-stack[data-highlight] .j-layer-button[aria-selected='true'] span::after {
+  box-shadow: 0 0 0 4px #ff7a2e44;
+  background: var(--j-orange);
+}
+@media (hover: hover) {
+  .j-layer-button:hover span::after {
+    box-shadow: 0 0 0 5px #ff7a2e44;
+  }
+}
+.j-stack[data-highlight='0'] .j-runtime,
+.j-stack[data-highlight='1'] .j-agent {
+  outline: 2px solid var(--j-orange);
+}
+.j-stack[data-layer] .j-work {
+  inset: 4% -2% auto auto;
+  width: 32%;
+  height: 45%;
+  z-index: 3;
+}
+.j-layer-card {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border: var(--j-edge);
+  border-radius: 16px;
+  background: var(--astrid-panel);
+  padding: 7px;
+  box-shadow: var(--j-shadow);
+  overflow: hidden;
+}
+.j-layer-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 11px;
+}
+.j-layer-request {
+  display: none;
+}
+/* The pocket messenger normally stays closed. Keep its actual prompt
+   with the tool, without opening the log over the artwork. */
+@container illustration (width >= 296px) and (height >= 390px) {
+  .j-layer-title:has(.j-layer-request) {
+    flex-wrap: wrap;
+    row-gap: 5px;
+    padding-block: 4px 8px;
+  }
+  .j-stage .j-layer-title:has(.j-layer-request) small {
+    margin: 0;
+  }
+  .j-layer-request {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    font: 500 clamp(11px, 3.2cqw, 13px)/1.2 system-ui;
+    letter-spacing: -0.02em;
+    color: var(--j-receipt);
+  }
+  @container illustration (aspect-ratio >= 3 / 2) and (width < 660px) {
+    .j-layer-request {
+      display: none;
+    }
+  }
+}
+.j-stage .j-layer-title strong {
+  font-size: clamp(13px, 1.1vw, 17px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.j-layer-title strong svg {
+  color: var(--j-receipt);
+}
+.j-stage .j-layer-title small {
+  font: 11px/1 var(--j-mono);
+  color: var(--j-receipt);
+}
+.j-layer-media {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 42% 34%, #30271f, #110f0d 90%);
+  color: #ffcb98;
+}
+.j-layer-view,
+.j-layer-scene,
+.j-orbit,
+.j-nodes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.j-layer-scene {
+  display: grid;
+  place-items: center;
+  --j-ink: #ffebbe;
+  container: scene / size;
+}
+.j-beat-times {
+  position: absolute;
+  inset: auto 0 -7px;
+  height: 0;
+}
+.j-beat-times span {
+  position: absolute;
+  translate: -50% 0;
+  white-space: nowrap;
+  font: clamp(10px, 3.8cqw, 13px)/1.2 var(--j-mono);
+  color: #ffcb98;
+}
+@container scene (height < 110px) {
+  .j-beat-times {
+    display: none;
+  }
+}
+.j-orbit {
+  height: min(69%, calc(86% - 32px));
+}
+.j-orbit-score {
+  position: absolute;
+  width: 86%;
+  height: 14%;
+  bottom: clamp(22px, 12%, 32px);
+}
+.j-orbit-cursor {
+  position: absolute;
+  inset: -2px 0;
+  border-left: 1.5px solid #ffe6c1;
+}
+.j-orbit-score > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #f5b177;
+}
+@container scene (height < 145px) {
+  .j-orbit {
+    height: calc(76% - 10px);
+  }
+  .j-orbit-score {
+    bottom: 8%;
+  }
+  .j-orbit-score .j-beat-times {
+    display: none;
+  }
+}
+.j-orbit-score i {
+  position: absolute;
+  width: 2px;
+  translate: -50% 0;
+  height: calc(100% + 10px);
+  bottom: 0;
+  background: var(--j-orange);
+}
+.j-orbit-score i::before {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 9px;
+  left: -4px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 100% 52%, 50% 100%, 0 52%);
+}
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  .astrid-public-site[data-journey]:not([data-reading]) {
+    --j-extra: clamp(10px, 2.4 * var(--j-unit), 32px);
+  }
+  .j-stack[data-layer] .j-work {
+    inset: auto 3% 102%;
+    width: 94%;
+    height: 68%;
+  }
+  .j-layer-button {
+    left: 0;
+    width: 92%;
+    height: 16.8%;
+    font-size: clamp(10px, 2.95cqw, 14px);
+    /* Match both scroll margins to the pinned surface. A native focus
+       scroll must not snap the rest of the page to the next chapter. */
+    --plates: 58cqh;
+    --center: calc(var(--j-opening) + 6px + 100cqh - var(--plates) * (1 - var(--layer-center)));
+    --clear: calc(0.084 * var(--plates) + 4px);
+    top: calc(100% * var(--layer-center));
+    scroll-margin-top: max(0px, var(--center) - var(--clear));
+    scroll-margin-bottom: max(0px, var(--j-window) - var(--center) - var(--clear));
+  }
+  .j-layer-button span {
+    width: 17%;
+    gap: 4px;
+  }
+  .j-layer-button span::after {
+    width: 4px;
+    height: 4px;
+  }
+  .j-layer-button:nth-child(1) {
+    --layer-center: 0.8825;
+  }
+  .j-layer-button:nth-child(2) {
+    --layer-center: 0.714;
+  }
+  .j-layer-button:nth-child(3) {
+    --layer-center: 0.53;
+  }
+  .j-layer-button:nth-child(4) {
+    --layer-center: 0.34;
+  }
+  .j-layer-button:nth-child(5) {
+    --layer-center: 0.15;
+  }
+  .j-stage .j-layer-title strong {
+    font-size: clamp(13px, 3.8cqw, 17px);
+  }
+  .j-note .j-deck {
+    max-width: 32ch;
+  }
+  @container illustration (width >= 430px) and (aspect-ratio >= 3/2) {
+    .j-stage .j-stack[data-layer] .j-work {
+      inset: 1% auto auto 103%;
+      height: 85%;
+      width: 83%;
+    }
+    .j-layer-button {
+      --plates: 100cqh;
+      font-size: clamp(9px, 1.55cqw, 13px);
+    }
+    .j-layer-button span {
+      width: 18%;
+    }
+  }
+  @container illustration (height < 350px) {
+    .j-layer-title {
+      padding: 2px 4px 6px;
+    }
+    .j-stage .j-layer-title strong {
+      font-size: 12px;
+    }
+    .j-layer-card {
+      padding: 5px;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Change the example inside the monitor's fixed bezel. Keep its
+     frame in place while the cable connects to the next layer. */
+  .j-layer-card :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
+    transition: translate var(--j-withdraw) ease-in;
+  }
+  .j-stack[data-withdraw='true'] .j-layer-title {
+    translate: 0 calc(-100% - 10px);
+  }
+  .j-stack[data-withdraw='true'] :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+    translate: 0 -100%;
+  }
+  .j-layer-scene,
+  .j-layer-view:not([hidden]),
+  .j-layer-title {
+    animation: j-layer-open 380ms var(--j-rise) backwards;
+  }
+  [data-live='true'] .j-orbit {
+    animation: j-render-orbit 640ms var(--j-rise) var(--j-orbit-start) backwards;
+  }
+  @keyframes j-render-orbit {
+    from {
+      clip-path: circle(0% at 50% 50%);
+      scale: .85;
+    }
+    to {
+      clip-path: circle(65% at 50% 50%);
+    }
+  }
+  @keyframes j-layer-open {
+    from { transform: translateY(100%); }
+  }
+  /* Keep the hit areas in place. Keyboard focus can expose a label
+     immediately, without pulling its neighbours out of their panels. */
+  .j-layer-button[aria-selected='true'] span {
+    translate: 1px 0;
+  }
+  .j-layer-button {
+    --tag-delay: 810ms;
+    --tag-away: 0 -105lvh;
+    &:nth-child(2), &:nth-child(4) { --tag-delay: 715ms; }
+    &:nth-child(3) { --tag-delay: 620ms; }
+    @container style(--j-reopen: ready) {
+      --tag-delay: 0ms;
+    }
+    &:not(:focus-visible) span {
+      transition:
+        translate var(--tag-slide, 395ms) var(--j-in) var(--tag-delay),
+        visibility 0s var(--tag-delay);
+      @starting-style {
+        translate: var(--tag-away);
+        visibility: var(--tag-tucked, visible);
+      }
+    }
+  }
+  .j-stage[data-fan] .j-layer-list {
+    /* Each label waits under its own plate until the spread in
+       JourneyHandoffs has landed, then slides straight out to the left. */
+    z-index: 0;
+    --tag-tucked: hidden;
+    --tag-slide: 280ms;
+    .j-layer-button {
+      --tag-away: 175% 0;
+      --tag-delay: 1140ms; /* Runtime */
+      &:nth-child(2) { --tag-delay: 970ms; } /* Agent */
+      &:nth-child(3) { --tag-delay: 890ms; } /* Timeline */
+      &:nth-child(4) { --tag-delay: 1030ms; --tag-away: 190% 0; } /* Panels */
+      &:nth-child(5) { --tag-delay: 1090ms; --tag-away: 210% 0; } /* Preview */
+    }
+  }
+  .j-illustration[data-leaving='true'] .j-layer-list .j-layer-button span {
+    transition: translate 435ms var(--j-out);
+    translate: var(--tag-away);
+    .j-stage[data-fan] & {
+      /* Return under the edge before the rising plate uncovers it. */
+      transition: translate 155ms var(--j-in), visibility 0s 120ms;
+      visibility: hidden;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-stage .j-illustration[data-leaving='true'] .j-stack .j-runtime[data-lifting] {
+    transition: none;
+    translate: 0 0;
+    scale: 1;
+    clip-path: none;
+    transform-origin: center;
+    outline: none;
+    background: var(--astrid-panel);
+    box-shadow: 0 1px 5px #160a002b;
+    overflow: hidden;
+    > * {
+      translate: 0 400%;
+      transition: translate 290ms var(--j-out);
+    }
+  }
+  .j-stage:has(.j-illustration[data-leaving='true'] .j-runtime) .j-illustration .j-lakes {
+    --wait: 70ms;
+    --j-open: 565ms;
+    background-color: var(--astrid-panel);
+  }
+}
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-highlight='4'])
+  .astrid-player-surface,
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-highlight='2'])
+  .astrid-timeline-surface {
+  outline: 3px solid var(--j-orange);
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  .j-stage .j-rhythm {
+    left: 1%;
+    width: 98%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 24px;
+  }
+  .j-rhythm .j-wave {
+    grid-area: 1/2/3/3;
+    margin: 0;
+    height: clamp(72px, 16svh, 148px);
+  }
+  .j-rhythm strong {
+    align-self: end;
+  }
+  .j-rhythm small {
+    align-self: start;
+  }
+}
+@media (forced-colors: active) {
+  .j-layer-button[aria-selected='true'] {
+    text-decoration: underline;
+  }
+  .j-layer-button:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  /* All five layers share one connector gutter. The output window and
+     the messenger meet at the centre, with an equal amount of overhang. */
+  .j-stage .j-stack[data-layer] .j-work {
+    inset: 4% -15.74% auto auto;
+    width: max(231px, 37.27%);
+    height: var(--j-envelope);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: translate 380ms var(--j-ease);
+    }
+  }
+  /* The top of the open pair is 4% down the stage. Bring just the
+     example to the centre of the stack as chat folds into its corner. */
+  .j-track:has(.j-messenger[data-open='false']) .j-stack .j-work {
+    translate: 0 calc(var(--j-scene) * 0.46 - 50%);
+  }
+  .j-stage :is(.j-lakes, .j-rhythm) {
+    inset: calc(var(--j-panel-top) * 100%) 1% auto;
+    height: calc(var(--j-panel-height) * 100%);
+  }
+  .j-stage .j-lakes {
+    height: calc(var(--j-gallery-height) * 100%);
+  }
+  .j-stage .j-rhythm {
+    padding-block: 8px;
+  }
+  .j-stage .j-rhythm .j-wave {
+    height: calc(var(--j-scene) * 0.22);
+  }
+  .j-stack .j-agent,
+  .j-stack .j-runtime {
+    font-size: clamp(12px, 1vw, 15px);
+    padding-inline: 8px;
+  }
+  .j-stack :is(.j-agent, .j-runtime) span {
+    font-size: clamp(11px, 0.92vw, 14px);
+    padding: 5px clamp(4px, 0.6vw, 10px);
+  }
+  .j-layer-button span {
+    width: 17%;
+  }
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (max-width: 1199px) {
+  .j-stack .j-agent span:last-child {
+    display: none;
+  }
+  .j-stage .j-stack .j-runtime {
+    width: 60%;
+  }
+  .j-layer-button {
+    font-size: 11px;
+  }
+}
+
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  .j-stack:not([data-layer='0']) .j-agent .j-tool-slot {
+    font-weight: 550;
+    color: var(--j-receipt);
+    white-space: nowrap;
+  }
+  @container illustration (width < 348px) or (aspect-ratio >= 3/2) {
+    .j-stage .j-stack .j-agent span:last-child {
+      display: none;
+    }
+  }
+}
+
+/* Each installation stays on its own plate as the example climbs. */
+.j-stage .j-stack .j-runtime .j-runner,
+.j-stack .j-agent .j-tool-slot {
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.j-stack :is(.j-runner, .j-tool-slot) i {
+  grid-area: 1/1;
+  font-style: normal;
+}
+.j-stack .j-runtime .j-runner {
+  white-space: nowrap;
+}
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  @container illustration (width < 365px) or (aspect-ratio >= 3/2) {
+    .j-stage .j-stack .j-runtime > div:first-of-type {
+      display: none;
+    }
+  }
+}
+.astrid-public-site[data-audience][data-journey-scene='extend']
+  .astrid-surface.astrid-inspector-surface
+  [role='tablist'].grid-cols-4:has(> .j-installed-panel) {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 0.7fr;
+}
+.j-installed-panel {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  color: #421d06;
+  background: #ffb27b;
+  border-radius: 6px;
+  font-weight: 650;
+  font-size: var(--j-tab-size, 16px);
+  scale: 1 var(--j-tab-fit, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-installed-panel[data-installing='true'] {
+    animation: j-swap-in 370ms var(--j-rise) backwards;
+  }
+  [data-journey-paused='true'] :is(.j-installed-panel, .j-orbit-film) {
+    animation-play-state: paused;
+  }
+  .j-stack[data-layer='1'] {
+    &:has(.j-cable[data-routing]) {
+      .j-tool-original { visibility: visible; }
+      .j-tool-installed { visibility: hidden; }
+    }
+    &:has(.j-cable:not([data-routing])) {
+      .j-tool-original {
+        visibility: visible;
+        animation: j-swap-away 185ms ease-in forwards;
+      }
+      .j-tool-installed { animation: j-swap-in 330ms var(--j-rise) 95ms backwards; }
+    }
+  }
+  @keyframes j-swap-away {
+    to {
+      translate: 0 -80%;
+      opacity: 0;
+      visibility: hidden;
+    }
+  }
+  @keyframes j-swap-in {
+    from {
+      translate: 0 80%;
+      opacity: 0;
+    }
+  }
+}

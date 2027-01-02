@@ -1,5 +1,6 @@
+import { memo } from 'react';
 import { VisionDialog } from './VisionDialog';
-import ReactMarkdown from 'react-markdown';
+import { VisionMarkdown } from './VisionMarkdown';
 import { ChevronDown, ExternalLink } from 'lucide-react';
 import type { PublicVisionContent, PublicVisionProject } from './publicVisionContent';
 import { aspirationsForSubject, splitAspirationDetails, type VisionGapProjects, type VisionSubject } from './visionHierarchy';
@@ -19,7 +20,7 @@ function GapProjects({ projects }: { projects: PublicVisionProject[] }) {
           <article className="astrid-vision-project" data-project-id={project.id}>
             <div className="astrid-vision-project-summary-copy">
               <strong className="astrid-vision-project-title">{project.title}</strong>
-              <div className="astrid-vision-project-intro"><ReactMarkdown>{intro}</ReactMarkdown></div>
+              <div className="astrid-vision-project-intro"><VisionMarkdown>{intro}</VisionMarkdown></div>
             </div>
             <div className="astrid-vision-details-project-heading">
               <a href={project.githubUrl} target="_blank" rel="noreferrer"
@@ -37,10 +38,10 @@ function GapProjects({ projects }: { projects: PublicVisionProject[] }) {
 function AspirationDetails({ markdown }: { markdown: string }) {
   const { explanation, guidance, label } = splitAspirationDetails(markdown);
   return <>
-    {explanation && <ReactMarkdown>{explanation}</ReactMarkdown>}
+    {explanation && <VisionMarkdown>{explanation}</VisionMarkdown>}
     {guidance && <details className="astrid-vision-guidance">
       <summary><span>{label}</span><ChevronDown size={16} aria-hidden="true" /></summary>
-      <div className="astrid-vision-guidance-body"><ReactMarkdown>{guidance}</ReactMarkdown></div>
+      <div className="astrid-vision-guidance-body"><VisionMarkdown>{guidance}</VisionMarkdown></div>
     </details>}
   </>;
 }
@@ -50,7 +51,7 @@ function GapDesiredState({ markdown }: { markdown: string }) {
     <dl className="astrid-vision-details-gap-description">
       <div>
         <dt>Desired state</dt>
-        <dd><ReactMarkdown>{markdown}</ReactMarkdown></dd>
+        <dd><VisionMarkdown>{markdown}</VisionMarkdown></dd>
       </div>
     </dl>
   );
@@ -78,7 +79,7 @@ function AspirationGap({ content, item }: { content: PublicVisionContent; item: 
   );
 }
 
-export function VisionDetailDialog({
+export const VisionDetailDialog = memo(function VisionDetailDialog({
   content, subject, onSelect, onClose,
 }: {
   content: PublicVisionContent;
@@ -107,7 +108,7 @@ export function VisionDetailDialog({
                 <>
                   <div className="astrid-vision-details-description">
                     <p className="astrid-vision-details-statement">{entry.statement}</p>
-                    <ReactMarkdown>{entry.explanationMarkdown}</ReactMarkdown>
+                    <VisionMarkdown>{entry.explanationMarkdown}</VisionMarkdown>
                   </div>
                   <section className="astrid-vision-details-characteristics" aria-label="Goals">
                     <h3>Goals</h3>
@@ -139,7 +140,7 @@ export function VisionDetailDialog({
                   </section>
                 </>
               ) : (
-                <div className="astrid-vision-details-description"><ReactMarkdown>{entry.bodyMarkdown}</ReactMarkdown></div>
+                <div className="astrid-vision-details-description"><VisionMarkdown>{entry.bodyMarkdown}</VisionMarkdown></div>
               )}
               {hierarchy.legacyGaps.length > 0 && (
                 <section className="astrid-vision-details-gaps" aria-label="Current gaps and projects">
@@ -160,4 +161,4 @@ export function VisionDetailDialog({
               )}
     </VisionDialog>
   );
-}
+});

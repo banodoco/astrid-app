@@ -42,18 +42,40 @@ Local deviations from upstream, all under `?embed`:
   so the planet is never cropped at any zoom level. The post shader also
   fades alpha at the canvas edges (`edgeFade` in `src/renderer.js`, widening
   only beyond the fit range) as a safety net for landmark-focus shifts.
-  Bump the `?v=26` asset version when files in this copy change.
+  Bump the `?v=32` asset version when files in this copy change.
 - `src/main.js`: the `K` compare shortcut is ignored in embed mode (the
   concept-art `references/` are not shipped in the embed copy).
-- `src/main.js`: time sync with the host page. The planet posts its displayed
-  time to the parent once per displayed minute, and accepts
-  `living-planet:set-time` messages from the parent (ignored when the target
-  minute already matches, which stops echo loops). The host seeds the
-  initial hour from its own sky session, so the planet defaults to page time
-  and dragging it turns the page sky with it.
+- The host seeds the local hour, orientation and twilight bounds together.
+  The scene uses the same sunrise and sunset as the page in `src/daylight.js`.
+  Only a visitor turning the scene sends a new hour to the page. A clock
+  update rotates the scene by 15 degrees per hour without echoing it back.
+  Rebuild from the app root with
+  `node_modules/.bin/esbuild public/living-planet/src/main.js --format=esm --minify --external:three --bundle --outfile=public/living-planet/planet.bundle.js`.
+- The scene clock (`src/pages/Home/planet/listeningTime.js`) and the
+  first-draw fence (`src/pages/Home/planet/firstFrame.js`) live in the app
+  source because the app's compact planet imports the same two modules and
+  Vite serves the public directory at the root path, so app code cannot be
+  imported from it. `src/listening.js` and `src/main.js` import them from
+  there; the rebuild command above still resolves and inlines them, and
+  `planet.bundle.js` is byte-for-byte the pre-bundled copy.
+- The embed holds its first sharp frame. The host waits for GPU completion
+  while the projected surface shimmers, then resolves into that exact frame
+  once. `living-planet:denoise-finish` releases the simulation. Pausing an
+  intact canvas does not restart this sequence.
+- The artist takes an automatic listening break between ComfyUI runs.
+  `src/listening.js` shares a clock with the monitor, headphones, arms and
+  notes. The three silent `melih-*.webp` sheets split the supplied portrait
+  clip at 0, 10 and 20 seconds. Each uses 36×64 frames at 15 fps in a 10×15
+  grid. Only one sheet loads per break while the room faces the camera.
+- On the compact planet, `studio-screen.webp` holds 180 views of the monitor
+  at 48×32 in a 15×12 grid, including both app switches. The studio head and
+  screen occupy groups 5 and 6 of the existing mesh. After geometry edits,
+  run `node scripts/astrid-landing/bake-mobile-planet.mjs` followed by
+  `node scripts/astrid-landing/bake-mobile-planet-preview.mjs`.
+- Playback stays on the monitor. The embedded planet only handles rotation.
 - Not shipped: `work/`, `docs/`, `references/`, `server.mjs`, `package.json`.
 
-All embed assets carry a `?v=26` cache-bust (stylesheet, pre-bundled entry and
+All embed assets carry a `?v=32` cache-bust (stylesheet, pre-bundled entry and
 an import map pinning the vendored three modules): bump the version whenever
 files in this copy change, or long-lived host tabs keep running the old build.
 

@@ -1,3 +1,4 @@
+import { startVisionResponse } from './publicVisionRequest';
 import { VISION_PATH } from './publicAstridLinks';
 import { conservePublicData } from './publicAstridNetwork';
 import { MOBILE_PLANET_QUERY } from './planet/planetLayout';
@@ -42,6 +43,7 @@ export function preloadVisibleContent() {
     document.head.append(link);
     return;
   }
+  startVisionResponse();
   if (location.hash || typeof WebGL2RenderingContext === 'undefined'
     || typeof DecompressionStream !== 'function' || !window.matchMedia?.(MOBILE_PLANET_QUERY).matches) return;
   try {

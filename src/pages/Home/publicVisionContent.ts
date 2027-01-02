@@ -2,10 +2,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { conservePublicData } from './publicAstridNetwork';
 import { latestPublishedRelease, verifiedRelease } from './publicVisionHighlights';
 
-// CI publishes this static file from reviewed Astrid Dev main commits.
-// The browser uses HTTP caching and never needs an Astrid App content release.
-export const PUBLIC_VISION_URL =
-  'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
+import { takeVisionResponse } from './publicVisionRequest';
+export { PUBLIC_VISION_URL } from './publicVisionRequest';
 export const PUBLIC_VISION_REPO_URL = 'https://github.com/banodoco/astrid-dev';
 
 /** One shared editorial format for pillars and guiding principles.
@@ -292,13 +290,7 @@ export function usePublishedVersion() {
 function requestPublicVisionContent(): Promise<PublicVisionContent> {
   if (bundled) return Promise.resolve(bundled);
   if (pending) return pending;
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 10_000);
-  pending = fetch(PUBLIC_VISION_URL, {
-    signal: controller.signal, credentials: 'same-origin', mode: 'cors', cache: 'default',
-  }).then(async response => {
-    if (!response.ok) throw new Error('Vision feed unavailable');
-    const raw = await response.text();
+  pending = takeVisionResponse().then(raw => {
     if (cached?.raw === raw) {
       fresh = cached.content;
       return fresh;
@@ -311,7 +303,6 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
     for (const listener of versionListeners) listener();
     return next;
   }).finally(() => {
-    window.clearTimeout(timeout);
     pending = null;
   });
   return pending;

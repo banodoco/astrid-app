@@ -70,13 +70,15 @@ export const NORTH_STAR_ART = {
 export function NorthStarMink({ art }: { art: NorthStarArt }) {
   return (
     <div className="astrid-vision-principle-art" aria-hidden="true" style={{ '--art-w': art.w, '--art-h': art.h } as CSSProperties}>
-      <img className="astrid-vision-art-base" src={art.base} alt="" />
+      <img className="astrid-vision-art-base" loading="lazy" decoding="async" src={art.base} alt="" />
       {art.layers.map((layer) => (
         <img
           key={layer.part}
           className="astrid-vision-art-layer"
           data-part={layer.part}
           data-behind={layer.behind || undefined}
+          loading="lazy"
+          decoding="async"
           src={layer.src}
           alt=""
           style={{ '--x': layer.x, '--y': layer.y, '--w': layer.w } as CSSProperties}

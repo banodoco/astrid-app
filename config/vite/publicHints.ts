@@ -22,6 +22,13 @@ export function publicHints(bundle: OutputBundle) {
     for (const chunk of chunks) {
       if (chunk.name === 'publicBootstrap' || chunk.name === room) visit(chunk.fileName);
     }
+    // These small, same-origin subsets are otherwise discovered on the
+    // first layout. Avoid a second pass over an already mounted editor.
+    // Vision uses only the regular face until its dynamic feed arrives.
+    for (const file of Object.keys(bundle)) {
+      if (!/^assets\/Inter-(Regular|Medium|Bold)-Public-[\w-]+\.woff2$/.test(file)) continue;
+      if (room === 'PublicAstridShell' || file.includes('-Regular-')) files.add(file);
+    }
     return [...files];
   };
   // Match Vite's CORS mode. Stylesheets are applied in Vite's order, with
@@ -33,6 +40,7 @@ export function publicHints(bundle: OutputBundle) {
     files.forEach(function(file){
       var link=document.createElement("link");
       if(file.endsWith(".css")){link.rel="preload";link.as="style"}
+      else if(file.endsWith(".woff2")){link.rel="preload";link.as="font"}
       else{link.rel="modulepreload";link.as="script"}
       link.crossOrigin="";
       link.href="/"+file;

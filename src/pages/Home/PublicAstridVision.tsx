@@ -128,7 +128,7 @@ function Tinkerer({ active }: { active: boolean }) {
   }, [active]);
   return (
     <div className="astrid-vision-tinkerer" ref={ref} aria-hidden="true" data-animating={active && inView || undefined}>
-      <img src="/astrid-mink-tinkering.png" alt="" />
+      <img loading="lazy" decoding="async" src="/astrid-mink-tinkering.png" alt="" />
       <span className="astrid-vision-spark-frame"><span className="astrid-vision-sparks" /></span>
     </div>
   );

@@ -75,6 +75,26 @@ describe('shared public vision loading', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('shares the direct Vision download even when the response arrives before React', async () => {
+    const fetch = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetch);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    history.replaceState(null, '', '/vision');
+    try {
+      const {preloadVisibleContent} = await import('./publicRooms');
+      preloadVisibleContent();
+      expect(fetch).toHaveBeenCalledOnce();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const {usePublicVisionContent} = await import('./publicVisionContent');
+      const hook = renderHook(usePublicVisionContent);
+      await waitFor(() => expect(hook.result.current.content?.vision.title).toBe(visionFixture().vision.title));
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      history.replaceState(null, '', '/');
+      document.head.querySelectorAll('link[rel="preload"]').forEach(node => node.remove());
+    }
+  });
+
   it('joins a pending Home preload instead of making a second request', async () => {
     const request = deferredResponse();
     const fetch = vi.fn(() => request.promise); vi.stubGlobal('fetch', fetch);

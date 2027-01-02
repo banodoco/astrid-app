@@ -152,6 +152,109 @@ function safeJsonParse<T>(raw: string | null, fallback: T): T {
 }
 
 // ---------------------------------------------------------------------------
+// Runtime app-state size budget
+// ---------------------------------------------------------------------------
+
+/**
+ * Ceiling Runtime enforces on one app-state value (`RuntimeService.APP_STATE_MAX_BYTES`).
+ *
+ * Runtime measures the canonical JSON of the content in UTF-8 bytes and answers
+ * 422 above it, so every value written here — the `{"value":"…"}` envelope
+ * included — must stay inside the limit.
+ */
+const APP_STATE_VALUE_MAX_BYTES = 16_384;
+
+/** UTF-8 byte length of a well-formed string, without allocating an encoded copy. */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code < 0xd800 || code > 0xdfff) {
+      bytes += 3;
+    } else if (code < 0xdc00 && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
+      bytes += 4;
+      index += 1;
+    } else {
+      bytes += 3; // unpaired surrogate, encoded as the U+FFFD replacement
+    }
+  }
+  return bytes;
+}
+
+/**
+ * Exact UTF-8 byte count Runtime measures for a value stored under a key: the
+ * canonical JSON of the `{ value }` content, including the escaping Runtime
+ * applies to the quotes and backslashes inside the value itself.
+ */
+function appStateValueBytes(value: string): number {
+  return utf8ByteLength(JSON.stringify({ value }));
+}
+
+/** Characters of free-form message text kept when an event has to be summarised. */
+const EVENT_SUMMARY_MESSAGE_CHARS = 512;
+
+/** Truncate free-form text, never splitting a surrogate pair. */
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const lead = text.charCodeAt(maxChars - 1);
+  const end = lead >= 0xd800 && lead <= 0xdbff ? maxChars - 1 : maxChars;
+  return `${text.slice(0, end)}…`;
+}
+
+/**
+ * Keep an event too large to store whole as a bounded summary.
+ *
+ * Identity and kind survive and the head of the message still explains what
+ * happened; the potentially huge remainder (detail, diagnostic, stack) is
+ * replaced by its measured size, so the record of the failure outlives it.
+ */
+function summarizeOversizedEvent(event: ExtensionLifecycleEvent): ExtensionLifecycleEvent {
+  return Object.freeze({
+    id: truncateText(event.id, 128),
+    extensionId: truncateText(event.extensionId, 128),
+    kind: event.kind,
+    timestamp: truncateText(event.timestamp, 64),
+    message: `${truncateText(event.message, EVENT_SUMMARY_MESSAGE_CHARS)} [truncated: event exceeded the app-state size budget]`,
+    detail: Object.freeze({ truncated: true, originalBytes: appStateValueBytes(JSON.stringify([event])) }),
+  });
+}
+
+/**
+ * Bound the appended event log to the Runtime app-state ceiling.
+ *
+ * Runtime refuses oversized app-state content with a 422, so an unbounded
+ * appender wedges for good: once the log crosses the limit every later append
+ * rewrites an oversized value and is rejected. Oldest events are evicted first,
+ * and an event too large to fit even on its own is summarised before eviction
+ * runs, so no write built here can be oversized and no history is discarded on
+ * behalf of an event that could not be stored anyway.
+ */
+function boundEventLog(events: ExtensionLifecycleEvent[]): ExtensionLifecycleEvent[] {
+  const newest = events[events.length - 1];
+
+  // An event that cannot fit alone is summarised rather than stored whole.
+  if (appStateValueBytes(JSON.stringify([newest])) > APP_STATE_VALUE_MAX_BYTES) {
+    events[events.length - 1] = summarizeOversizedEvent(newest);
+  }
+
+  // Common case: the log fits, so nothing is copied.
+  if (appStateValueBytes(JSON.stringify(events)) <= APP_STATE_VALUE_MAX_BYTES) {
+    return events;
+  }
+
+  // Evict oldest-first, re-measuring the serialized envelope Runtime will check.
+  const survivors = events.slice();
+  while (survivors.length > 1 && appStateValueBytes(JSON.stringify(survivors)) > APP_STATE_VALUE_MAX_BYTES) {
+    survivors.shift();
+  }
+  return survivors;
+}
+
+// ---------------------------------------------------------------------------
 // Provider-backed repository implementation
 // ---------------------------------------------------------------------------
 
@@ -352,7 +455,7 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
       }
 
       events.push(event);
-      return JSON.stringify(events);
+      return JSON.stringify(boundEventLog(events));
     });
   }
 

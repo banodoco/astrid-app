@@ -30,6 +30,12 @@ export interface TimelineDraftRecord {
   outboxOwnerId?: string;
   updatedAt: string;
   baseHeadRevisionId?: string | null;
+  /**
+   * Runtime acceptance identity of the adopted base head, recorded with the
+   * rest of the pin. A draft that never recorded one cannot be given the
+   * current head's publication: its exact base is unprovable.
+   */
+  baseHeadPublicationId?: string | null;
   /** Scope evidence for immutable-head recovery; legacy unscoped heads are untrusted. */
   baseHeadProjectId?: string;
   baseHeadTimelineId?: string;
@@ -45,6 +51,7 @@ export interface TimelineDraftRecoveryMetadata {
   /** Durable local save owner, when the draft mirrors an outbox. */
   outboxOwnerId?: string;
   baseHeadRevisionId?: string | null;
+  baseHeadPublicationId?: string | null;
   baseHeadProjectId?: string;
   baseHeadTimelineId?: string;
   baseCanonicalGraph?: Record<string, unknown>;
@@ -54,9 +61,10 @@ export interface TimelineDraftRecoveryMetadata {
 
 /**
  * Move a queued descendant draft onto the immutable head acknowledged by its
- * predecessor. The compare is deliberately scoped by owner and full head
- * identity: an older ACK must never rewrite a newer edit or a draft from
- * another project/timeline.
+ * predecessor. The compare is deliberately scoped by owner and the whole head
+ * pin (project, timeline, revision and publication): an older ACK must never
+ * rewrite a newer edit, a differently based draft, or a draft from another
+ * project/timeline.
  */
 export async function advanceTimelineDraftBaseAfterHeadAcknowledgement(
   recoveryKey: string,
@@ -77,13 +85,15 @@ export async function advanceTimelineDraftBaseAfterHeadAcknowledgement(
         || current.ownerId !== ownerId
         || current.baseHeadProjectId !== expectedHead.projectId
         || current.baseHeadTimelineId !== expectedHead.timelineId
-        || current.baseHeadRevisionId !== expectedHead.headRevisionId) return;
+        || current.baseHeadRevisionId !== expectedHead.headRevisionId
+        || (current.baseHeadPublicationId ?? null) !== (expectedHead.headPublicationId ?? null)) return;
 
       store.put({
         ...current,
         baseHeadProjectId: acknowledgedHead.projectId,
         baseHeadTimelineId: acknowledgedHead.timelineId,
         baseHeadRevisionId: acknowledgedHead.headRevisionId,
+        baseHeadPublicationId: acknowledgedHead.headPublicationId ?? null,
       });
       updated = true;
     });
@@ -123,7 +133,7 @@ function buildKey(timelineId: string): string {
   return timelineId;
 }
 
-function createDraftRecord(
+export function createTimelineDraftRecord(
   timelineId: string,
   draft: Record<string, unknown>,
   baseVersion: number,
@@ -142,6 +152,9 @@ function createDraftRecord(
       : {}),
     ...(recoveryMetadata.baseHeadProjectId !== undefined ? { baseHeadProjectId: recoveryMetadata.baseHeadProjectId } : {}),
     ...(recoveryMetadata.baseHeadTimelineId !== undefined ? { baseHeadTimelineId: recoveryMetadata.baseHeadTimelineId } : {}),
+    ...(recoveryMetadata.baseHeadPublicationId !== undefined
+      ? { baseHeadPublicationId: recoveryMetadata.baseHeadPublicationId }
+      : {}),
     ...(recoveryMetadata.baseCanonicalGraph
       ? { baseCanonicalGraph: recoveryMetadata.baseCanonicalGraph }
       : {}),
@@ -174,7 +187,7 @@ export async function saveTimelineDraftIfOwner(
     return false;
   }
   const database = await openDatabase();
-  const candidate = createDraftRecord(timelineId, draft, baseVersion, recoveryMetadata);
+  const candidate = createTimelineDraftRecord(timelineId, draft, baseVersion, recoveryMetadata);
   const saved = await new Promise<boolean>((resolve, reject) => {
     const transaction = database.transaction(DRAFT_STORE_NAME, 'readwrite');
     const store = transaction.objectStore(DRAFT_STORE_NAME);
@@ -210,7 +223,7 @@ export async function saveTimelineDraft(
     return;
   }
   const database = await openDatabase();
-  const record = createDraftRecord(timelineId, draft, baseVersion, recoveryMetadata);
+  const record = createTimelineDraftRecord(timelineId, draft, baseVersion, recoveryMetadata);
   await new Promise<void>((resolve, reject) => {
     const transaction = database.transaction(DRAFT_STORE_NAME, 'readwrite');
     transaction.objectStore(DRAFT_STORE_NAME).put(record);
@@ -218,6 +231,38 @@ export async function saveTimelineDraft(
     transaction.addEventListener('error', () => reject(transaction.error));
   });
   database.close();
+}
+
+/**
+ * Replace the stored draft `expected` with `successor`, and only that exact record. The slot is shared between tabs and
+ * no field of a record proves who wrote it last, so the whole record is compared in the transaction that writes, with
+ * `isCurrent` asked there too. False means the slot was left as it was.
+ */
+export async function replaceTimelineDraftIfUnchanged(
+  expected: TimelineDraftRecord,
+  successor: TimelineDraftRecord,
+  isCurrent: () => boolean = () => true,
+): Promise<boolean> {
+  if (expected.key !== successor.key) throw new Error('A draft can only replace one in its own slot');
+  const database = await openDatabase();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const transaction = database.transaction(DRAFT_STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(DRAFT_STORE_NAME);
+      const request = store.get(expected.key);
+      let replaced = false;
+      request.addEventListener('success', () => {
+        if (JSON.stringify(request.result) !== JSON.stringify(expected) || !isCurrent()) return;
+        store.put(successor);
+        replaced = true;
+      });
+      transaction.addEventListener('complete', () => resolve(replaced));
+      transaction.addEventListener('abort', () => reject(transaction.error ?? new Error('Draft transaction aborted')));
+      transaction.addEventListener('error', () => reject(transaction.error));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 export async function loadTimelineDraft(

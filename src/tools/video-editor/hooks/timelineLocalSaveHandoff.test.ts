@@ -430,8 +430,8 @@ describe('upstream local document handoff', () => {
     await env.session.dispose();
   });
 
-  it('a single-row clip removal is one list.remove at the clips collection (Runtime 4c18af59 shape)', async () => {
-    const env = await environment(false, true, ['authored', 'sibling']);
+  it('a single-row clip removal with declared dependencies is one list.remove at the clips collection (Runtime 4c18af59 shape)', async () => {
+    const env = await environment(false, true, ['authored', 'sibling'], { astrid: { group: 'pair' } });
     const next = structuredClone(env.source);
     next.config.clips = next.config.clips.filter((clip) => clip.id !== 'sibling');
     await env.handoff.capture(next);

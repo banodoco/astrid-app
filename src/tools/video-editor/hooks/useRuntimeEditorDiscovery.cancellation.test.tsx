@@ -112,4 +112,38 @@ describe("Runtime editor discovery cancellation", () => {
     await flushQueryNotifications();
     expect(hook.result.current.timelinesQuery.data?.map((row) => row.timeline_id)).toEqual(["fresh"]);
   });
+
+  it("fences edit-time reads from the previous project after a switch", async () => {
+    const other: Project = { ...project, project_id: "project-b", slug: "project-b" };
+    vi.spyOn(AstridRuntimeClient.prototype, "listProjects").mockResolvedValue([project, other]);
+    vi.spyOn(AstridRuntimeClient.prototype, "listTimelines").mockImplementation(async (id: string) => [
+      { project_id: id, timeline_id: `${id}-main`, name: "Main", head_revision_id: `rev-${id}`, head_publication_id: `pub-${id}` },
+    ]);
+    const stale = deferred<string | null>();
+    const edits = vi.spyOn(AstridRuntimeClient.prototype, "latestTimelineEditAt")
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue("2026-02-02T00:00:00Z");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const hook = renderHook(
+      ({ id }: { id: string }) =>
+        useRuntimeEditorDiscovery({ enabled: true, projectId: id, open: false, retry: 0 }),
+      { initialProps: { id: "project-a" }, wrapper },
+    );
+    await flushQueryNotifications();
+    await flushQueryNotifications();
+    expect(edits.mock.calls[0]).toEqual(["project-a", "project-a-main"]);
+
+    hook.rerender({ id: "project-b" });
+    await flushQueryNotifications();
+    await flushQueryNotifications();
+    expect(edits).toHaveBeenCalledWith("project-b", "project-b-main");
+    expect(hook.result.current.timelineEditQueries.map((query) => query.data)).toEqual(["2026-02-02T00:00:00Z"]);
+
+    await act(async () => stale.resolve("2000-01-01T00:00:00Z"));
+    await flushQueryNotifications();
+    expect(hook.result.current.timelineEditQueries.map((query) => query.data)).toEqual(["2026-02-02T00:00:00Z"]);
+  });
 });

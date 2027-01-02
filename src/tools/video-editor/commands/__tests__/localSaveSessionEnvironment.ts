@@ -86,7 +86,8 @@ export function environment(isRecoveryOwner: (ownerId: string) => Promise<boolea
     return handoff.capture(guardedSource);
   };
   /** Writes an owner row directly, as an older build left it (a row no claim of this build would leave empty). */
-  const putRow = (row: { scope: typeof scope; ownerId: string; generation?: number; intents?: unknown[]; accepted?: unknown }) =>
+  const putRow = (row: { scope: typeof scope; ownerId: string; generation?: number; intents?: unknown[];
+    accepted?: unknown; pending?: unknown }) =>
     new Promise<void>((resolve, reject) => {
       const open = (idb as unknown as IDBFactory).open('astrid.command-outbox', 1);
       open.addEventListener('upgradeneeded', () => { if (!open.result.objectStoreNames.contains('owners')) open.result.createObjectStore('owners'); });

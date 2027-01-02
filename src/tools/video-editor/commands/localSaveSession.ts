@@ -1,14 +1,16 @@
-import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { CanonicalDocument, CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
-import { classifyRuntimeCommitFailure, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
+import { classifyRuntimeCommitFailure, oversizedTimelineBody, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
-import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
+import { isTimelineVersionConflictError, TimelineSaveError, type TimelineCommandBasis, type TimelineCommitResult, type TimelineSaveFailure } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
+import { bareDeletedClips, parentClipRow } from './bareClipDelete.ts';
 import { documentPatchIntent } from './documentPatchIntent.ts';
 import {
   createCommitOutbox,
   toOutboxJson,
   type ClaimedOutbox,
+  type OutboxHead,
   type OutboxJson,
   type OutboxIntent,
   type OutboxRecord,
@@ -16,10 +18,11 @@ import {
 } from './commitOutbox.ts';
 
 /**
- * A new edit was declined because earlier retained saves are still unresolved or replaying. It never entered
- * the queue, so the caller undoes it on screen and says why. Plan 18 CC-5 deletes the declines: a new edit then
- * queues behind the retained ones. (Awaiting the replay here is not enough: the edit was authored on the
- * handoff's chain, which only a flush re-bases, so it would fail the same-document check once the replay ends.)
+ * A new edit was declined: earlier retained saves are still unresolved or replaying, or its own request could never
+ * be sent (over the Runtime's body limit). It never entered the queue, so the caller undoes it on screen and says why.
+ * Plan 18 CC-5 deletes the first kind: a new edit then queues behind the retained ones. (Awaiting the replay here is
+ * not enough: the edit was authored on the handoff's chain, which only a flush re-bases, so it would fail the
+ * same-document check once the replay ends.)
  */
 export class LocalSaveDeclined extends Error {}
 
@@ -50,6 +53,12 @@ export interface LocalSaveState {
   notice?: string;
   /** A refused timeline.inverse whose guarded address changed intervening: no Keep choice exists. */
   refusedUndo?: true;
+  /**
+   * Set on a `retry` state whose automatic retries are spent. Nothing is sent until the person resumes (Try again,
+   * or their next save), which asks the Runtime about the same request under the same key. The outcome is still
+   * unknown: this never means the change was refused.
+   */
+  needsAttention?: true;
 }
 
 interface Options {
@@ -67,6 +76,16 @@ interface Options {
   changed(state: LocalSaveState): void;
   /** Called each time an intent is accepted: the save is making progress. */
   progress?(): void;
+  /**
+   * Every edit retained by a recovered owner has been accepted. `document` is the last of them as it was authored,
+   * which the accepted head can differ from when the Runtime merged it with another editor's change.
+   */
+  recoverySettled?(ownerId: string, document: OutboxJson): void;
+  /**
+   * Runs one due automatic retry. An editor flushes through its own handoff here, so a save accepted by a retry moves
+   * the baseline of the next edit exactly as one it waited for does. Without it the session only sends.
+   */
+  retry?(): Promise<unknown>;
 }
 
 const same = (a: OutboxJson, b: OutboxJson): boolean => {
@@ -115,20 +134,84 @@ export function isPermanentLocalSaveRejection(state: LocalSaveState | null | und
     && PERMANENT_REJECTION_KINDS.has(rejectionKind(state.error) ?? '');
 }
 
+function tooLargeReason(error: unknown): string {
+  const details = error instanceof ApiError ? error.details : undefined;
+  const bytes = details?.limit_bytes ?? details?.max_bytes;
+  const needed = typeof details?.size_bytes === 'number' ? ` and it needs ${details.size_bytes}` : '';
+  const limit = typeof bytes === 'number' ? ` The limit is ${bytes} bytes${needed}.`
+    : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
+  return `This change is too large to save.${limit}`;
+}
+
 /** User-facing reason for a permanent rejection; undefined keeps the raw error message. */
 function permanentRejectionMessage(kind: RuntimeCommitFailureKind, error: unknown): string | undefined {
-  if (kind === 'too_large') {
-    const details = error instanceof ApiError ? error.details : undefined;
-    const limit = typeof details?.max_bytes === 'number' ? ` The limit is ${details.max_bytes} bytes.`
-      : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
-    return `This change is too large to save.${limit} Your changes are kept here but have not been saved.`;
-  }
+  if (kind === 'too_large') return `${tooLargeReason(error)} Your changes are kept here but have not been saved.`;
   if (kind === 'unsupported_route') return 'This version of Astrid does not support this save. Your changes are kept but not saved until Astrid is updated.';
   if (kind === 'rejected_request' || kind === 'refused') return `${errorMessage(error)}. Your changes are kept but not saved.`;
   if (kind === 'validation') return `The Runtime rejected this change as invalid: ${errorMessage(error)}. Your changes are kept here but have not been saved.`;
   if (kind === 'authorization') return 'The Runtime did not authorize this save. Your changes are kept here but have not been saved.';
   return undefined;
 }
+/** The one sentence for a `409 head_busy`: nothing was accepted and the exact request will be sent again. */
+export const HEAD_BUSY_COPY = 'Astrid was finishing another change when this save arrived, so it was not accepted yet. '
+  + 'Your changes are kept and will be sent again.';
+/** A `409 head_busy` is the Runtime saying its inputs moved while it verified this request. */
+function isHeadBusyRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
+    && error.details !== null && typeof error.details === 'object' && !Array.isArray(error.details)
+    && error.details.reason === 'head_busy';
+}
+// A read that never answered, and an owner another tab already claimed, are stated only by the
+// transport's own words: neither is a class this code throws, so the words are the whole signal.
+const UNANSWERED = /\b(timed out|timeout|did not answer|did not respond)\b/i;
+const HELD_ELSEWHERE = /\balready claimed\b/i;
+
+/**
+ * Why a save could not start, in the terms the save bar names it, or undefined
+ * when nothing here can classify it truthfully. Types and the Runtime's own
+ * refusal fields decide; the two message tests cover transport failures that
+ * arrive as plain errors.
+ */
+export function saveFailureOf(error: unknown): TimelineSaveFailure | undefined {
+  if (error instanceof TimelineSaveError && error.failure) return error.failure;
+  if (isTimelineVersionConflictError(error)) return 'publication-moved';
+  if (isHeadBusyRefusal(error)) return 'head-busy';
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return 'timed-out';
+  const message = errorMessage(error);
+  if (UNANSWERED.test(message)) return 'timed-out';
+  if (HELD_ELSEWHERE.test(message)) return 'held-elsewhere';
+  return undefined;
+}
+const SAVE_FAILURES: readonly TimelineSaveFailure[] = ['missing-pin', 'publication-moved', 'head-busy', 'timed-out', 'held-elsewhere'];
+/** The typed reason stored on a save state, when one was recorded. */
+export function storedSaveFailure(error: OutboxJson | undefined): TimelineSaveFailure | undefined {
+  const record = error && typeof error === 'object' && !Array.isArray(error) ? error : undefined;
+  const recorded = SAVE_FAILURES.find((candidate) => candidate === record?.failure);
+  if (recorded) return recorded;
+  // A state written before this field existed, or by a writer with no class to
+  // inspect, still names a timeout or a lock another tab holds in its own words.
+  const message = typeof record?.message === 'string' ? record.message : undefined;
+  return message === undefined ? undefined : saveFailureOf(message);
+}
+/**
+ * User-facing reason for a typed refusal that stays retryable. The Runtime's
+ * `head_busy` says its inputs moved while this request verified them and that
+ * nothing was accepted: the person has nothing to do but let it be sent again,
+ * so the Runtime's own site name is never what the bar shows.
+ */
+function retryableReasonMessage(error: unknown): string | undefined {
+  return isHeadBusyRefusal(error) ? HEAD_BUSY_COPY : undefined;
+}
+/** Shown once the automatic retries are spent; it claims neither that the change was saved nor that it was refused. */
+export const NEEDS_ATTENTION_COPY = 'Astrid has not confirmed this save after several tries, so it has stopped trying. '
+  + 'Your changes are kept. Try again to check whether it was saved and to finish saving.';
+
+/** The outbox error for a failed send or a request refused before it: one shape for both. */
+function failureError(kind: RuntimeCommitFailureKind, message: string, error: unknown): OutboxJson {
+  return toOutboxJson({ kind, message,
+    ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) });
+}
+
 const dtoGap = { code: 'commit_contract_unavailable',
   message: 'Local edit retained. Saving this edit requires the generated v2 doc.patch contract.' };
 
@@ -155,12 +238,65 @@ function isSingleTrackLabelDraft(record: OutboxRecord): boolean {
     && typeof change.value === 'string';
 }
 
+/** The exact wire request for one stored intent on `head`. Only the base pair advances: original operands, reads, step
+ * IDs and allocated entity IDs come directly from the persisted intent. */
+function commitRequest(scope: OutboxScope, original: StoredSave, intentId: string, head: OutboxHead): CommitRequest {
+  const patch = original.documentIntent as Record<string, OutboxJson> | undefined;
+  const commands: CommitRequest['commands'] = original.commands ?? [{ schema_version: 1,
+    op: 'doc.patch', version: '1', select: null, created: patch!.created as string[], args: { changes: patch!.changes } }];
+  const metadata = patch ? { steps: [{ ...patch.step as Record<string, OutboxJson>,
+    command_ordinals: [0], patch: patch.changes }],
+    merge: patch.merge ?? (patch.reads === undefined ? 'atomic' : 'fields'),
+    ...(patch.reads === undefined ? {} : { reads: patch.reads }) }
+    : { steps: original.steps ?? [{ id: intentId, label: original.label, intent: original.label, tags: [],
+      command_ordinals: commands.map((_, index) => index), patch: [] }], merge: 'fields',
+      ...(original.reads === undefined ? {} : { reads: original.reads }) };
+  const request: CommitRequest = { api_version: 1, project_id: scope.projectId, timeline_id: scope.timelineId,
+    base_revision_id: head.revisionId, base_publication_id: head.publicationId,
+    commands, source: { via: 'app' } };
+  Object.assign(request, { label: original.label, dry_run: false });
+  if (original.rationale !== undefined) request.rationale = original.rationale;
+  if (original.group_id !== undefined) request.group_id = original.group_id;
+  if (supportsFullV2Commit()) Object.assign(request, metadata);
+  return request;
+}
+
+/**
+ * Whether `base` still holds the version of clip `id` this save was authored on: the one on the person's screen, with
+ * every earlier local edit in it, stored with the intent. An unknown base proves nothing.
+ *
+ * A bare clip.delete names its clip and carries no copy of it, so the Agent deletes whatever version its pinned base
+ * holds. That base moves by itself when an earlier save is accepted, and the accepted head can include another
+ * editor's change to the clip.
+ */
+function holdsAuthoredClip(save: StoredSave, base: CanonicalDocument | undefined, id: string): boolean {
+  const authored = parentClipRow(save.before as unknown as CanonicalDocument, id);
+  const now = base && parentClipRow(base, id);
+  return authored !== undefined && now !== undefined && same(authored as OutboxJson, now as OutboxJson);
+}
+
+/**
+ * Whether resending this chain on `latest` would delete a version of a clip its author never saw. Only clips the chain
+ * started from can be compared yet: one it creates is checked when its own delete is dispatched.
+ */
+function deletesChangedClip(record: OutboxRecord, latest: TimelineCommandBasis): boolean {
+  const first = saveOf(record.intents[0].payload);
+  return record.intents.some((intent) => bareDeletedClips(saveOf(intent.payload).commands)
+    .some((id) => parentClipRow(first.before as unknown as CanonicalDocument, id) !== undefined
+      && !holdsAuthoredClip(first, latest.canonicalDocument, id)));
+}
+
+/** Shown when a delete was not sent because its clip is no longer the one the person deleted. */
+export const CHANGED_CLIP_COPY = 'A clip you deleted was changed somewhere else, so it was not deleted. Your change is kept here but has not been saved.';
+
 /** One existing durable owner; commands and guards are never recaptured after an ACK. */
 export async function createLocalSaveSession(options: Options) {
   const storage = options.outboxes ?? createCommitOutbox({
     isRecoveryOwner: hasOutboxRecoveryDraft,
   });
   let basis = clone(options.initial);
+  // The head an explicit Keep moved the rejected chain to; it is not adopted, so `basis` does not name it.
+  let rebased: TimelineCommandBasis | undefined;
   let displayBasis = clone(options.initial);
   let document = toOutboxJson(options.document);
   let box: ClaimedOutbox | undefined;
@@ -174,13 +310,18 @@ export async function createLocalSaveSession(options: Options) {
   let adoptedAcceptance: string | undefined;
   let replaying = false;
   let rejectedDisplayReady = false;
+  // The last authored document of a recovered owner, until all its retained edits are accepted.
+  let recovering: OutboxJson | undefined;
   let recoveryError: unknown;
   let writeError: unknown;
   let state: LocalSaveState = { status: 'saved', recoverableOwners: [] };
-  // An unavailable Runtime is retried on its own, doubling the wait up to 30 s; Try again retries at once.
+  // An unavailable Runtime is retried on its own, doubling the wait up to 30 s, for about two minutes; Try again
+  // retries at once and starts over.
   const RETRY_FIRST_MS = 1000;
   const RETRY_MAX_MS = 30_000;
+  const RETRY_LIMIT = 8;
   let retryDelay = RETRY_FIRST_MS;
+  let retries = 0;
   // Bumped first thing by Discard: a send loop that started before it must not dispatch another request.
   let discardEpoch = 0;
   let discarding = false;
@@ -191,11 +332,16 @@ export async function createLocalSaveSession(options: Options) {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
   }
+  function restartRetries() {
+    retryDelay = RETRY_FIRST_MS;
+    retries = 0;
+  }
   function scheduleRetry() {
     clearRetry();
+    retries++;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
-      if (!closed && box && state.status === 'retry') void pump().catch(() => {});
+      if (!closed && box && state.status === 'retry') void (options.retry?.() ?? pump()).catch(() => {});
     }, retryDelay);
     retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
   }
@@ -204,6 +350,8 @@ export async function createLocalSaveSession(options: Options) {
     if (closed) return;
     state = { ...state, status, ...(error === undefined ? {} : { error }) };
     if (error === undefined) delete state.error;
+    delete state.needsAttention;
+    if (status === 'retry' && retries >= RETRY_LIMIT) state.needsAttention = true;
     options.changed(clone(state));
   }
   function assertOpen() {
@@ -249,12 +397,16 @@ export async function createLocalSaveSession(options: Options) {
   }
 
   // Resend the rejected chain unchanged, on the head the Runtime has now. The Runtime revalidates the
-  // original commands there; a real clash comes back as a new refusal the user can discharge.
-  async function rebaseOntoLatest() {
+  // original commands there; a real clash comes back as a new refusal the user can discharge. False when moving
+  // the chain would delete a version of a clip its author never saw: the refusal then stands.
+  async function rebaseOntoLatest(): Promise<boolean> {
     const latest = await options.loadLatest();
     checkBasis(latest);
     if (closed) throw new Error('Local save session is closed');
+    if (deletesChangedClip(record!, latest)) return false;
     record = await box!.rebaseRejected(record!.intents.map((intent) => intent.id), latest.head, () => !closed);
+    rebased = latest;
+    return true;
   }
 
   async function rollback() {
@@ -334,8 +486,11 @@ export async function createLocalSaveSession(options: Options) {
         }
         if (closed || writeError || at !== generation) return;
         if (!record.intents.length) {
+          const settled = recovering;
+          recovering = undefined;
           replaying = false;
           publish('saved');
+          if (settled !== undefined) options.recoverySettled?.(record.ownerId, settled);
           return;
         }
         const save = saveOf(record.intents[0].payload);
@@ -346,31 +501,9 @@ export async function createLocalSaveSession(options: Options) {
         if (epoch !== discardEpoch) return;
         publish('saving');
         const acceptedId = record.accepted?.intentId;
-        record = await box.dispatch((intent, head) => {
-          const original = saveOf(intent.payload);
-          const patch = original.documentIntent as Record<string, OutboxJson> | undefined;
-          const commands: CommitRequest['commands'] = original.commands ?? [{ schema_version: 1,
-            op: 'doc.patch', version: '1', select: null, created: patch!.created as string[], args: { changes: patch!.changes } }];
-          // Only the base pair advances. Original operands, reads, step IDs and
-          // allocated entity IDs come directly from the persisted intent.
-          const metadata = patch ? { steps: [{ ...patch.step as Record<string, OutboxJson>,
-            command_ordinals: [0], patch: patch.changes }],
-            merge: patch.merge ?? (patch.reads === undefined ? 'atomic' : 'fields'),
-            ...(patch.reads === undefined ? {} : { reads: patch.reads }) }
-            : { steps: original.steps ?? [{ id: intent.id, label: original.label, intent: original.label, tags: [],
-              command_ordinals: commands.map((_, index) => index), patch: [] }], merge: 'fields',
-              ...(original.reads === undefined ? {} : { reads: original.reads }) };
-          const request: CommitRequest = { api_version: 1, project_id: options.scope.projectId, timeline_id: options.scope.timelineId,
-            base_revision_id: head.revisionId, base_publication_id: head.publicationId,
-            commands, source: { via: 'app' } };
-          Object.assign(request, { label: original.label, dry_run: false });
-          if (original.rationale !== undefined) request.rationale = original.rationale;
-          if (original.group_id !== undefined) request.group_id = original.group_id;
-          if (fullV2) Object.assign(request, metadata);
-          return { method: 'POST',
-            path: `/v1/projects/${encodeURIComponent(options.scope.projectId)}/timelines/${encodeURIComponent(options.scope.timelineId)}/commit`,
-            body: toOutboxJson(request) };
-        }, async (request) => {
+        record = await box.dispatch((intent, head) => ({ method: 'POST',
+          path: `/v1/projects/${encodeURIComponent(options.scope.projectId)}/timelines/${encodeURIComponent(options.scope.timelineId)}/commit`,
+          body: toOutboxJson(commitRequest(options.scope, saveOf(intent.payload), intent.id, head)) }), async (request) => {
           if (closed) return { kind: 'retry', error: { message: 'Editor closed; exact request retained' } };
           try {
             const result = await options.send(JSON.parse(request.body) as CommitRequest, request.key);
@@ -378,10 +511,23 @@ export async function createLocalSaveSession(options: Options) {
             return { kind: 'accepted', head: result.accepted, value: toOutboxJson(result) };
           } catch (error) {
             const kind = error instanceof ApiError && error.status >= 500 ? 'unknown' : classifyRuntimeCommitFailure(error);
-            return { kind: kind === 'unknown' || kind === 'storage' ? 'retry' : 'rejected',
-              error: toOutboxJson({ kind, message: permanentRejectionMessage(kind, error) ?? errorMessage(error),
-                ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) }) };
+            // A retryable refusal keeps the exact pending request and its key;
+            // only its reason is presented in the person's terms.
+            const retryable = kind === 'unknown' || kind === 'storage';
+            return { kind: retryable ? 'retry' : 'rejected',
+              error: failureError(kind, (retryable ? retryableReasonMessage(error) : undefined)
+                ?? permanentRejectionMessage(kind, error) ?? errorMessage(error), error) };
           }
+        }, undefined, (request, intent, base) => {
+          // An intent stored by an older build, or one whose base grew: it was never sent, so its size decides.
+          const tooLarge = oversizedTimelineBody(request.body);
+          if (tooLarge) return failureError('too_large', permanentRejectionMessage('too_large', tooLarge)!, tooLarge);
+          const authored = saveOf(intent.payload);
+          const known = [basis, rebased, options.initial, authored.displayBasis].find((item) =>
+            item?.head.revisionId === base.revisionId && item.head.publicationId === base.publicationId);
+          const clips = bareDeletedClips(authored.commands).filter((id) => !holdsAuthoredClip(authored, known?.canonicalDocument, id));
+          return clips.length ? { kind: 'conflict', code: 'conflict', message: CHANGED_CLIP_COPY,
+            details: { status: 'conflict', reason: 'deleted_clip_changed', clips } } : undefined;
         });
         if (closed) return;
         if (record.accepted && record.accepted.intentId !== acceptedId) {
@@ -393,11 +539,15 @@ export async function createLocalSaveSession(options: Options) {
         }
         if (await rollback()) return;
         if (record.pending) {
-          publish('retry', record.pending.outcome?.kind === 'retry' ? record.pending.outcome.error : undefined);
-          scheduleRetry();
+          // The exact request and its key stay pending whether or not another automatic try follows.
+          const error = record.pending.outcome?.kind === 'retry' ? record.pending.outcome.error : undefined;
+          if (retries < RETRY_LIMIT) {
+            publish('retry', error);
+            scheduleRetry();
+          } else publish('retry', { ...(error && typeof error === 'object' && !Array.isArray(error) ? error : {}), message: NEEDS_ATTENTION_COPY });
           return;
         }
-        retryDelay = RETRY_FIRST_MS;
+        restartRetries();
       }
     })().catch((error) => {
       publish('error', { message: errorMessage(error) });
@@ -424,6 +574,7 @@ export async function createLocalSaveSession(options: Options) {
         checkBasis(basis);
       }
       box = claimed;
+      recovering = record.intents.length ? saveOf(record.intents[record.intents.length - 1].payload).after : undefined;
       state = { status: 'saved', recoverableOwners: state.recoverableOwners.filter((owner) => owner !== id), ownerId: id };
       // A recovered accepted prefix must win over its old optimistic suffix,
       // including when the next request already has uncertain durable bytes.
@@ -473,7 +624,14 @@ export async function createLocalSaveSession(options: Options) {
       ...(documentIntent ? { documentIntent } : {}) }) as unknown as StoredSave;
     if (!save.label.trim() || (save.commands && !save.commands.length)) throw new Error('Local save requires a label and nonempty commands');
     if (!same(save.before, document)) throw new Error('Local save must follow the actual authored local document');
+    // Refused before it enters the queue, where it could never be sent and would hold every later edit behind it.
+    // The intent has no ID yet and a dependent's base is not known: stand-ins of the same length, and dispatch
+    // measures the exact bytes again before the first send.
+    const tooLarge = save.commands || save.documentIntent
+      ? oversizedTimelineBody(JSON.stringify(commitRequest(options.scope, save, crypto.randomUUID(), basis.head))) : undefined;
+    if (tooLarge) throw new LocalSaveDeclined(tooLargeReason(tooLarge));
     document = clone(save.after);
+    if (recovering !== undefined) recovering = document;
     generation++;
     if (!retaining) publish('dirty');
     const write = writes.then(async () => {
@@ -543,6 +701,7 @@ export async function createLocalSaveSession(options: Options) {
       if (discarding) throw new LocalSaveDeclined('The saved timeline is already reloading');
       if (mode === 'keep') {
         clearRetry();
+        restartRetries();
         await sending?.catch(() => {});
         await writes;
         assertOpen();
@@ -558,7 +717,7 @@ export async function createLocalSaveSession(options: Options) {
           if (error && typeof error === 'object' && !Array.isArray(error) && error.kind === 'conflict'
             && details && typeof details === 'object' && !Array.isArray(details)
             && details.status === 'conflict' && details.reason === 'value_conflict') return;
-          await rebaseOntoLatest();
+          if (!await rebaseOntoLatest()) return;
           publish('dirty');
         }
         // A transport retry keeps the exact pending request and idempotency key.
@@ -613,14 +772,14 @@ export async function createLocalSaveSession(options: Options) {
         rejectedDisplayReady = false;
         replaying = false;
         adoptedAcceptance = undefined;
-        retryDelay = RETRY_FIRST_MS;
+        restartRetries();
         state.recoverableOwners = siblings;
         // Future edits belong to a fresh owner. The discarded claim never
         // recreates the old row, even if its former snapshot is retried.
         await claim();
       } finally {
         discarding = false;
-        if (state.status === 'retry' && !closed) scheduleRetry();
+        if (state.status === 'retry' && !state.needsAttention && !closed) scheduleRetry();
       }
     },
     /** Downloadable, self-contained original intent chain; nothing is consumed. */

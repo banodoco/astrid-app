@@ -10,8 +10,11 @@ import {
   advanceTimelineDraftBaseAfterHeadAcknowledgement,
   clearTimelineDraft,
   clearTimelineDraftIfMatches,
+  clearTimelineDraftIfSnapshotMatches,
+  createTimelineDraftRecord,
   loadTimelineDraft,
   reconcileTimelineDraftHeadMarker,
+  replaceTimelineDraftIfUnchanged,
   saveTimelineDraft,
   saveTimelineDraftIfOwner,
 } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
@@ -213,11 +216,108 @@ describe('timelineDraftIndexedDb — one-slot recovery draft (plan-v5 B9)', () =
     });
   });
 
+  it('stores the adopted publication with the rest of the base pin', async () => {
+    await saveTimelineDraft('tl-pin', { config: { name: 'x' } }, 3, {
+      ownerId: 'owner-pin',
+      draftIdentity: 'edit-pin',
+      baseHeadProjectId: 'project',
+      baseHeadTimelineId: 'tl-pin',
+      baseHeadRevisionId: 'r0',
+      baseHeadPublicationId: 'p0',
+    });
+
+    expect(await loadTimelineDraft('tl-pin')).toMatchObject({
+      baseHeadProjectId: 'project',
+      baseHeadTimelineId: 'tl-pin',
+      baseHeadRevisionId: 'r0',
+      baseHeadPublicationId: 'p0',
+    });
+  });
+
+  it('advances the acknowledged pair together and never lets an older ACK rewrite a differently based draft', async () => {
+    const key = 'occurrence-pin-advance';
+    const r0p0 = { projectId: 'project', timelineId: 'timeline', headRevisionId: 'r0', headPublicationId: 'p0' };
+    const r1p1 = { ...r0p0, headRevisionId: 'r1', headPublicationId: 'p1' };
+    const seed = (publication: string) => saveTimelineDraft('timeline', { config: { name: publication } }, 1, {
+      recoveryKey: key,
+      ownerId: 'owner-B',
+      draftIdentity: 'edit-B',
+      baseHeadProjectId: r0p0.projectId,
+      baseHeadTimelineId: r0p0.timelineId,
+      baseHeadRevisionId: r0p0.headRevisionId,
+      baseHeadPublicationId: publication,
+    });
+
+    // Another publication of the same revision is a different base: this ACK is not its to move.
+    await seed('p9');
+    expect(await advanceTimelineDraftBaseAfterHeadAcknowledgement(key, 'owner-B', r0p0, r1p1)).toBe(false);
+    expect(await loadTimelineDraft(key)).toMatchObject({ baseHeadRevisionId: 'r0', baseHeadPublicationId: 'p9' });
+
+    // Nor is a draft owned by another mutation, even with the identical pair.
+    await seed('p0');
+    expect(await advanceTimelineDraftBaseAfterHeadAcknowledgement(key, 'owner-A', r0p0, r1p1)).toBe(false);
+    expect(await loadTimelineDraft(key)).toMatchObject({ baseHeadRevisionId: 'r0', baseHeadPublicationId: 'p0' });
+
+    // The exact pair moves, publication included.
+    expect(await advanceTimelineDraftBaseAfterHeadAcknowledgement(key, 'owner-B', r0p0, r1p1)).toBe(true);
+    expect(await loadTimelineDraft(key)).toMatchObject({
+      ownerId: 'owner-B',
+      baseHeadProjectId: 'project',
+      baseHeadTimelineId: 'timeline',
+      baseHeadRevisionId: 'r1',
+      baseHeadPublicationId: 'p1',
+      draft: { config: { name: 'p0' } },
+    });
+
+    // The same, now stale ACK cannot move it a second time.
+    expect(await advanceTimelineDraftBaseAfterHeadAcknowledgement(key, 'owner-B', r0p0, r1p1)).toBe(false);
+    expect(await loadTimelineDraft(key)).toMatchObject({ baseHeadRevisionId: 'r1', baseHeadPublicationId: 'p1' });
+  });
+
   it('drafts for different timelines do not collide', async () => {
     await saveTimelineDraft('tl-a', { config: { name: 'a' } }, 1);
     await saveTimelineDraft('tl-b', { config: { name: 'b' } }, 2);
 
     expect((await loadTimelineDraft('tl-a'))?.draft).toEqual({ config: { name: 'a' } });
     expect((await loadTimelineDraft('tl-b'))?.draft).toEqual({ config: { name: 'b' } });
+  });
+});
+
+it('clearTimelineDraftIfSnapshotMatches deletes only the exact stored record, whoever its owners are', async () => {
+  resetFakeIndexedDB();
+  const owners = { ownerId: 'owner', outboxOwnerId: 'outbox', draftIdentity: 'identity' };
+  await saveTimelineDraft('clear', { config: 'read' }, 1, owners);
+  const read = (await loadTimelineDraft('clear'))!;
+  const replacement = { ...read, draft: { config: 'replacement' } };
+  await replaceTimelineDraftIfUnchanged(read, replacement);
+  expect(await clearTimelineDraftIfSnapshotMatches('clear', read)).toBe(false);
+  expect(await loadTimelineDraft('clear')).toEqual(replacement);
+  expect(await clearTimelineDraftIfSnapshotMatches('clear', replacement)).toBe(true);
+  expect(await loadTimelineDraft('clear')).toBeNull();
+});
+
+describe('replaceTimelineDraftIfUnchanged', () => {
+  const pinned = { recoveryKey: 'replace', outboxOwnerId: 'outbox' };
+  const successor = createTimelineDraftRecord('replace', { config: 'retry' }, 1, { ...pinned, ownerId: 'retry' });
+
+  it('replaces exactly the expected record', async () => {
+    await saveTimelineDraft('replace', { config: 'offered' }, 1, { ...pinned, ownerId: 'offered' });
+    const offered = (await loadTimelineDraft('replace'))!;
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor)).toBe(true);
+    expect(await loadTimelineDraft('replace')).toEqual(successor);
+  });
+
+  it('leaves the slot alone when it holds another record of the same owners, is empty, or the caller is superseded', async () => {
+    await saveTimelineDraft('replace', { config: 'offered' }, 1, { ...pinned, ownerId: 'offered' });
+    const offered = (await loadTimelineDraft('replace'))!;
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor, () => false)).toBe(false);
+    expect(await loadTimelineDraft('replace')).toEqual(offered);
+    await saveTimelineDraft('replace', { config: 'newer' }, 1, { ...pinned, ownerId: 'offered' });
+    const newer = await loadTimelineDraft('replace');
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor)).toBe(false);
+    expect(await loadTimelineDraft('replace')).toEqual(newer);
+    await clearTimelineDraft('replace');
+    expect(await replaceTimelineDraftIfUnchanged(offered, successor)).toBe(false);
+    expect(await loadTimelineDraft('replace')).toBeNull();
   });
 });

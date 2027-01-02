@@ -20,6 +20,7 @@ import type {
   DependencyPosture,
 } from '@astrid/editor-sdk';
 import { defineExtension } from '@astrid/editor-sdk';
+import { bindAdmittedExtensionAssets, stampAdmittedLifecycleIdentity } from '@/tools/video-editor/runtime/extensionLifecycle';
 import type {
   ExtensionPackRecord,
   ExtensionStateRepository,
@@ -52,11 +53,6 @@ import {
   isRecord as record,
 } from '@/tools/video-editor/runtime/runtimeModuleImport';
 
-const moduleLeases = new WeakMap<AstridExtension, () => void>();
-export function releaseAdmittedExtensionAssets(extension: AstridExtension): void {
-  moduleLeases.get(extension)?.();
-}
-
 /**
  * The local descriptor is only a carrier. Live Runtime inventory grants admission;
  * its M commits the descriptor, including manifest identity and singleton bindings.
@@ -64,6 +60,7 @@ export function releaseAdmittedExtensionAssets(extension: AstridExtension): void
 async function importAdmittedExtension(
   pack: InstalledExtensionPackage,
   artifact: unknown,
+  hostAuthorityGeneration: number,
 ): Promise<AstridExtension> {
   let revision: number | null = null;
   function moduleError(code: string, message: string): Error {
@@ -212,7 +209,14 @@ async function importAdmittedExtension(
       } };
     } catch (error) { releaseLease(); throw error; }
   } } as AstridExtension;
-  moduleLeases.set(retained, releaseLease);
+  bindAdmittedExtensionAssets(retained, releaseLease);
+  // The lifecycle host reconciles this revision by what the Runtime admitted, not by the identity of the module object.
+  stampAdmittedLifecycleIdentity(retained, {
+    extensionId: pack.metadata.extensionId,
+    executableDigest: artifact.digest,
+    manifestDigest: await computeSha256(canonical(admittedManifest)),
+    hostAuthorityGeneration,
+  });
   return retained;
 }
 
@@ -924,6 +928,11 @@ export interface ConflictResolutionConfig {
 // ExtensionLoader interface
 // ---------------------------------------------------------------------------
 
+export interface ExtensionLoaderLoadOptions {
+  /** The host's Runtime authority generation, recorded in each admitted extension's lifecycle identity. Defaults to 0. */
+  readonly hostAuthorityGeneration?: number;
+}
+
 /**
  * The ExtensionLoader core: validates, loads, and unloads extensions.
  *
@@ -968,7 +977,7 @@ export interface ExtensionLoader {
    * Lifecycle events (load, integrity_pass, integrity_fail, dependency_blocked,
    * dependency_degraded) are emitted through the repository when one is provided.
    */
-  load(validated: readonly ValidatedPackage[]): Promise<ExtensionLoaderLoadResult>;
+  load(validated: readonly ValidatedPackage[], options?: ExtensionLoaderLoadOptions): Promise<ExtensionLoaderLoadResult>;
 
   /**
    * Unload extensions, emitting lifecycle events through the repository.
@@ -1430,6 +1439,7 @@ export function createExtensionLoader(
 
   async function load(
     validated: readonly ValidatedPackage[],
+    options: ExtensionLoaderLoadOptions = {},
   ): Promise<ExtensionLoaderLoadResult> {
     ensureNotDisposed();
     const entries: ExtensionLoadEntry[] = [];
@@ -1671,7 +1681,7 @@ export function createExtensionLoader(
             if (artifact === undefined) {
               try { artifact = JSON.parse(bundleContent!); } catch { /* Refused below. */ }
             }
-            importedExtension = await importAdmittedExtension(ibPkg.pack, artifact);
+            importedExtension = await importAdmittedExtension(ibPkg.pack, artifact, options.hostAuthorityGeneration ?? 0);
           } catch (error) {
             const failure = error as Error & { code?: string; detail?: Record<string, unknown> };
             errors.push(Object.freeze({

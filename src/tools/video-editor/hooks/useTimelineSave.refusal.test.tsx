@@ -5,7 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeIndexedDB, resetFakeIndexedDB } from 'fake-indexeddb';
-import { ApiError } from '@/integrations/runtime/generated.ts';
+import { ApiError, type CanonicalDocument, type CommitRequest } from '@/integrations/runtime/generated.ts';
 import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import { TimelineStoreProvider, createTimelineStore } from './timelineStore';
 import { useTimelineSave } from './useTimelineSave';
@@ -13,8 +13,12 @@ import { VideoEditorRuntimeProvider, type VideoEditorRuntimeContextValue } from 
 import { createInteractionState } from '../lib/interaction-state';
 import { buildTimelineData, type TimelineData } from '../lib/timeline-data';
 import { createDefaultTimelineConfig } from '../lib/defaults';
-import { loadTimelineDraft, saveTimelineDraft } from '../data/timelineDraftIndexedDb';
+import { loadTimelineDraft, replaceTimelineDraftIfUnchanged, saveTimelineDraft, type TimelineDraftRecord } from '../data/timelineDraftIndexedDb';
+import { HEAD_BUSY_COPY } from '../commands/localSaveSession';
+import { BOOTSTRAP_HEAD_BUSY_COPY, BOOTSTRAP_MISSING_PIN_COPY, BOOTSTRAP_PUBLICATION_MOVED_COPY,
+  BOOTSTRAP_TIMED_OUT_COPY, RECOVERY_PIN_MISSING_COPY, RECOVERY_PUBLICATION_MOVED_COPY } from './saveBar';
 import type { DataProvider } from '../data/DataProvider';
+import type { TimelineBundleEnvelope } from '../data/typed/timelineBundle';
 import type { TimelineConfig } from '../types/index.ts';
 
 vi.stubGlobal('indexedDB', createFakeIndexedDB());
@@ -26,6 +30,24 @@ vi.mock('@/shared/lib/media/videoMetadata.ts', () => ({
 }));
 
 const persistenceOverride = vi.hoisted(() => ({ status: null as null | 'retrying' }));
+// The write that publishes a recovery retry is asynchronous; a test can act just before it reaches storage or just
+// after it committed, which is exactly where another tab, a Discard or an edit can land.
+const draftWrites = vi.hoisted(() => ({ before: null as null | (() => Promise<void>), after: null as null | (() => Promise<void>) }));
+vi.mock('../data/timelineDraftIndexedDb', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../data/timelineDraftIndexedDb')>();
+  const around = <Args extends unknown[], Result>(write: (...args: Args) => Promise<Result>) => async (...args: Args) => {
+    const { before, after } = draftWrites;
+    draftWrites.before = null;
+    draftWrites.after = null;
+    await before?.();
+    const result = await write(...args);
+    await after?.();
+    return result;
+  };
+  return { ...actual, saveTimelineDraft: around(actual.saveTimelineDraft),
+    replaceTimelineDraftIfUnchanged: around(actual.replaceTimelineDraftIfUnchanged),
+    clearTimelineDraftIfSnapshotMatches: around(actual.clearTimelineDraftIfSnapshotMatches) };
+});
 vi.mock('./useTimelinePersistence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useTimelinePersistence')>();
   return { ...actual, useTimelinePersistence: (...args: Parameters<typeof actual.useTimelinePersistence>) => {
@@ -34,11 +56,14 @@ vi.mock('./useTimelinePersistence', async (importOriginal) => {
   } };
 });
 
+/** A bundle a newer writer stored: the envelope schema is loose on purpose, so unknown top-level fields survive. */
+type ForwardCompatibleBundle = TimelineBundleEnvelope & { writerNote: string };
+
 const TIMELINE = 'timeline-1';
 const head = { projectId: 'project-commit', timelineId: TIMELINE, headRevisionId: 'r0', headPublicationId: 'p0' };
 
 type Json = Record<string, unknown>;
-// Applies the request's `doc.patch` set-changes to a payload copy (only the paths this file edits).
+// Applies the request's `doc.patch` set and insert changes to a payload copy (only the paths this file edits).
 function applyChanges(payload: Json, changes: Array<{ op: string; path: string[]; value: unknown }>): Json {
   const next = structuredClone(payload) as Json;
   for (const change of changes) {
@@ -48,7 +73,8 @@ function applyChanges(payload: Json, changes: Array<{ op: string; path: string[]
         ? node.find((item: { id: string }) => item.id === segment.slice(3))
         : (node as Json)[segment];
     });
-    (node as Json)[change.path.at(-1)!] = change.value;
+    if (change.op === 'list.insert') ((node as Json)[change.path.at(-1)!] as unknown[]).push(change.value);
+    else (node as Json)[change.path.at(-1)!] = change.value;
   }
   const config = next.config as Json;
   if (Array.isArray(next.clips) && Array.isArray(config.clips)) {
@@ -59,25 +85,60 @@ function applyChanges(payload: Json, changes: Array<{ op: string; path: string[]
   return next;
 }
 
-async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>; failSends?: boolean; gates?: Array<Promise<void>>; waitForOwner?: boolean; canonicalReload?: boolean; basisGate?: Promise<void>; failFirstBasis?: boolean } = {}) {
+async function mount(options: { /** Reopen the timeline as this earlier editor's Runtime left it. */ reopen?: { server(): { document: CanonicalDocument; publicationId: string } };
+  rejectFirstSend?: boolean; gate?: Promise<void>; failSends?: boolean; gates?: Array<Promise<void>>; waitForOwner?: boolean; canonicalReload?: boolean; basisGate?: Promise<void>; failFirstBasis?: boolean; basisFailure?: unknown; headBusyFirstSend?: boolean;
+  /** The head the Runtime's verified basis reports; a missing publication is a basis with no pin. */
+  basisHead?: { revisionId: string; publicationId?: string };
+  /** The head the mounted editor displays; a missing publication is a displayed head with no pin. */
+  displayedHead?: { revisionId: string; publicationId?: string };
+  /** The data bundle the reopened timeline was stored with; its source items mount, exactly as a canonical reload does. */
+  storedBundle?: TimelineBundleEnvelope } = {}) {
   const config = createDefaultTimelineConfig();
-  const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' },
+  const reopened = options.reopen?.server();
+  const document = reopened?.document ?? acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' },
     { timelineId: TIMELINE, projectId: 'project-commit' }).data.canonical_document;
-  const data = await buildTimelineData({ ...config, clips: [{ id: 'clip-a', at: 0, track: 'V1', clipType: 'hold', hold: 1 }] },
-    { assets: {} }, undefined, 1, undefined, head);
-  document.parent_revision.payload = JSON.parse(JSON.stringify({ config: data.config, clips: data.config.clips, registry: data.registry, occurrences: [] }));
-  document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
+  if (options.storedBundle !== undefined) {
+    (document.parent_revision.payload.config as Record<string, unknown>).bundle = options.storedBundle;
+  }
+  const stored = { revisionId: document.parent_revision.revision_id, publicationId: reopened?.publicationId ?? 'p0' };
+  const displayed = options.displayedHead === undefined
+    ? { ...head, headRevisionId: stored.revisionId, headPublicationId: stored.publicationId } : { projectId: head.projectId, timelineId: TIMELINE,
+    headRevisionId: options.displayedHead.revisionId,
+    ...(options.displayedHead.publicationId === undefined ? {} : { headPublicationId: options.displayedHead.publicationId }) };
+  // A stored timeline keeps its data bundle beside the config and mounts it as source items, as the reload does.
+  const storedTimeline = structuredClone(document.parent_revision.payload.config) as unknown as TimelineConfig & { bundle?: TimelineBundleEnvelope };
+  const { bundle: mountedBundle, ...storedConfig } = storedTimeline;
+  const data = await buildTimelineData(reopened ? storedConfig
+    : { ...config, clips: [{ id: 'clip-a', at: 0, track: 'V1', clipType: 'hold', hold: 1 }] },
+    { assets: {} }, undefined, 1, mountedBundle?.itemsBySchemaRef, displayed, mountedBundle?.transcriptReferences);
+  if (!reopened) {
+    const payloadConfig = mountedBundle === undefined ? data.config : { ...data.config, bundle: mountedBundle };
+    document.parent_revision.payload = JSON.parse(JSON.stringify({ config: payloadConfig, clips: payloadConfig.clips, registry: data.registry, occurrences: [] }));
+    document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
+  }
   let current = document;
-  let counter = 0;
+  let counter = Number(stored.revisionId.slice(1));
   const requests: Array<{ changes: Array<{ op: string; path: string[]; value: unknown }> }> = [];
+  // The exact request objects the Runtime would receive, including their base pins.
+  const sent: CommitRequest[] = [];
   let rejectNext = options.rejectFirstSend;
+  let headBusyNext = options.headBusyFirstSend;
   const send = vi.fn<NonNullable<DataProvider['commitTimeline']>>(async (request) => {
     if (options.gate) await options.gate;
     if (options.failSends) throw new TypeError('Failed to fetch');
     const gateForThisSend = options.gates?.[requests.length];
+    // Recorded at dispatch: this is exactly what the Runtime receives, whether
+    // or not its acknowledgement is still being withheld.
+    sent.push(request);
     if (gateForThisSend) await gateForThisSend;
     const changes = (request.commands as Array<{ args: { changes: never[] } }>).flatMap((command) => command.args.changes);
     requests.push({ changes });
+    if (headBusyNext) {
+      headBusyNext = false;
+      // Nothing was accepted: the Runtime moved its own inputs while this request verified them.
+      throw new ApiError(409, 'conflict', "rows of 'parent_revision' moved while this request verified them", '',
+        { status: 'refused', reason: 'head_busy', base: null, current: null, conflicts: [] });
+    }
     if (rejectNext) {
       rejectNext = false;
       throw new ApiError(409, 'conflict', 'Retain original intent', '', { status: 'conflict', path: ['output'], hint: 'Read latest' });
@@ -97,11 +158,18 @@ async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>;
   const provider = {
     persistenceEnabled: true,
     loadTimeline: vi.fn(async () => options.canonicalReload
-      ? ({ config: data.config, configVersion: 1, head }) : ({ config: createDefaultTimelineConfig(), configVersion: 1 })),
+      ? ({ config: structuredClone(current.parent_revision.payload.config) as unknown as TimelineConfig, configVersion: 1,
+        head: { ...displayed, headRevisionId: current.parent_revision.revision_id, headPublicationId: `p${counter}` } })
+      : ({ config: createDefaultTimelineConfig(), configVersion: 1 })),
     loadAssetRegistry: vi.fn(async () => ({ assets: {} })),
     saveTimeline: vi.fn(async () => { throw new Error('Legacy save must not be called'); }),
     resolveAssetUrl: vi.fn(async (file: string) => file),
-    loadTimelineCommandBasis: vi.fn(async () => { if (failBasis) { failBasis = false; throw new Error('bootstrap failed'); } await options.basisGate; return { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document }; }),
+    loadTimelineCommandBasis: vi.fn(async () => {
+      if (failBasis) { failBasis = false; throw options.basisFailure ?? new Error('bootstrap failed'); }
+      await options.basisGate;
+      return { head: options.basisHead ?? { revisionId: current.parent_revision.revision_id, publicationId: `p${counter}` },
+        canonicalDocument: current };
+    }),
     commitTimeline: send,
     getRecoverableIdentity: vi.fn(async () => ({ actorId: 'actor', realmId: 'realm' })),
   } as unknown as DataProvider;
@@ -118,10 +186,34 @@ async function mount(options: { rejectFirstSend?: boolean; gate?: Promise<void>;
   const hook = renderHook(() => useTimelineSave({ timelineQuery: { data: undefined, isLoading: false }, assetRegistryQuery: { data: undefined } },
     provider, { current: createInteractionState() }, store, data), { wrapper });
   if (options.waitForOwner !== false) await vi.waitFor(() => expect(hook.result.current.localSaveState?.ownerId).toBeTruthy());
-  return { hook, send, requests, data, provider };
+  return { hook, send, sent, requests, data, provider, server: () => ({ document: current, publicationId: `p${counter}` }) };
 }
 
 type Harness = Awaited<ReturnType<typeof mount>>;
+
+/** Seed a retryable draft under this tab's own owner and mount an editor that offers it. */
+async function mountOfferedDraft(options: Parameters<typeof mount>[0] = {}) {
+  const seed = await mount();
+  const base = seed.hook.result.current.dataRef.current!;
+  seed.hook.unmount();
+  await saveTimelineDraft(TIMELINE, { config: { ...base.config, output: { ...base.config.output, file: 'recovered.mp4' } },
+    registry: base.registry, bundle: null }, 1, { ownerId: 'this-tab', draftIdentity: 'this-identity',
+    baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+    baseHeadPublicationId: 'p0' });
+  const harness = await mount(options);
+  await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+  return harness;
+}
+
+/** Hold the retry's publishing write open just before it reaches storage, or just after it committed. */
+function holdRecoveryWrite(when: 'before' | 'after') {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const reached = new Promise<void>((resolve) => {
+    draftWrites[when] = () => { resolve(); return gate; };
+  });
+  return { reached, release };
+}
 
 async function author(harness: Harness, edit: (config: TimelineConfig) => TimelineConfig, gestureBasis?: NonNullable<Parameters<Harness['hook']['result']['current']['commitData']>[1]>['gestureBasis']) {
   const current = harness.hook.result.current.dataRef.current!;
@@ -135,6 +227,8 @@ describe('useTimelineSave refused authoring edits', () => {
   beforeEach(() => {
     resetFakeIndexedDB();
     vi.stubGlobal('indexedDB', createFakeIndexedDB());
+    draftWrites.before = null;
+    draftWrites.after = null;
     descriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
     Object.defineProperty(navigator, 'locks', { configurable: true, value: {
       request: async (name: string, _options: unknown, work: (lock: object | null) => Promise<unknown>) => {
@@ -388,23 +482,318 @@ describe('useTimelineSave refused authoring edits', () => {
     } finally { harness.hook.unmount(); }
   });
 
-  it('keeps the recovered draft and banner when Save them is refused', async () => {
+  it('keeps the recovered draft and banner when Save them is refused because its publication moved', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    // The draft was authored on the same revision under a different acceptance:
+    // the refusal must come from that moved publication, not from a pin the
+    // fixture forgot to record.
+    await saveTimelineDraft(TIMELINE, { config: { ...base.config, output: { ...base.config.output, file: 'recovered.mp4' } },
+      registry: base.registry, bundle: null }, 1, { ownerId: 'old-owner', draftIdentity: 'old-identity',
+      baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+      baseHeadPublicationId: 'p9' });
+    const harness = await mount();
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      expect(harness.hook.result.current.recoveryDraft).toMatchObject({
+        baseGone: false, retryAllowed: false, publicationMoved: true });
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: RECOVERY_PUBLICATION_MOVED_COPY, action: 'none' });
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The base revision still exists exactly as recorded: nothing was posted,
+      // and the work is still there for the person to copy out.
+      expect(harness.send).not.toHaveBeenCalled();
+      const draft = await loadTimelineDraft(TIMELINE);
+      expect(draft?.draft).toMatchObject({ config: { output: { file: 'recovered.mp4' } } });
+      expect(draft).toMatchObject({ baseHeadRevisionId: 'r0', baseHeadPublicationId: 'p9', ownerId: 'old-owner' });
+      expect(harness.hook.result.current.recoveryDraft).not.toBeNull();
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('restores a draft with its exact original pair, sends one commit carrying both pins, and clears the slot only after the acknowledgement', async () => {
     const seed = await mount();
     const base = seed.hook.result.current.dataRef.current!;
     seed.hook.unmount();
     await saveTimelineDraft(TIMELINE, { config: { ...base.config, output: { ...base.config.output, file: 'recovered.mp4' } },
-      registry: base.registry, bundle: null }, 1, { ownerId: 'old-owner', draftIdentity: 'old-identity',
-      baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE });
+      registry: base.registry, bundle: null }, 1, { recoveryKey: TIMELINE, ownerId: 'crashed-owner', draftIdentity: 'crashed-identity',
+      baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE, baseHeadRevisionId: 'r0', baseHeadPublicationId: 'p0' });
+
+    let release!: () => void;
+    const acknowledgement = new Promise<void>((resolve) => { release = resolve; });
+    const harness = await mount({ gates: [acknowledgement] });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      expect(harness.hook.result.current.recoveryDraft).toMatchObject({ baseGone: false, retryAllowed: true });
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(true);
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await vi.waitFor(() => expect(harness.send).toHaveBeenCalledTimes(1));
+      expect(harness.sent[0]).toMatchObject({ base_revision_id: 'r0', base_publication_id: 'p0' });
+      // The slot still holds the recovered work: only a durable ACK may clear it.
+      expect((await loadTimelineDraft(TIMELINE))?.draft).toMatchObject({
+        config: { output: { file: 'recovered.mp4' } }, registry: base.registry });
+      release();
+      await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+      expect(harness.send).toHaveBeenCalledTimes(1);
+      expect(harness.hook.result.current.recoveryDraft).toBeNull();
+      expect(harness.hook.result.current.saveBar).toBeNull();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('never forges a missing publication pin: the draft is kept, nothing is posted, and the bar names the pin', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    // An older build wrote the scope and revision but never the acceptance pin.
+    await saveTimelineDraft(TIMELINE, { config: { ...base.config, output: { ...base.config.output, file: 'legacy.mp4' } },
+      registry: base.registry, bundle: null }, 1, { recoveryKey: TIMELINE, ownerId: 'legacy-owner', draftIdentity: 'legacy-identity',
+      baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE, baseHeadRevisionId: 'r0' });
     const harness = await mount();
     try {
       await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      expect(harness.hook.result.current.recoveryDraft).toMatchObject({
+        baseGone: false, retryAllowed: false, pinMissing: true });
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: RECOVERY_PIN_MISSING_COPY, action: 'none' });
       await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      await act(async () => { await harness.hook.result.current.flushPendingSave().catch(() => {}); });
-      const draft = await loadTimelineDraft(TIMELINE);
-      expect((draft?.draft as { config: TimelineConfig } | undefined)?.config.output.file).toBe('recovered.mp4');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(harness.send).not.toHaveBeenCalled();
+      const kept = await loadTimelineDraft(TIMELINE);
+      // The revision matches the head exactly: the missing pin is what is missing,
+      // never the current head's publication put in its place.
+      expect(kept).toMatchObject({ baseHeadRevisionId: 'r0', ownerId: 'legacy-owner' });
+      expect(kept?.baseHeadPublicationId).toBeUndefined();
+      expect(kept?.draft).toMatchObject({ config: { output: { file: 'legacy.mp4' } } });
       expect(harness.hook.result.current.recoveryDraft).not.toBeNull();
-      expect(harness.hook.result.current.dataRef.current?.config.output.file).toBe('recovered.mp4');
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('keeps a draft from another project, posting nothing and leaving the slot untouched', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    await saveTimelineDraft(TIMELINE, { config: { ...base.config, output: { ...base.config.output, file: 'foreign.mp4' } },
+      registry: base.registry, bundle: null }, 1, { recoveryKey: TIMELINE, ownerId: 'foreign-owner', draftIdentity: 'foreign-identity',
+      baseHeadProjectId: 'another-project', baseHeadTimelineId: TIMELINE, baseHeadRevisionId: 'r0', baseHeadPublicationId: 'p0' });
+    const harness = await mount();
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      expect(harness.hook.result.current.recoveryDraft).toMatchObject({ retryAllowed: false });
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toMatchObject({
+        baseHeadProjectId: 'another-project', baseHeadPublicationId: 'p0', ownerId: 'foreign-owner' });
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('says plainly when the Runtime answers 409 head_busy and resends the identical request under the same key', async () => {
+    const harness = await mount({ headBusyFirstSend: true });
+    try {
+      await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'busy.mp4' } }));
+      await vi.waitFor(() => expect(harness.hook.result.current.localSaveState?.status).toBe('retry'));
+      // Retryable, and named in the person's terms rather than the Runtime's site name.
+      expect(harness.hook.result.current.saveBar).toMatchObject({ kind: 'waiting', headline: HEAD_BUSY_COPY, action: 'local' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toContain('parent_revision');
+      expect(await loadTimelineDraft(TIMELINE)).not.toBeNull();
+      await act(async () => { await harness.hook.result.current.tryAgain(); });
+      await vi.waitFor(() => expect(harness.send).toHaveBeenCalledTimes(2));
+      expect(harness.send.mock.calls[1][1]).toBe(harness.send.mock.calls[0][1]);
+      expect(JSON.stringify(harness.send.mock.calls[1][0])).toBe(JSON.stringify(harness.send.mock.calls[0][0]));
+      await vi.waitFor(() => expect(harness.hook.result.current.localSaveState?.status).toBe('saved'));
+      expect(harness.hook.result.current.saveBar).toBeNull();
+      expect(harness.sent).toHaveLength(2);
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a bootstrap that timed out and keeps one restart action', async () => {
+    const harness = await mount({ waitForOwner: false, failFirstBasis: true,
+      basisFailure: new DOMException('Verified timeline head read timed out', 'TimeoutError') });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_TIMED_OUT_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveStatus).toBe('error');
+      expect(harness.send).not.toHaveBeenCalled();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('never sends a draft another tab put in the shared slot after this view offered its own', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    const pinned = { baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+      baseHeadPublicationId: 'p0' };
+    const payload = (file: string) => ({ config: { ...base.config, output: { ...base.config.output, file } },
+      registry: base.registry, bundle: null });
+    await saveTimelineDraft(TIMELINE, payload('mine.mp4'), 1,
+      { ownerId: 'this-tab', draftIdentity: 'this-identity', ...pinned });
+    const harness = await mount();
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      // The slot is one row for the whole timeline. Another tab replaces it after this
+      // view read it, and its unsaved work is not this view's to publish.
+      await saveTimelineDraft(TIMELINE, payload('theirs.mp4'), 1,
+        { ownerId: 'other-tab', draftIdentity: 'other-identity', ...pinned });
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      const draft = await loadTimelineDraft(TIMELINE);
+      expect(draft).toMatchObject({ ownerId: 'other-tab', baseHeadPublicationId: 'p0' });
+      expect(draft?.draft).toMatchObject({ config: { output: { file: 'theirs.mp4' } } });
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('does not publish the draft it read when the slot is replaced while the recovered build is running', async () => {
+    const seed = await mount();
+    const base = seed.hook.result.current.dataRef.current!;
+    seed.hook.unmount();
+    const pinned = { baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE,
+      baseHeadPublicationId: 'p0' };
+    const payload = (file: string) => ({ config: { ...base.config, output: { ...base.config.output, file } },
+      registry: base.registry, bundle: null });
+    await saveTimelineDraft(TIMELINE, payload('mine.mp4'), 1,
+      { ownerId: 'this-tab', draftIdentity: 'this-identity', ...pinned });
+    const harness = await mount();
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.recoveryDraft).not.toBeNull());
+      // The replacement lands between the read the retry starts from and the commit it
+      // ends at: the record it built is no longer the record in the slot.
+      const retry = harness.hook.result.current.retryRecoveredDraft();
+      await saveTimelineDraft(TIMELINE, payload('theirs-again.mp4'), 1,
+        { ownerId: 'other-tab', draftIdentity: 'other-identity', ...pinned });
+      await act(async () => { await retry; });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      const draft = await loadTimelineDraft(TIMELINE);
+      expect(draft).toMatchObject({ ownerId: 'other-tab' });
+      expect(draft?.draft).toMatchObject({ config: { output: { file: 'theirs-again.mp4' } } });
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a displayed head that carries no acceptance pin, with nothing posted', async () => {
+    // The basis is valid and current; the head the editor is showing is the one with no pin.
+    const harness = await mount({ waitForOwner: false, displayedHead: { revisionId: 'r0' } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_MISSING_PIN_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toBe(BOOTSTRAP_PUBLICATION_MOVED_COPY);
+      expect(harness.hook.result.current.saveStatus).toBe('error');
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toBeNull();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it.each(['before', 'after'] as const)('starts no recovery after an edit that lands %s the write that publishes it', async (when) => {
+    const harness = await mountOfferedDraft();
+    try {
+      const { reached, release } = holdRecoveryWrite(when);
+      const retry = harness.hook.result.current.retryRecoveredDraft();
+      await reached;
+      // A newer edit, made after the retry read its draft: it must not be overtaken.
+      await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'edited.mp4', fps: 24 } }));
+      release();
+      await act(async () => { await retry; });
+      await act(async () => { await harness.hook.result.current.flushPendingSave().catch(() => {}); });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(harness.hook.result.current.dataRef.current?.config.output.file).toBe('edited.mp4');
+      expect(JSON.stringify(harness.sent)).not.toContain('recovered.mp4');
+      // The newer draft is the one in the slot: the abandoned recovery never replaced it.
+      expect((await loadTimelineDraft(TIMELINE))?.draft).toMatchObject({ config: { output: { file: 'edited.mp4' } } });
+    } finally { harness.hook.unmount(); }
+  });
+
+  it.each(['before', 'after'] as const)('starts no recovery after a Discard that lands %s the write that publishes it', async (when) => {
+    const harness = await mountOfferedDraft({ canonicalReload: true });
+    try {
+      const { reached, release } = holdRecoveryWrite(when);
+      const retry = harness.hook.result.current.retryRecoveredDraft();
+      await reached;
+      const discarding = harness.hook.result.current.discardRecoveredDraft();
+      release();
+      await act(async () => { await Promise.all([retry, discarding.catch(() => {})]); });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      // The discarded payload is not adopted back over the reloaded timeline.
+      expect(harness.hook.result.current.dataRef.current?.config.output.file).not.toBe('recovered.mp4');
+      await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+    } finally { harness.hook.unmount(); }
+  });
+
+  it.each([
+    ['another tab', () => ({ ownerId: 'other-tab', draftIdentity: 'other-identity', outboxOwnerId: 'other-outbox' })],
+    ['a newer claim of the same outbox', (outboxOwnerId: string) => ({ ownerId: 'newer-claim', draftIdentity: 'newer-identity', outboxOwnerId })],
+  ])('neither overwrites nor sends anything when %s replaces the slot after the retry last read it', async (_name, writer) => {
+    const harness = await mountOfferedDraft();
+    try {
+      const offered = (await loadTimelineDraft(TIMELINE))!;
+      const theirs = { ...writer(harness.hook.result.current.localSaveState!.ownerId!),
+        baseHeadRevisionId: 'r0', baseHeadProjectId: 'project-commit', baseHeadTimelineId: TIMELINE, baseHeadPublicationId: 'p0' };
+      const config = { ...offered.draft.config as TimelineConfig, output: { ...(offered.draft.config as TimelineConfig).output, file: 'theirs.mp4' } };
+      // The retry has read, built and checked everything; only its own write is left.
+      draftWrites.before = () => saveTimelineDraft(TIMELINE, { ...offered.draft, config }, 1, theirs);
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      const kept = await loadTimelineDraft(TIMELINE);
+      expect(kept).toMatchObject({ ...theirs, draft: { config: { output: { file: 'theirs.mp4' } } } });
+      // Asking again does not adopt it either: sharing the outbox does not make it this view's draft.
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toEqual(kept);
+      expect(harness.hook.result.current.dataRef.current?.config.output.file).toBe(harness.data.config.output.file);
+      expect(harness.hook.result.current.recoveryDraft).not.toBeNull();
+      expect(harness.hook.result.current.recoveryRestoreAllowed).toBe(false);
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a verified base that carries no acceptance pin, and does not blame a version that moved', async () => {
+    // The Runtime's basis has a revision but no acceptance of it: there is no version
+    // to author against, and no reload turns that into one.
+    const harness = await mount({ waitForOwner: false, basisHead: { revisionId: 'r0' } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_MISSING_PIN_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toBe(RECOVERY_PUBLICATION_MOVED_COPY);
+      expect(harness.hook.result.current.saveStatus).toBe('error');
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      expect(await loadTimelineDraft(TIMELINE)).toBeNull();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a timeline that moved on since this editor read it, and offers only the restart that re-reads it', async () => {
+    const harness = await mount({ waitForOwner: false, basisHead: { revisionId: 'r1', publicationId: 'p1' } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_PUBLICATION_MOVED_COPY, action: 'restart' });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+    } finally { harness.hook.unmount(); }
+  });
+
+  it('names a verified head the Runtime refused as busy, then starts on the next Try again', async () => {
+    const harness = await mount({ waitForOwner: false, failFirstBasis: true,
+      basisFailure: new ApiError(409, 'conflict', "rows of 'parent_revision' moved while this request verified them", '',
+        { status: 'refused', reason: 'head_busy', base: null, current: null, conflicts: [] }) });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar?.action).toBe('restart'));
+      expect(harness.hook.result.current.saveBar).toMatchObject({
+        kind: 'refused', headline: BOOTSTRAP_HEAD_BUSY_COPY, action: 'restart' });
+      expect(harness.hook.result.current.saveBar?.headline).not.toContain('parent_revision');
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(harness.send).not.toHaveBeenCalled();
+      // Busy is transient: the same restart action starts the session once the Runtime is free.
+      await act(async () => { await harness.hook.result.current.tryAgain(); });
+      await vi.waitFor(() => expect(harness.hook.result.current.saveBar).toBeNull());
+      expect(harness.hook.result.current.saveStatus).toBe('saved');
     } finally { harness.hook.unmount(); }
   });
 
@@ -550,6 +939,309 @@ describe('useTimelineSave refused authoring edits', () => {
         expect.objectContaining({ path: ['config', 'output', 'file'], value: 'drop-3.mp4' }),
       ]));
       expect(harness.hook.result.current.saveBar).toBeNull();
+    } finally { harness.hook.unmount(); }
+  });
+
+  describe.each([
+    ['an automatic retry', async () => {}],
+    ['Try again', async (harness: Harness) => { await act(async () => { await harness.hook.result.current.tryAgain(); }); }],
+  ])('a save finished by %s', (_name, finish) => {
+    async function expectSettled(harness: Harness) {
+      await vi.waitFor(() => expect(harness.hook.result.current.isTimelineSavePending()).toBe(false), { timeout: 4000 });
+      await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+      // `saveStatus` and the bar are rendered values, and the acknowledgement that
+      // settles the refs and the recovery slot above is delivered from a promise (a
+      // session retry or a debounced save). Its React update can therefore still be
+      // uncommitted here: flush it, or an earlier render is read as the settled one.
+      await act(async () => {});
+      const save = harness.hook.result.current;
+      expect(save).toMatchObject({ saveStatus: 'saved', saveBar: null, recoveryDraft: null, isConflictExhausted: false });
+      expect(save.savedSeqRef.current).toBe(save.editSeqRef.current);
+    }
+
+    it('acknowledges its edit: the next edit saves on the accepted head, the slot is clear, and a reload offers nothing', async () => {
+      const options = { failSends: true };
+      const toastError = vi.spyOn(sonnerToast, 'error');
+      const harness = await mount(options);
+      try {
+        await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'retried.mp4' } }));
+        await vi.waitFor(() => expect(harness.hook.result.current.localSaveState?.status).toBe('retry'));
+        expect(await loadTimelineDraft(TIMELINE)).not.toBeNull();
+        options.failSends = false;
+        await finish(harness);
+        await expectSettled(harness);
+
+        await author(harness, (config) => ({ ...config, output: { ...config.output, fps: 24 } }));
+        await act(async () => { await harness.hook.result.current.flushPendingSave(); });
+        expect(harness.sent.map((request) => [request.base_revision_id, request.base_publication_id])).toEqual([['r0', 'p0'], ['r1', 'p1']]);
+        expect(toastError).not.toHaveBeenCalled();
+        await expectSettled(harness);
+      } finally { harness.hook.unmount(); }
+
+      const reopened = await mount({ reopen: harness });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await expectSettled(reopened);
+        expect(reopened.hook.result.current.dataRef.current?.config.output).toMatchObject({ file: 'retried.mp4', fps: 24 });
+        expect(reopened.send).not.toHaveBeenCalled();
+      } finally { reopened.hook.unmount(); }
+    });
+
+    it('moves the next edit onto the accepted head when the save was recovered after a reload', async () => {
+      const crashed = await mount({ failSends: true });
+      await author(crashed, (config) => ({ ...config, output: { ...config.output, file: 'recovered.mp4' } }));
+      await vi.waitFor(() => expect(crashed.hook.result.current.localSaveState?.status).toBe('retry'));
+      crashed.hook.unmount();
+
+      const options = { failSends: true };
+      const harness = await mount(options);
+      try {
+        await vi.waitFor(() => expect(harness.hook.result.current).toMatchObject({ timelineEditingReady: true, localSaveState: { status: 'retry' } }));
+        options.failSends = false;
+        await finish(harness);
+        await vi.waitFor(() => expect(harness.hook.result.current).toMatchObject({ localSaveState: { status: 'saved' }, recoveryDraft: null }), { timeout: 4000 });
+        await author(harness, (config) => ({ ...config, output: { ...config.output, fps: 24 } }));
+        await act(async () => { await harness.hook.result.current.flushPendingSave(); });
+        expect(harness.sent.map((request) => request.base_revision_id)).toEqual(['r0', 'r1']);
+        await expectSettled(harness);
+      } finally { harness.hook.unmount(); }
+    });
+
+    it('acknowledges only what it covers while a newer edit waits, and that edit then settles too', async () => {
+      const options = { failSends: true };
+      const harness = await mount(options);
+      try {
+        await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'first.mp4' } }));
+        await vi.waitFor(() => expect(harness.hook.result.current.localSaveState?.status).toBe('retry'));
+        await author(harness, (config) => ({ ...config, output: { ...config.output, fps: 24 } }));
+        options.failSends = false;
+        await finish(harness);
+        await expectSettled(harness);
+        expect(harness.requests.flatMap((request) => request.changes).map((change) => change.value)).toEqual(['first.mp4', 24]);
+      } finally { harness.hook.unmount(); }
+    });
+  });
+
+  it('clears the draft of a conflicted save that Keep finished, so a reload does not offer it again', async () => {
+    const harness = await mount({ rejectFirstSend: true, canonicalReload: true });
+    try {
+      await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'kept.mp4' } }));
+      await vi.waitFor(() => expect(harness.hook.result.current.localSaveState?.status).toBe('conflict'));
+      expect(await loadTimelineDraft(TIMELINE)).not.toBeNull();
+      await act(async () => { await harness.hook.result.current.tryAgain(); });
+      await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+      expect(harness.requests.map((request) => request.changes[0].value)).toEqual(['kept.mp4', 'kept.mp4']);
+      // The status this reads is rendered state, set from the acknowledgement above.
+      await act(async () => {});
+      expect(harness.hook.result.current).toMatchObject({ saveStatus: 'saved', saveBar: null, isConflictExhausted: false });
+      expect(harness.hook.result.current.isTimelineSavePending()).toBe(false);
+    } finally { harness.hook.unmount(); }
+  });
+
+  /** Everything about the timeline is saved, and neither this editor nor the next one has anything to offer. */
+  async function expectNothingLeft(harness: Harness, output: Record<string, unknown>) {
+    await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+    await vi.waitFor(() => expect(harness.hook.result.current.isTimelineSavePending()).toBe(false));
+    // As in `expectSettled`: the status and bar are rendered values whose commit follows the promise that set them.
+    await act(async () => {});
+    expect(harness.hook.result.current).toMatchObject({ saveStatus: 'saved', saveBar: null, recoveryDraft: null, isConflictExhausted: false });
+    expect(harness.hook.result.current.dataRef.current?.config.output).toMatchObject(output);
+    harness.hook.unmount();
+    const reopened = await mount({ reopen: harness });
+    try {
+      await vi.waitFor(() => expect(reopened.hook.result.current.isTimelineSavePending()).toBe(false));
+      await act(async () => {});
+      expect(reopened.hook.result.current).toMatchObject({ saveStatus: 'saved', saveBar: null, recoveryDraft: null });
+      expect(reopened.hook.result.current.dataRef.current?.config.output).toMatchObject(output);
+      expect(reopened.send).not.toHaveBeenCalled();
+    } finally { reopened.hook.unmount(); }
+  }
+
+  describe('Keep after a conflict that an edit was waiting behind', () => {
+    async function conflictWithEditWaiting(edit: (harness: Harness) => Promise<void>) {
+      let reject!: () => void;
+      const gate = new Promise<void>((resolve) => { reject = resolve; });
+      const harness = await mount({ rejectFirstSend: true, canonicalReload: true, gates: [gate] });
+      await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'a.mp4' } }));
+      await vi.waitFor(() => expect(harness.send).toHaveBeenCalledTimes(1));
+      await edit(harness);
+      await act(async () => { reject(); });
+      await vi.waitFor(() => expect(harness.hook.result.current).toMatchObject({ localSaveState: { status: 'conflict' }, isConflictExhausted: true }));
+      return harness;
+    }
+    const keep = (harness: Harness) => act(async () => { await harness.hook.result.current.tryAgain(); });
+    const editB = (harness: Harness) => author(harness, (config) => ({ ...config, output: { ...config.output, fps: 24 } }));
+
+    it('acknowledges the waiting edit too: both landed, the slot is empty, and a reload offers nothing', async () => {
+      const harness = await conflictWithEditWaiting(editB);
+      try {
+        const { editSeqRef, savedSeqRef } = harness.hook.result.current;
+        expect([savedSeqRef.current, editSeqRef.current]).toEqual([0, 2]);
+        await keep(harness);
+        expect(harness.requests.flatMap((request) => request.changes).map((change) => change.value)).toEqual(['a.mp4', 'a.mp4', 24]);
+        expect([savedSeqRef.current, editSeqRef.current]).toEqual([2, 2]);
+        await expectNothingLeft(harness, { file: 'a.mp4', fps: 24 });
+      } finally { harness.hook.unmount(); }
+    });
+
+    it('acknowledges the state a refused waiting edit was undone to', async () => {
+      const harness = await conflictWithEditWaiting(async (editor) => {
+        const original = editor.data;
+        await author(editor, (config) => ({ ...config, clips: config.clips.map((clip) => ({ ...clip, hold: 7 })) }), refusedBasis(original));
+        await vi.waitFor(() => expect(editor.hook.result.current.dataRef.current?.config.clips[0].hold).toBe(1));
+      });
+      try {
+        await keep(harness);
+        expect(harness.requests.flatMap((request) => request.changes).map((change) => change.value)).toEqual(['a.mp4', 'a.mp4']);
+        await expectNothingLeft(harness, { file: 'a.mp4' });
+      } finally { harness.hook.unmount(); }
+    });
+
+    it('never acknowledges an edit the outbox did not keep: its draft stays and is offered again', async () => {
+      const harness = await conflictWithEditWaiting(editB);
+      try {
+        // Declined while the conflict is open, so only the draft holds it.
+        await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'not-captured.mp4' } }));
+        await vi.waitFor(async () => expect(JSON.stringify(await loadTimelineDraft(TIMELINE))).toContain('not-captured.mp4'));
+        const { savedSeqRef } = harness.hook.result.current;
+        const kept = await loadTimelineDraft(TIMELINE);
+        await keep(harness);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(savedSeqRef.current).toBe(2);
+        expect(await loadTimelineDraft(TIMELINE)).toEqual(kept);
+      } finally { harness.hook.unmount(); }
+      const reopened = await mount({ reopen: harness });
+      try { await vi.waitFor(() => expect(reopened.hook.result.current.recoveryDraft).not.toBeNull()); }
+      finally { reopened.hook.unmount(); }
+    });
+  });
+
+  describe('a save recovered after a crash, with no further edit', () => {
+    /** Leave an unconfirmed edit behind in both browser stores, after one that was accepted. */
+    async function crash(mountOptions: Parameters<typeof mount>[0] = {}) {
+      const options = { failSends: false, ...mountOptions };
+      const harness = await mount(options);
+      await author(harness, (config) => ({ ...config, output: { ...config.output, fps: 24 } }));
+      await act(async () => { await harness.hook.result.current.flushPendingSave(); });
+      options.failSends = true;
+      await author(harness, (config) => ({ ...config, output: { ...config.output, file: 'crashed.mp4' },
+        clips: [...config.clips, { id: 'clip-0', at: 3, track: 'V1', clipType: 'hold', hold: 1 }] }));
+      await vi.waitFor(() => expect(harness.hook.result.current.localSaveState?.status).toBe('retry'));
+      const draft = (await loadTimelineDraft(TIMELINE))!;
+      expect(draft.outboxOwnerId).toBe(harness.hook.result.current.localSaveState?.ownerId);
+      harness.hook.unmount();
+      return { harness, draft };
+    }
+    const accepted = { file: 'crashed.mp4', fps: 24 };
+    const settled = (harness: Harness) => vi.waitFor(() => expect(harness.hook.result.current)
+      .toMatchObject({ localSaveState: { status: 'saved' }, recoveryDraft: null, timelineEditingReady: true }), { timeout: 4000 });
+
+    it.each([
+      ['as the editor opens', false, async () => {}],
+      ['by an automatic retry', true, async () => {}],
+      ['by Try again', true, async (harness: Harness) => { await act(async () => { await harness.hook.result.current.tryAgain(); }); }],
+    ])('deletes its draft when it is accepted %s, and the next reload offers nothing', async (_name, failSends, finish) => {
+      const crashed = await crash();
+      const options = { failSends, reopen: crashed.harness };
+      const harness = await mount(options);
+      try {
+        if (failSends) {
+          await vi.waitFor(() => expect(harness.hook.result.current).toMatchObject({ timelineEditingReady: true, localSaveState: { status: 'retry' } }));
+          expect(await loadTimelineDraft(TIMELINE)).toEqual(crashed.draft);
+          options.failSends = false;
+        }
+        await finish(harness);
+        await settled(harness);
+        expect(harness.requests).toHaveLength(1);
+        await expectNothingLeft(harness, accepted);
+      } finally { harness.hook.unmount(); }
+    });
+
+    it.each([
+      ['an edit of the same outbox that it never kept', async (draft: TimelineDraftRecord) => {
+        const config = draft.draft.config as TimelineConfig;
+        await replaceTimelineDraftIfUnchanged(draft, { ...draft,
+          draft: { ...draft.draft, config: { ...config, output: { ...config.output, file: 'never-captured.mp4' } } } });
+      }],
+      ['the same content written by another tab', async (draft: TimelineDraftRecord) => {
+        await replaceTimelineDraftIfUnchanged(draft, { ...draft, ownerId: 'other-tab', outboxOwnerId: 'other-outbox' });
+      }],
+    ])('keeps a draft that is %s', async (_name, replace) => {
+      const crashed = await crash();
+      await replace(crashed.draft);
+      const kept = await loadTimelineDraft(TIMELINE);
+      expect(kept).not.toEqual(crashed.draft);
+      const harness = await mount({ reopen: crashed.harness });
+      try {
+        await settled(harness);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(harness.requests).toHaveLength(1);
+        expect(await loadTimelineDraft(TIMELINE)).toEqual(kept);
+      } finally { harness.hook.unmount(); }
+      const reopened = await mount({ reopen: harness });
+      try { await vi.waitFor(() => expect(reopened.hook.result.current.recoveryDraft).not.toBeNull()); }
+      finally { reopened.hook.unmount(); }
+    });
+
+    it('keeps a draft whose bundle carries forward-compatible metadata the saved document never had', async () => {
+      const storedBundle: TimelineBundleEnvelope = { schema_version: 1, itemsBySchemaRef: {} };
+      const crashed = await crash({ storedBundle });
+      // One outbox, one set of items and one set of transcripts: only a field a newer writer added to the
+      // bundle separates this draft from the document the outbox kept, and it is not this save's to drop.
+      const bundle: ForwardCompatibleBundle = { ...storedBundle, writerNote: 'newer-writer' };
+      await replaceTimelineDraftIfUnchanged(crashed.draft, { ...crashed.draft,
+        draft: { ...crashed.draft.draft, bundle } });
+      const kept = (await loadTimelineDraft(TIMELINE))!;
+      expect(kept.draft.bundle).toEqual(bundle);
+      const harness = await mount({ reopen: crashed.harness, storedBundle });
+      try {
+        await vi.waitFor(() => expect(harness.hook.result.current)
+          .toMatchObject({ localSaveState: { status: 'saved' }, timelineEditingReady: true }), { timeout: 4000 });
+        await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toEqual(kept));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(harness.requests).toHaveLength(1);
+      } finally { harness.hook.unmount(); }
+      const reopened = await mount({ reopen: harness });
+      try { await vi.waitFor(() => expect(reopened.hook.result.current.recoveryDraft).not.toBeNull()); }
+      finally { reopened.hook.unmount(); }
+    });
+
+    it('keeps a draft another tab writes after this one was read and before it is deleted', async () => {
+      const crashed = await crash();
+      // Even its owners are the same: only the stored record itself tells the two apart.
+      const theirs = { ...crashed.draft, updatedAt: '2030-01-01T00:00:00.000Z' };
+      const replaced = vi.fn();
+      draftWrites.before = async () => { replaced(await replaceTimelineDraftIfUnchanged(crashed.draft, theirs)); };
+      const harness = await mount({ reopen: crashed.harness });
+      try {
+        await settled(harness);
+        await vi.waitFor(() => expect(replaced).toHaveBeenCalledWith(true));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await loadTimelineDraft(TIMELINE)).toEqual(theirs);
+      } finally { harness.hook.unmount(); }
+    });
+  });
+
+  it.each([
+    ['commits an edit of its own before it', 'beforeCommit', (harness: Harness, other: TimelineData) =>
+      harness.hook.result.current.commitData(other, { save: true, skipHistory: true })],
+    ['schedules another save under its sequence', 'localCommit', (harness: Harness, other: TimelineData) =>
+      harness.hook.result.current.eventBus.emit('scheduleSave', other)],
+  ] as const)('gives a published recovery only to its own edit when a listener %s', async (_name, event, reenter) => {
+    const harness = await mountOfferedDraft();
+    try {
+      const current = harness.data;
+      const other = await buildTimelineData({ ...current.config, output: { ...current.config.output, fps: 24 } },
+        current.registry, undefined, 1, undefined, current.head);
+      const off = harness.hook.result.current.eventBus.on(event, () => { off(); reenter(harness, other); });
+      await act(async () => { await harness.hook.result.current.retryRecoveredDraft(); });
+      await act(async () => { await harness.hook.result.current.flushPendingSave(); });
+      // The listener's edit was captured as itself, not as the recovered draft, which then replaced it.
+      expect(harness.requests[0].changes.map((change) => [change.path.join('/'), change.value])).toEqual([['config/output/fps', 24]]);
+      expect(harness.server().document.parent_revision.payload.config).toMatchObject({
+        output: { file: 'recovered.mp4', fps: current.config.output.fps } });
+      await vi.waitFor(async () => expect(await loadTimelineDraft(TIMELINE)).toBeNull());
+      expect(harness.hook.result.current.recoveryDraft).toBeNull();
     } finally { harness.hook.unmount(); }
   });
 

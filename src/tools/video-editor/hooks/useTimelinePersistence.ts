@@ -30,8 +30,11 @@ import {
   clearTimelineDraft,
   clearTimelineDraftIfSnapshotMatches,
   advanceTimelineDraftBaseAfterHeadAcknowledgement,
+  createTimelineDraftRecord,
   loadTimelineDraft,
+  replaceTimelineDraftIfUnchanged,
   type TimelineDraftRecord,
+  type TimelineDraftRecoveryMetadata,
   saveTimelineDraft,
 } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
 import { recordShotTimelinePhase } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
@@ -163,14 +166,31 @@ interface PersistenceSession {
   cancelledRanges: Array<{ from: number; through: number }>;
   captures?: Set<Promise<void>>;
   captureFailure?: unknown;
+  /** The newest edit the outbox kept: once the outbox is drained, it and every edit before it are saved. */
+  latestCaptured?: ScheduledSave;
   /** A refused edit that was undone on screen; the next flush reports it once, so a caller never believes it saved. */
   undoneRefusal?: { error: TimelineSaveError; seq: number };
   /** A declined-revert refusal already shown to the user, so a later reload does not repeat it. */
   refusalNotified?: unknown;
   recoveryWrites?: number;
+  /** Names this editor's latest write to the recovery slot; no other writer can have used it. */
+  draftOwnerId?: string;
   storageFailure?: unknown;
   retiredPending?: boolean;
   editFailure?: boolean;
+}
+
+/** The exact base a recovered draft was authored on, never the editor's current one. */
+export interface RecoveredDraftBase {
+  version: number;
+  head: TimelineHeadRevision | undefined;
+  bundle: TimelineBundleEnvelope | null;
+}
+
+/** A recovered draft this editor owns in the shared slot, ready to be scheduled as its next edit. */
+export interface PublishedRecoveryDraft {
+  readonly record: TimelineDraftRecord;
+  readonly snapshot: RecoverySnapshot;
 }
 
 interface ScheduledSave {
@@ -199,6 +219,11 @@ interface ScheduledSave {
   localCapture?: Promise<void>;
 }
 
+/** One edit's complete recovery draft, built but not yet written. */
+interface RecoverySnapshot extends Omit<ScheduledSave, 'draftWrite'> {
+  recoveryMetadata: TimelineDraftRecoveryMetadata;
+}
+
 interface DeferredRecoverySave {
   data: TimelineData;
   gestureBasis?: TimelineGestureReadBasis;
@@ -219,10 +244,31 @@ function cloneAttemptValue<T>(value: T): T {
   return structuredClone(value);
 }
 
+/** Note an edit the outbox kept. One that changed nothing can settle before an earlier edit's write does. */
+function noteCaptured(save: ScheduledSave): void {
+  const { session, generation } = save;
+  const latest = session.latestCaptured;
+  if (generation !== session.generation || (latest?.generation === generation && latest.seq > save.seq)) return;
+  session.latestCaptured = save;
+}
+
+/**
+ * A save that resolves against its exact recorded base — an at-head publish or
+ * the local document save — records the whole pin with the recovery draft, so a
+ * reload restores exactly the pair it was authored on. A numeric-version
+ * provider has no such base to record. The provider is read at call time, never
+ * captured: a host may attach its at-head save after the first render.
+ */
+function resolvesAgainstRecordedBase(provider: DataProvider): boolean {
+  return Boolean(provider.saveTimelineAtHead
+    || (provider.loadTimelineCommandBasis && provider.commitTimeline && provider.getRecoverableIdentity));
+}
+
 function sameHead(a: TimelineHeadRevision | undefined, b: TimelineHeadRevision | undefined): boolean {
   return a?.projectId === b?.projectId
     && a?.timelineId === b?.timelineId
-    && a?.headRevisionId === b?.headRevisionId;
+    && a?.headRevisionId === b?.headRevisionId
+    && (a?.headPublicationId ?? null) === (b?.headPublicationId ?? null);
 }
 
 /** A restore point never carries an in-flight `uploading-` skeleton: its drop flow has already returned. */
@@ -295,6 +341,22 @@ export interface UseTimelinePersistenceResult {
   retryPendingSave: () => void;
   clearSaveFailure: () => void;
   noteSaveProgress: () => void;
+  /**
+   * The local save session finished, by its own retry or a person's, a save this editor had stopped waiting for:
+   * acknowledge that edit through the normal save path. Does nothing when no such save is waiting.
+   */
+  acknowledgeRetainedSave: () => Promise<void>;
+  /**
+   * Take over the recovery slot for a Retry of `offered`, authored on `base`. Returns the record now stored, or null
+   * when the slot no longer holds `offered` or `isCurrent` turned false; the slot then holds what it held. Pass the
+   * result to `commitRecoveredDraft` to schedule its save.
+   */
+  publishRecoveredDraft: (offered: TimelineDraftRecord, recovered: TimelineData, base: RecoveredDraftBase,
+    isCurrent: () => boolean) => Promise<PublishedRecoveryDraft | null>;
+  /** Run `commit`, whose edit is the published draft: its save adopts that stored record, and is never undone on screen. */
+  commitRecoveredDraft: (published: PublishedRecoveryDraft, commit: () => void) => void;
+  /** Whether `record` is this editor's own latest write to the recovery slot. */
+  wroteRecoveryDraft: (record: TimelineDraftRecord) => boolean;
   /** Synchronous guard for recovery actions that must not race canonical reload. */
   canonicalReloadInProgressRef: MutableRefObject<boolean>;
   /**
@@ -303,8 +365,6 @@ export interface UseTimelinePersistenceResult {
    * admitted source plane. Current source items always own the save payload.
    */
   loadedBundleRef: MutableRefObject<TimelineBundleEnvelope | null>;
-  /** While true, a refused edit scheduled now is never undone on screen (recovery 'Save them'). */
-  keepRefusedEditRef: MutableRefObject<boolean>;
 }
 
 export function useTimelinePersistence({
@@ -366,7 +426,7 @@ export function useTimelinePersistence({
    * admitted source plane. Current source items always own the save payload.
    */
   const loadedBundleRef = useRef<TimelineBundleEnvelope | null>(null);
-  const keepRefusedEditRef = useRef(false);
+  const publishedRecoveryRef = useRef<PublishedRecoveryDraft | null>(null);
   // Transport-failure retry: attempt counter + its own timer, so a failing
   // backend is retried on a backoff instead of as fast as it can answer.
   const errorRetryRef = useRef(0);
@@ -398,6 +458,9 @@ export function useTimelinePersistence({
   // The save that failed because the whole provider was unavailable (Astrid stopped). It is not retried on a timer, so
   // it waits here until Astrid is back (`retryPendingSave`) or a newer edit runs into it and queues behind it.
   const stalledAttemptRef = useRef<SaveAttempt | null>(null);
+  // The save the local session kept without an acknowledgement (unconfirmed, or refused and still resolvable). The
+  // session, not this hook, sends it again, so its edit is acknowledged from here once the session has saved it.
+  const retainedAttemptRef = useRef<SaveAttempt | null>(null);
   const makeBarrierError = useCallback((target: TimelineSaveTarget, cause: unknown,
     noWrite = false, rejectedAttempt?: SaveAttempt) => {
     const owner = activeTargetRef.current;
@@ -903,6 +966,7 @@ export function useTimelinePersistence({
             }
 
             clearErrorRetry();
+            if (retainedAttemptRef.current && retainedAttemptRef.current.seq <= attempt.seq) retainedAttemptRef.current = null;
             setIsConflictExhausted(false);
             setSchemaIncompatible(null);
             isSchemaIncompatibleRef.current = false;
@@ -940,6 +1004,11 @@ export function useTimelinePersistence({
       // An obsolete request may settle after replacement/unmount. It cannot
       // reject a new session's waiters, update its state, or start a retry.
       if (!isMountedRef.current || activeTargetRef.current !== attempt.session) return;
+      // A failed capture never reached the session, which then has nothing of this edit to finish.
+      if (!attempt.session.captureFailure
+        && ['retry', 'conflict', 'error', 'blocked'].includes(attempt.session.localDocumentSave?.status?.() ?? '')) {
+        retainedAttemptRef.current = attempt;
+      }
       // Canonical composition writes use a typed stale-head error, while the
       // editor persistence state is deliberately transport-agnostic. Translate
       // it once into the terminal CAS-diverged error path; never retry/rebase.
@@ -1144,27 +1213,42 @@ export function useTimelinePersistence({
   // retry — the indirection keeps that cycle out of the dependency arrays.
   doSaveRef.current = (save, options) => { void doSave(save, options); };
 
+  const acknowledgeRetainedSave = useCallback(async () => {
+    const attempt = retainedAttemptRef.current;
+    // A save in flight flushes the same session and acknowledges a later edit; a reload or recovery decision replaces both.
+    if (!attempt || attempt.session !== activeTargetRef.current || attempt.session.localDocumentSave?.status?.() !== 'saved'
+      || isSavingRef.current || reloadInProgressRef.current || recoveryPendingRef?.current || recoveryActiveRef?.current) return;
+    retainedAttemptRef.current = null;
+    // The session sends in order, so it has also saved every later edit it kept. A conflict drops the save that was
+    // waiting behind this one, and nothing else would acknowledge that edit. One it did not keep is never covered.
+    const captured = attempt.session.latestCaptured;
+    await doSave(captured?.generation === attempt.generation && captured.seq >= attempt.seq ? captured : attempt,
+      { attemptKind: 'transport-retry' });
+  }, [doSave, recoveryActiveRef, recoveryPendingRef]);
+
   // Construct recovery data without writing storage or capturing a command.
-  const buildRecoverySnapshot = useCallback((nextData: TimelineData, seq: number) => {
+  const buildRecoverySnapshot = useCallback((nextData: TimelineData, seq: number, base: RecoveredDraftBase = {
+    version: configVersionRef.current, head: headRevisionRef.current, bundle: loadedBundleRef.current,
+  }): RecoverySnapshot => {
     const draftOwnerId = generateUUID();
     const recoveryMetadata = provider.getTimelineDraftRecoveryMetadata?.() ?? {};
     // Provider caches may contain a polled head. Only the editor's adopted
     // base (or its own acknowledged successor) belongs to this draft.
-    const head = headRevisionRef.current;
+    const head = base.head;
     const draftRecoveryKey = recoveryMetadata.recoveryKey ?? timelineId;
-    const draftBaseVersion = configVersionRef.current;
+    const draftBaseVersion = base.version;
     const traceId = createShotTimelineTraceId(timelineId);
     // The editor's admitted source plane owns this mutation, including an
     // explicit empty plane (clear). The loaded envelope supplies only
     // forward-compatible metadata, never an older copy of edited items.
     const effectiveBundle: TimelineBundleEnvelope | null = nextData.sourceItemsBySchemaRef !== undefined
       ? {
-          ...cloneAttemptValue(loadedBundleRef.current ?? {}),
+          ...cloneAttemptValue(base.bundle ?? {}),
           schema_version: 1,
           itemsBySchemaRef: cloneAttemptValue(persistedTranscriptItems(nextData.sourceItemsBySchemaRef)),
           ...(nextData.transcriptReferences ? {transcriptReferences: cloneAttemptValue(nextData.transcriptReferences)} : {}),
         }
-      : cloneAttemptValue(loadedBundleRef.current);
+      : cloneAttemptValue(base.bundle);
     const wireBundle = effectiveBundle ?? undefined;
     const draft = {
       config: cloneAttemptValue(nextData.config),
@@ -1179,20 +1263,26 @@ export function useTimelinePersistence({
   }, [configVersionRef, headRevisionRef, provider, session, timelineId]);
 
   // Recovery writes do not enqueue or recapture Timeline commands.
-  const writeRecoverySnapshot = useCallback((snapshot: ReturnType<typeof buildRecoverySnapshot>) => {
+  const writeRecoverySnapshot = useCallback((snapshot: RecoverySnapshot,
+    store: (...draft: Required<Parameters<typeof saveTimelineDraft>>) => Promise<void> = saveTimelineDraft) => {
     const { draft, draftBaseVersion, recoveryMetadata, draftOwnerId, draftIdentity, baseHead: head } = snapshot;
     snapshot.session.recoveryWrites = (snapshot.session.recoveryWrites ?? 0) + 1;
+    snapshot.session.draftOwnerId = draftOwnerId;
     const draftWrite = (persistenceEnabled
       ? draftWriteChainRef.current
         .catch(() => {})
         .then(() => {
           if (typeof indexedDB === 'undefined') throw new Error('Durable timeline storage is unavailable.');
-          const write = (outboxOwnerId?: string) => saveTimelineDraft(timelineId, draft, draftBaseVersion, {
+          const write = (outboxOwnerId?: string) => store(timelineId, draft, draftBaseVersion, {
             ...recoveryMetadata,
-            ...(provider.saveTimelineAtHead ? {
+            ...(resolvesAgainstRecordedBase(provider) ? {
               baseHeadRevisionId: head?.headRevisionId,
               baseHeadProjectId: head?.projectId,
               baseHeadTimelineId: head?.timelineId,
+              // The acceptance pin is part of the base: without it the draft
+              // cannot prove what it was authored on, so it must never be
+              // resent by reading the publication out of a later head.
+              baseHeadPublicationId: head?.headPublicationId,
             } : {}),
             ownerId: draftOwnerId,
             outboxOwnerId,
@@ -1215,9 +1305,40 @@ export function useTimelinePersistence({
     return { ...snapshot, draftWrite: writeRecoverySnapshot(snapshot) };
   }, [buildRecoverySnapshot, writeRecoverySnapshot]);
 
+  const publishRecoveredDraft = useCallback<UseTimelinePersistenceResult['publishRecoveredDraft']>(async (offered, recovered, base, isCurrent) => {
+    const snapshot = buildRecoverySnapshot(recovered, editSeqRef.current + 1, base);
+    let record: TimelineDraftRecord | null = null;
+    await writeRecoverySnapshot(snapshot, async (...draft) => {
+      const successor = createTimelineDraftRecord(...draft);
+      const outboxOwnerId = successor.outboxOwnerId;
+      const owned = () => isMountedRef.current && activeTargetRef.current === session && session.generation === snapshot.generation
+        && session.localDocumentSave?.ownerId?.() === outboxOwnerId && isCurrent();
+      if (!await replaceTimelineDraftIfUnchanged(offered, successor, owned)) return;
+      if (owned()) record = successor;
+      // Superseded while the write was committing: nothing will be sent, so the slot goes back to the offer.
+      else await replaceTimelineDraftIfUnchanged(successor, offered);
+    });
+    return record && { record, snapshot };
+  }, [buildRecoverySnapshot, editSeqRef, session, writeRecoverySnapshot]);
+
+  const commitRecoveredDraft = useCallback((published: PublishedRecoveryDraft, commit: () => void) => {
+    publishedRecoveryRef.current = published;
+    try { commit(); } finally { publishedRecoveryRef.current = null; }
+  }, []);
+
+  const wroteRecoveryDraft = useCallback((record: TimelineDraftRecord) =>
+    record.ownerId !== undefined && record.ownerId === session.draftOwnerId, [session]);
+
   const createScheduledSave = useCallback((nextData: TimelineData, seq: number, gestureBasis?: TimelineGestureReadBasis): ScheduledSave => {
-    const snapshot = buildRecoverySnapshot(nextData, seq);
-    const draftWrite = writeRecoverySnapshot(snapshot);
+    const offered = publishedRecoveryRef.current;
+    const recovering = offered !== null && offered.snapshot.data === nextData;
+    // A published Retry is already in the slot. Another tab may have replaced it since, so it is not written again.
+    // Only the exact edit it was published for takes it, once: commit listeners can schedule edits of their own first.
+    const published = recovering && offered.snapshot.seq === seq
+      && session.draftOwnerId === offered.snapshot.draftOwnerId ? offered : null;
+    if (published) publishedRecoveryRef.current = null;
+    const snapshot = published?.snapshot ?? buildRecoverySnapshot(nextData, seq);
+    const draftWrite = published ? Promise.resolve() : writeRecoverySnapshot(snapshot);
     // Capture every local edit before debounce coalescing. Retries reuse it.
     const captures = session.captures ??= new Set();
     let localCapture: Promise<void> | undefined;
@@ -1229,7 +1350,7 @@ export function useTimelinePersistence({
       // An edit can be reverted only to the screen state it was authored on;
       // consume that state so a later unrelated schedule cannot reuse it. The
       // recovery retry replaces the whole document and is never reverted.
-      const restoreTo = keepRefusedEditRef.current ? null : stripTransientRows(beforeEditRef.current);
+      const restoreTo = recovering ? null : stripTransientRows(beforeEditRef.current);
       beforeEditRef.current = null;
       localCapture = localCapture.catch((error: unknown) => {
         // An authoring guard refused only THIS edit before it entered the
@@ -1254,10 +1375,10 @@ export function useTimelinePersistence({
       captures.add(localCapture);
       // The browser store now keeps this edit, distinct from `gesture-end`
       // (still local to the editor) and `post-sent` (dispatched to the Runtime).
-      void localCapture.then(
-        () => recordTimelineSaveMark(snapshot.traceId, 'browser-kept', { browserWriteBytes: timelineSaveJsonBytes(localWrite) }),
-        () => {},
-      );
+      void localCapture.then(() => {
+        noteCaptured(scheduledSave);
+        recordTimelineSaveMark(snapshot.traceId, 'browser-kept', { browserWriteBytes: timelineSaveJsonBytes(localWrite) });
+      }, () => {});
     }
     void localCapture?.catch(() => {});
     const scheduledSave: ScheduledSave = { ...snapshot, draftWrite, localCapture };
@@ -1437,9 +1558,11 @@ export function useTimelinePersistence({
     commitData(restore, { save: false, skipHistory: true });
     // Rewrite the browser recovery slot without the refused edit and send the
     // restored state, so a queued earlier edit is flushed and acknowledged.
-    const flush = createRecoverySave(restore, editSeqRef.current);
-    scheduleSaveWithCapture(restore, { preserveStatus: true },
-      { ...flush, localCapture: Promise.resolve() });
+    const flush = { ...createRecoverySave(restore, editSeqRef.current), localCapture: Promise.resolve() };
+    // There is nothing new to capture: `restore` is kept as soon as the edits before the refused one are.
+    const earlier = [...(session.captures ?? [])].filter((capture) => capture !== refused.localCapture);
+    void Promise.all(earlier).then(() => noteCaptured(flush), () => {});
+    scheduleSaveWithCapture(restore, { preserveStatus: true }, flush);
     toast.error(timelineSaveRefusalMessage(error.message));
     return true;
   };
@@ -1983,6 +2106,8 @@ export function useTimelinePersistence({
         // The durable outbox holds the refused save: resend it on the latest head. If it is refused
         // again the card stays, and "Use latest version" can still discharge it.
         await session.localDocumentSave.discharge('keep');
+        // Before the reload below, which starts a new sequence and would leave the saved edit's draft behind.
+        await acknowledgeRetainedSave();
       } else if (session.localDocumentSave && persistenceEnabled) {
         // Native rejection can already have rolled the display back to the
         // latest canonical document. The scheduled edit owns the durable
@@ -2001,7 +2126,7 @@ export function useTimelinePersistence({
     }
     setIsConflictExhausted(false);
     await reloadFromServer({ preserveDraft: true });
-  }, [createRecoverySave, dataRef, editSeqRef, getDataRef, persistenceEnabled, provider, reloadFromServer,
+  }, [acknowledgeRetainedSave, createRecoverySave, dataRef, editSeqRef, getDataRef, persistenceEnabled, provider, reloadFromServer,
     session, timelineId, waitForRecoveryDraftWrites]);
 
   useEffect(() => {
@@ -2106,9 +2231,12 @@ export function useTimelinePersistence({
     retryPendingSave,
     clearSaveFailure,
     noteSaveProgress,
+    acknowledgeRetainedSave,
+    publishRecoveredDraft,
+    commitRecoveredDraft,
+    wroteRecoveryDraft,
     canonicalReloadInProgressRef: reloadInProgressRef,
     /** Bundle from the last server reload; consumed downstream ([V2-B4]). */
     loadedBundleRef,
-    keepRefusedEditRef,
   };
 }

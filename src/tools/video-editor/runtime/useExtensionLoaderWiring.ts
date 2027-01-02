@@ -12,9 +12,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExtensionDiagnostic, AstridExtension } from '@astrid/editor-sdk';
 import type { ExtensionStateRepository } from '@/tools/video-editor/runtime/extensionStateRepository';
+import { isSameLifecycleRevision, releaseAdmittedExtensionAssets } from '@/tools/video-editor/runtime/extensionLifecycle';
 import {
   createExtensionLoader,
-  releaseAdmittedExtensionAssets,
   type ExtensionLoader,
   type ExtensionLoaderLoadResult,
   type DirectExtensionInput,
@@ -284,6 +284,15 @@ export interface UseExtensionLoaderWiringOptions {
    * and diagnostics stale.
    */
   refreshKey?: number;
+
+  /**
+   * The host's Runtime authority generation. It is part of every admitted
+   * extension's lifecycle identity, so a new generation (a new Runtime
+   * connection) re-admits each extension once, while an unchanged generation
+   * keeps every unchanged admitted revision running across refreshes.
+   * Defaults to 0.
+   */
+  hostAuthorityGeneration?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -363,6 +372,7 @@ export function useExtensionLoaderWiring(
     repository,
     bundleStore,
     refreshKey = 0,
+    hostAuthorityGeneration = 0,
   } = options;
 
   const direct = directExtensions ?? [];
@@ -453,7 +463,7 @@ export function useExtensionLoaderWiring(
       return;
     }
 
-    const resolveKey = `${directKey}::${String(Boolean(stableRepo))}::${refreshKey}`;
+    const resolveKey = `${directKey}::${String(Boolean(stableRepo))}::${refreshKey}::${hostAuthorityGeneration}`;
     if (resolveKey === lastResolvedKeyRef.current && state.loaderResult !== null) {
       // Already resolved this combination — don't re-resolve
       setIsResolving(false);
@@ -665,7 +675,7 @@ export function useExtensionLoaderWiring(
         });
 
         // 4. Load (includes dependency + conflict resolution)
-        const loadResult = await loader.load(loadablePackages);
+        const loadResult = await loader.load(loadablePackages, { hostAuthorityGeneration });
 
         if (cancelled) {
           loadResult.loadedExtensions.forEach(releaseAdmittedExtensionAssets);
@@ -751,9 +761,10 @@ export function useExtensionLoaderWiring(
         setState((previous) => ({
           resolvedExtensions: [
             ...loadResult.loadedExtensions.map((extension) => {
-              // Native import() caches a module namespace. A refresh of the same
-              // revision must keep its lifecycle and release the redundant lease.
-              const existing = previous.resolvedExtensions.find((old) => old.manifest === extension.manifest);
+              // A refresh of the same admitted revision must keep its running
+              // lifecycle and release the redundant lease; a changed executable
+              // under an identical manifest is a new revision.
+              const existing = previous.resolvedExtensions.find((old) => isSameLifecycleRevision(old, extension));
               if (existing && existing !== extension) {
                 releaseAdmittedExtensionAssets(extension);
                 return existing;
@@ -794,7 +805,7 @@ export function useExtensionLoaderWiring(
     return () => {
       cancelled = true;
     };
-  }, [bundleStore, directKey, refreshKey, stableRepo]);
+  }, [bundleStore, directKey, hostAuthorityGeneration, refreshKey, stableRepo]);
 
   if (!stableRepo) {
     return directOnlyResult;

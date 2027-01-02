@@ -146,6 +146,71 @@ export function createExtensionDiagnosticsService(
 }
 
 // ---------------------------------------------------------------------------
+// Admitted lifecycle identity
+// ---------------------------------------------------------------------------
+
+/**
+ * What makes one admitted revision of an extension the same running revision as
+ * another: the extension, the exact executable the Runtime admitted, the
+ * manifest it was admitted under, and the Runtime authority generation it was
+ * admitted by. Object identity of a freshly imported module says nothing about
+ * any of these, so a refresh that re-imports an unchanged revision must not
+ * look like a new one, and changed executable bytes under an identical manifest
+ * must not look like the old one.
+ */
+export interface AdmittedLifecycleIdentity {
+  readonly extensionId: string;
+  /** Digest of the admitted executable (the artifact entry). */
+  readonly executableDigest: string;
+  /** Digest of the canonical admitted manifest. */
+  readonly manifestDigest: string;
+  /** Epoch of the host's Runtime authority; a new Runtime connection starts a new generation. */
+  readonly hostAuthorityGeneration: number;
+}
+
+const admittedIdentities = new WeakMap<AstridExtension, AdmittedLifecycleIdentity>();
+
+/** Record the admitted identity of an extension the loader has just imported. */
+export function stampAdmittedLifecycleIdentity(extension: AstridExtension, identity: AdmittedLifecycleIdentity): void {
+  admittedIdentities.set(extension, Object.freeze({ ...identity }));
+}
+
+const assetLeases = new WeakMap<AstridExtension, () => void>();
+
+/** Record how to return the Runtime lease an imported extension instance holds. `release` must be idempotent. */
+export function bindAdmittedExtensionAssets(extension: AstridExtension, release: () => void): void {
+  assetLeases.set(extension, release);
+}
+
+/**
+ * Return the lease of an instance that will not run. Every import takes its own lease, and only a running instance's
+ * disposal returns it, so whoever decides not to run an instance releases it here.
+ */
+export function releaseAdmittedExtensionAssets(extension: AstridExtension): void {
+  assetLeases.get(extension)?.();
+}
+
+/** The stable reconcile key of an admitted extension, or null for extensions the Runtime did not admit. */
+export function admittedLifecycleKey(extension: AstridExtension): string | null {
+  const identity = admittedIdentities.get(extension);
+  return identity
+    ? JSON.stringify([identity.extensionId, identity.executableDigest, identity.manifestDigest, identity.hostAuthorityGeneration])
+    : null;
+}
+
+/**
+ * Whether `next` is the revision `current` already runs. Admitted extensions
+ * compare by their admitted identity; host-supplied extensions, which carry no
+ * admission, keep comparing by their frozen manifest reference.
+ */
+export function isSameLifecycleRevision(current: AstridExtension, next: AstridExtension): boolean {
+  const currentKey = admittedLifecycleKey(current);
+  const nextKey = admittedLifecycleKey(next);
+  if (currentKey !== null || nextKey !== null) return currentKey === nextKey;
+  return current.manifest === next.manifest;
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle factory
 // ---------------------------------------------------------------------------
 
@@ -537,6 +602,13 @@ export function createExtensionLifecycleHost(
 ): ExtensionLifecycleHost {
   const lifecycles = new Map<string, ExtensionLifecycle>();
   const registrationStages = new WeakMap<ExtensionLifecycle, ReturnType<typeof stageExtensionContext>>();
+  /**
+   * The admitted revision whose replacement activation failed, per extension.
+   * The same admitted identity fails the same way, so it is not retried (and
+   * its diagnostic not repeated) on every later synchronize; a different
+   * admitted identity, or withdrawal, clears it.
+   */
+  const failedReplacements = new Map<string, string>();
   const hostDiagnostics: ExtensionDiagnostic[] = [];
   const disposedCallbacks = new Set<(extensionId: string) => void>();
   let disposed = false;
@@ -585,8 +657,15 @@ export function createExtensionLifecycleHost(
 
       const existing = lifecycles.get(id);
       if (existing) {
-        // Check if manifest changed (by reference comparison, since manifests are frozen)
-        if (existing.extension.manifest !== ext.manifest) {
+        const incomingKey = admittedLifecycleKey(ext);
+        if (isSameLifecycleRevision(existing.extension, ext)) {
+          // Same admitted revision: the running instance stays (recovery key stable) and a re-imported one never runs.
+          failedReplacements.delete(id);
+          if (ext !== existing.extension) releaseAdmittedExtensionAssets(ext);
+        } else if (incomingKey !== null && failedReplacements.get(id) === incomingKey) {
+          // This admitted revision already failed to replace the running one; the prior instance keeps serving.
+          releaseAdmittedExtensionAssets(ext);
+        } else {
           // Activate against deferred registrations while the old revision is
           // still serving the editor. Failed activation disposes only the stage.
           const replacement = createExtensionLifecycle(ext);
@@ -600,9 +679,12 @@ export function createExtensionLifecycleHost(
               hostDiagnostics.push(...replacement.diagnostics);
               replacement.dispose();
               stage.dispose();
+              releaseAdmittedExtensionAssets(ext);
+              if (incomingKey !== null) failedReplacements.set(id, incomingKey);
               continue;
             }
             suspended = true;
+            failedReplacements.delete(id);
             previousStage?.suspend();
             notifyLifecycleDisposed(id);
             stage.commit();
@@ -616,16 +698,18 @@ export function createExtensionLifecycleHost(
           } catch (error) {
             replacement.dispose();
             stage?.dispose();
+            // A context that could not be created never activated the instance, so its disposal returned nothing.
+            releaseAdmittedExtensionAssets(ext);
             if (suspended) {
               notifyLifecycleDisposed(id);
               previousStage?.restore();
             }
+            if (incomingKey !== null) failedReplacements.set(id, incomingKey);
             hostDiagnostics.push(Object.freeze({ severity: 'error',
               code: 'lifecycle/replacement-failed', extensionId: id,
               message: `Replacement activation failed: ${String(error)}` }));
           }
         }
-        // else: same extension, nothing to do (recovery key stable)
       } else {
         // New extension (or re-add after prior removal)
         const lc = createExtensionLifecycle(ext);
@@ -640,6 +724,7 @@ export function createExtensionLifecycleHost(
     // Remove extensions no longer in the list
     for (const [id, lc] of lifecycles) {
       if (!incomingIds.has(id)) {
+        failedReplacements.delete(id);
         const removedId = lc.extensionId;
         lc.dispose();
         lifecycles.delete(id);
@@ -686,6 +771,7 @@ export function createExtensionLifecycleHost(
         hostDiagnostics.push(diag);
         // Force-dispose and remove the lifecycle since we can't activate it
         lc.dispose();
+        releaseAdmittedExtensionAssets(lc.extension);
         lifecycles.delete(lc.extensionId);
       }
     }

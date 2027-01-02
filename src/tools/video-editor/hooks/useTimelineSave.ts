@@ -29,8 +29,8 @@ import { isDataProviderPersistenceEnabled, TimelineSaveError, type DataProvider,
 import type { TimelineDraftRecord } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
 import { canonicalJsonStringify, parseTimelineBundle, type TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
-import { createTimelineLocalSaveHandoff, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
-import { createLocalSaveSession, isPermanentLocalSaveRejection, type LocalSaveSession, type LocalSaveState } from '../commands/localSaveSession.ts';
+import { createTimelineLocalSaveHandoff, isDraftOfDocument, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
+import { createLocalSaveSession, isPermanentLocalSaveRejection, saveFailureOf, type LocalSaveSession, type LocalSaveState } from '../commands/localSaveSession.ts';
 import { downloadBlobAsFile } from '@/shared/runtime/browserDownloadRuntime.ts';
 import { toOutboxJson } from '../commands/commitOutbox.ts';
 import { emitTimelineSaveDiagnostic, markTimelineSaveRejection } from '../lib/timeline-diagnostics.ts';
@@ -66,6 +66,27 @@ function configWithoutCanonicalHeadStamp(config: TimelineConfig): TimelineConfig
   if (!app || !canonical || !('headRevisionId' in canonical)) return config;
   delete canonical.headRevisionId;
   return { ...config, app: { ...app, canonicalComposition: canonical } };
+}
+
+/** Two reads of one stored draft record are equal; a replaced slot is a different record. */
+function sameDraftRecord(a: TimelineDraftRecord | null | undefined, b: TimelineDraftRecord | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return canonicalJsonStringify(a) === canonicalJsonStringify(b);
+}
+
+/**
+ * Whether `record` is still the draft `offered`, after its provider corrected the head marker inside it to the base the
+ * draft itself records (`reconcileTimelineDraftHeadMarker`). A shot popup does that while it loads, which can be after
+ * the draft was offered. Any other difference is a different draft.
+ */
+function isOfferedDraftWithHeadMarkerCorrected(record: TimelineDraftRecord, offered: TimelineDraftRecord): boolean {
+  const config = record.draft.config as TimelineConfig | undefined;
+  const offeredConfig = offered.draft.config as TimelineConfig | undefined;
+  const marker = (config?.app?.canonicalComposition as { headRevisionId?: unknown } | undefined)?.headRevisionId;
+  return config !== undefined && offeredConfig !== undefined
+    && typeof marker === 'string' && marker === record.baseHeadRevisionId
+    && sameDraftRecord({ ...record, draft: { ...record.draft, config: configWithoutCanonicalHeadStamp(config) } },
+      { ...offered, draft: { ...offered.draft, config: configWithoutCanonicalHeadStamp(offeredConfig) } });
 }
 
 /** The reason to show for a local save that was rejected or removed from the queue, or null. */
@@ -167,6 +188,11 @@ export function useTimelineSave(
     handoff: undefined as TimelineLocalSaveHandoff | undefined,
     session: undefined as LocalSaveSession | undefined }), [provider, timelineId]);
   const usesLocalDocumentSave = Boolean(provider.loadTimelineCommandBasis && provider.commitTimeline && provider.getRecoverableIdentity);
+  // A provider that resolves a save against its exact recorded base — the
+  // Runtime's local document save, or an at-head publish — can only be handed
+  // a draft whose whole pin (project, timeline, revision, publication) is
+  // proven, so its recovery controls are gated on that pin.
+  const resolvesAgainstRecordedBase = Boolean(provider.saveTimelineAtHead || usesLocalDocumentSave);
   // The original read and a session's initial Saved notification both precede
   // the handoff. UI gestures must wait for the owner that can actually save them.
   const isTimelineEditingReady = useCallback(() => !usesLocalDocumentSave || (
@@ -438,6 +464,28 @@ export function useTimelineSave(
           send: (request, key) => provider.commitTimeline!(request, key),
           loadLatest: () => provider.loadTimelineCommandBasis!(timelineId),
           progress: () => { if (isCurrent()) saveProgressRef.current(); },
+          // The draft of a recovered edit was written by an editor that is gone, so no save of this one clears it. The
+          // slot is shared and one outbox can leave drafts of edits it never kept: only a draft of the accepted
+          // document goes, and only if the slot still holds that same record when it is deleted.
+          recoverySettled: (ownerId, document) => {
+            const key = provider.getTimelineDraftRecoveryMetadata?.().recoveryKey ?? timelineId;
+            void loadTimelineDraft(key).then(async (record) => {
+              if (record?.outboxOwnerId === ownerId
+                && isDraftOfDocument(record.draft, document as unknown as TimelineCommandBasis['canonicalDocument'])) {
+                await clearTimelineDraftIfSnapshotMatches(key, record);
+              }
+            }).catch(() => {});
+          },
+          // Through the handoff, so the next edit is authored on the head this retry lands on. The edit itself is
+          // acknowledged by the effect on the session's saved state, as for a retry the person asks for.
+          retry: async () => {
+            if (!isCurrent()) return;
+            await (localOwner.handoff ?? localOwner.session)?.flush();
+            if (!isCurrent()) return;
+            localOwner.operationError = false;
+            localOwner.failedOutbox = false;
+            setLocalSaveState((current) => current ? { ...current } : current);
+          },
           changed: (state) => {
             if (isCurrent() && ['retry', 'blocked', 'conflict', 'error'].includes(state.status)) recordDraftReloadFailure();
             emitTimelineSaveDiagnostic('session-changed', () => ({ owner: localOwner, timelineId,
@@ -527,8 +575,13 @@ export function useTimelineSave(
         if (isCurrent()) { localOwner.initialization = 'error'; recordDraftReloadFailure(); }
         emitTimelineSaveDiagnostic('owner-error', () => ({ error, owner: localOwner, timelineId,
           closed: localOwner.closed, current: isCurrent(), generation, sessionPresent: Boolean(localOwner.session) }));
-        if (isCurrent()) setLocalSaveState({ status: 'error', recoverableOwners: [],
-          error: { message: error instanceof Error ? error.message : String(error) } });
+        if (isCurrent()) {
+          // The reason is kept typed alongside the Runtime's own words: the bar names
+          // each one in the person's terms instead of echoing a protocol sentence.
+          const failure = saveFailureOf(error);
+          setLocalSaveState({ status: 'error', recoverableOwners: [],
+            error: { message: error instanceof Error ? error.message : String(error), ...(failure ? { failure } : {}) } });
+        }
       });
     }
     return () => { cancelled = true;
@@ -650,6 +703,10 @@ export function useTimelineSave(
     retryAllowed: boolean;
     /** The draft was made on a head that is not the one the editor now has; it cannot be re-applied. */
     baseGone: boolean;
+    /** The draft never recorded the publication it was authored on; its exact base is unprovable. */
+    pinMissing?: true;
+    /** The draft recorded a publication this timeline no longer has at that revision. */
+    publicationMoved?: true;
   } | null>(null);
   const [recoveryActionRefused, setRecoveryActionRefused] = useState(false);
   const recoveryRestoreInFlightRef = useRef(false);
@@ -675,13 +732,38 @@ export function useTimelineSave(
     recoveryActiveRef.current = false;
     resumeDeferredRecoverySave();
   }, [invalidateRecoveryAction, localOwner, localSaveState?.status, resumeDeferredRecoverySave]);
-  const trustedRecoveryHead = useCallback((record: TimelineDraftRecord): TimelineHeadRevision | undefined => {
+  /**
+   * How a recovery draft's recorded base stands against the head this editor
+   * adopted. The publication is part of the pin: a draft that never recorded
+   * one is never handed the current head's publication, however exactly its
+   * revision matches, because nothing then proves which acceptance of that
+   * revision the draft was authored on.
+   */
+  const recoveryBase = useCallback((record: TimelineDraftRecord):
+  | { kind: 'exact'; head: TimelineHeadRevision }
+  | { kind: 'foreign' | 'unprovable' | 'publication-moved' } => {
     const scope = headRevisionRef.current ?? commit.dataRef.current?.head;
     if (!scope || record.timelineId !== timelineId
       || record.baseHeadProjectId !== scope.projectId
       || record.baseHeadTimelineId !== scope.timelineId
-      || !(record.baseHeadRevisionId === null || (typeof record.baseHeadRevisionId === 'string' && record.baseHeadRevisionId.length > 0))) return undefined;
-    return { projectId: scope.projectId, timelineId: scope.timelineId, headRevisionId: record.baseHeadRevisionId };
+      || !(record.baseHeadRevisionId === null || (typeof record.baseHeadRevisionId === 'string' && record.baseHeadRevisionId.length > 0))) {
+      return { kind: 'foreign' };
+    }
+    const publication = record.baseHeadPublicationId;
+    const scopePublication = scope.headPublicationId ?? null;
+    if (publication === undefined || publication === null) {
+      // A provider whose own heads carry no acceptance identity keeps working
+      // exactly as before; a scope that has one cannot be projected onto a
+      // draft that never recorded its own.
+      return scopePublication === null
+        ? { kind: 'exact', head: { projectId: scope.projectId, timelineId: scope.timelineId, headRevisionId: record.baseHeadRevisionId } }
+        : { kind: 'unprovable' };
+    }
+    // The draft's own pin is the only authority: restore exactly that pair.
+    return publication === scopePublication
+      ? { kind: 'exact', head: { projectId: scope.projectId, timelineId: scope.timelineId,
+          headRevisionId: record.baseHeadRevisionId, headPublicationId: publication } }
+      : { kind: 'publication-moved' };
   }, [commit.dataRef, timelineId]);
   const offerRecovery = useCallback((record: TimelineDraftRecord) => {
     setRecoveryActionRefused(false);
@@ -695,9 +777,12 @@ export function useTimelineSave(
     // (The local document save path refuses any other base at its head check; head-addressed providers send it as is.)
     const baseGone = Boolean(usesLocalDocumentSave && typeof record.baseHeadRevisionId === 'string'
       && current && record.baseHeadRevisionId !== current.headRevisionId);
+    const base = recoveryBase(record);
     setRecoveryDraft({ updatedAt: record.updatedAt, baseVersion: record.baseVersion, baseGone,
-      retryAllowed: !baseGone && (!provider.saveTimelineAtHead || Boolean(trustedRecoveryHead(record))) });
-  }, [commit.dataRef, headRevisionRef, provider, trustedRecoveryHead, usesLocalDocumentSave]);
+      ...(base.kind === 'unprovable' ? { pinMissing: true as const } : {}),
+      ...(base.kind === 'publication-moved' ? { publicationMoved: true as const } : {}),
+      retryAllowed: !baseGone && (!resolvesAgainstRecordedBase || base.kind === 'exact') });
+  }, [commit.dataRef, headRevisionRef, recoveryBase, resolvesAgainstRecordedBase, usesLocalDocumentSave]);
   useEffect(() => {
     // No durable persistence (a read-only example, the editor tour) means no draft was ever written to offer.
     if (!isDataProviderPersistenceEnabled(provider)) return;
@@ -732,7 +817,9 @@ export function useTimelineSave(
           && updatedAt >= checkStartedAt) return;
         const draft = record.draft as { config?: TimelineConfig; registry?: AssetRegistry; bundle?: TimelineBundleEnvelope | null };
         // Content equality cannot lend provenance to a legacy Runtime draft.
-        if (provider.saveTimelineAtHead && !trustedRecoveryHead(record)) {
+        if (resolvesAgainstRecordedBase && recoveryBase(record).kind !== 'exact') {
+          // An unprovable base is never silently discarded as "already saved":
+          // the draft is offered, with the reason it cannot be sent back.
           offerRecovery(record);
           return;
         }
@@ -793,7 +880,7 @@ export function useTimelineSave(
       // replacement must perform the read that releases the recovery gate.
       if (!completed && recoveryCheckedScopeRef.current === recoveryScope) recoveryCheckedScopeRef.current = null;
     };
-  }, [commit.dataRef, commit.editSeqRef, hasTimelineData, recoveryKey, recoveryScope, timelineId, offerRecovery, provider, trustedRecoveryHead]);
+  }, [commit.dataRef, commit.editSeqRef, hasTimelineData, recoveryKey, recoveryScope, recoveryBase, resolvesAgainstRecordedBase, timelineId, offerRecovery, provider]);
   useEffect(() => {
     return eventBusRef.current.on('saveSuccess', () => {
       const recoveryRetrySeq = recoveryRetrySeqRef.current;
@@ -846,24 +933,43 @@ export function useTimelineSave(
         persistence.resumeDeferredRecoverySave();
         return;
       }
-      const recoveredHead = trustedRecoveryHead(record);
-      if (provider.saveTimelineAtHead && !recoveredHead) {
-        offerRecovery(record);
-        setRecoveryActionRefused(true);
-        return;
+      // The slot is shared and this read is not the read that produced the offer:
+      // another tab (or a reload) can have replaced it in between, and that
+      // replacement is somebody else's unsaved work. Only the draft this view
+      // offered — or the one this view itself wrote last — may be
+      // sent; anything else is refused with both drafts left untouched. Sharing
+      // this session's outbox owner is not proof: a later claim can record it too.
+      const offered = offeredRecoverySnapshotRef.current;
+      if (offered && !sameDraftRecord(record, offered)) {
+        if (!persistence.wroteRecoveryDraft(record) && !isOfferedDraftWithHeadMarkerCorrected(record, offered)) {
+          setRecoveryActionRefused(true);
+          return;
+        }
+        offeredRecoverySnapshotRef.current = record;
       }
+      const recoveredBase = recoveryBase(record);
       const recoveredSave = localOwner.recovered ? localOwner.session?.getState() : undefined;
       if (localDocumentSave && recoveredSave?.status === 'conflict') {
         // Reopen only the refusal that owns the offered snapshot. A different
-        // tab may have replaced the recovery slot since it was displayed.
+        // tab may have replaced the recovery slot since it was displayed. This
+        // path sends the owner's own retained request under its own basis, so it
+        // is judged by that owner's refusal — never by the pin this view holds.
         setRecoveryActionRefused(true);
         if (recoveredSave.ownerId && record.outboxOwnerId === recoveredSave.ownerId
           && !isPermanentLocalSaveRejection(recoveredSave)
-          && JSON.stringify(record) === JSON.stringify(offeredRecoverySnapshotRef.current)) {
+          && sameDraftRecord(record, offeredRecoverySnapshotRef.current)) {
           persistence.restoreRetainedConflict();
         }
         return;
       }
+      if (resolvesAgainstRecordedBase && recoveredBase.kind !== 'exact') {
+        // The draft cannot prove its base: keep it, say why, and never forge
+        // the missing pin out of the current head.
+        offerRecovery(record);
+        setRecoveryActionRefused(true);
+        return;
+      }
+      const recoveredHead = recoveredBase.kind === 'exact' ? recoveredBase.head : undefined;
       const draft = record.draft as { config?: TimelineConfig; registry?: AssetRegistry; bundle?: TimelineBundleEnvelope | null };
       if (!draft.config || !commit.data) {
         setRecoveryActionRefused(true);
@@ -885,25 +991,30 @@ export function useTimelineSave(
         setRecoveryActionRefused(true);
         throw error;
       }
-      // Reload/Discard can finish while this async recovery build is running.
-      // Never let that stale candidate reach commitData afterward.
-      if (!isCurrentAction() || commit.editSeqRef.current !== editSeqAtStart) return;
-      if (persistence.isConflictExhaustedRef?.current) {
-        setRecoveryActionRefused(true);
-        return;
-      }
-      // Recovery Retry is a user-triggered whole-timeline replacement; recheck
-      // after the async build so a canonical-head transition cannot publish H0.
-      if (timelineEditability?.checkTimeline && !timelineEditability.checkTimeline().allowed) {
-        setRecoveryActionRefused(true);
-        return;
-      }
+      // A Discard, a reload or a new edit during the build above or the write
+      // below supersedes this candidate, and it must never reach commitData.
+      // Retry is a whole-timeline replacement, so permission is asked again too:
+      // a canonical-head transition must not publish the old head's draft.
+      const isPublishable = () => isCurrentAction() && commit.editSeqRef.current === editSeqAtStart
+        && !canonicalReloadInProgressRef.current && !persistence.isConflictExhaustedRef?.current
+        && timelineEditability?.checkTimeline?.().allowed !== false;
       // Retry against the version captured with the draft. Using a newer
       // polled version here would turn a stale recovery into an unconditional
       // overwrite instead of an honest CAS conflict.
-      configVersionRef.current = record.baseVersion;
-      headRevisionRef.current = recoveredHead;
-      if (draft.bundle !== undefined) persistence.loadedBundleRef.current = draft.bundle;
+      const base = { version: record.baseVersion, head: recoveredHead,
+        bundle: draft.bundle === undefined ? persistence.loadedBundleRef.current : draft.bundle };
+      // The slot can have been replaced since it was read. One transaction checks that it still holds the record this
+      // candidate was built from and makes this view its owner; a replacement stays with the tab that wrote it, unsent.
+      const published = isPublishable()
+        ? await persistence.publishRecoveredDraft(record, recovered, base, isPublishable).catch(() => null) : null;
+      if (published) offeredRecoverySnapshotRef.current = published.record;
+      if (!published || !isPublishable()) {
+        if (isCurrentAction() && commit.editSeqRef.current === editSeqAtStart) setRecoveryActionRefused(true);
+        return;
+      }
+      configVersionRef.current = base.version;
+      headRevisionRef.current = base.head;
+      persistence.loadedBundleRef.current = base.bundle;
       // The recovered record is the previous session's payload. A new-session
       // edit made while recovery was pending is held separately by persistence
       // and will resume after this recovery save is acknowledged.
@@ -912,15 +1023,12 @@ export function useTimelineSave(
       // Keep the slot and visible recovery controls until a durable ACK. A 409
       // or transport failure must leave the recovered work retryable.
       setRecoveredAsDirty(true);
-      persistence.keepRefusedEditRef.current = true;
-      try {
-        commit.commitData(recovered, { save: true });
-        recoveryRetrySeqRef.current = commit.editSeqRef.current;
-      } finally { persistence.keepRefusedEditRef.current = false; }
+      persistence.commitRecoveredDraft(published, () => commit.commitData(recovered, { save: true }));
+      recoveryRetrySeqRef.current = commit.editSeqRef.current;
     } finally {
       recoveryRestoreInFlightRef.current = false;
     }
-  }, [canonicalReloadInProgressRef, commit, configVersionRef, persistence, provider, recoveryKey, resolveAssetUrl, timelineEditability, trustedRecoveryHead, offerRecovery, recoveryActiveRef, localDocumentSave, localOwner, savedSeqRef]);
+  }, [canonicalReloadInProgressRef, commit, configVersionRef, persistence, provider, recoveryBase, recoveryKey, resolveAssetUrl, timelineEditability, offerRecovery, recoveryActiveRef, localDocumentSave, localOwner, resolvesAgainstRecordedBase, savedSeqRef]);
 
   const rejectedSaveCopy = useRef<RejectedSaveCopy | undefined>(undefined);
   const cancelRejectedSaveCopy = useCallback(() => { rejectedSaveCopy.current = undefined; }, []);
@@ -984,6 +1092,10 @@ export function useTimelineSave(
     saveError: persistence.saveError,
   });
   saveProgressRef.current = persistence.noteSaveProgress;
+  const acknowledgeRetainedSave = persistence.acknowledgeRetainedSave;
+  useEffect(() => {
+    if (localSaveState?.status === 'saved') void acknowledgeRetainedSave();
+  }, [acknowledgeRetainedSave, localSaveState]);
   const retrySaveAfterConflict = persistence.retrySaveAfterConflict;
   const retryWatchdog = persistence.retryWatchdog;
   const retryPendingSave = persistence.retryPendingSave;

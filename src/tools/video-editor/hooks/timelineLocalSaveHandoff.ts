@@ -4,8 +4,9 @@ import type { CanonicalDocument, CommitRequest, EditCommand, HistoryEntry, Histo
 import { LocalSaveDeclined, type LocalSaveSession, type LocalSaveState, type RejectedSaveReceipt } from '../commands/localSaveSession.ts';
 import { toOutboxJson, type OutboxJson } from '../commands/commitOutbox.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '../data/typed/timelineBundle.ts';
+import { persistedTranscriptItems } from '../data/typed/projectTranscript.ts';
 import { authoringBundleFromDocument, type AuthoringBundle } from '../commands/authoringBundle.ts';
-import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineHeadRevision, type TimelineSaveReceipt } from '../data/DataProvider.ts';
+import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineHeadRevision, type TimelineSaveFailure, type TimelineSaveReceipt } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { canonicalizeTimelinePair, projectTimelineTracksForDisplay } from '../lib/timeline-domain.ts';
 import { findEnclosingPinnedGroup } from '../lib/pinned-group-projection.ts';
@@ -14,6 +15,7 @@ import { materializeAuthoredOutput } from '../lib/timeline-data.ts';
 import { markTimelineSaveRejection, type TimelineSaveRejectionCode } from '../lib/timeline-diagnostics.ts';
 import { applyTimelineOperation, type TimelineElementOperation } from '../runtime/element-adapter.ts';
 import type { AstridAgentElementContext } from '../runtime/element-contract.ts';
+import { bareClipDeletes } from '../commands/bareClipDelete.ts';
 import { documentPatchIntent } from '../commands/documentPatchIntent.ts';
 import type { PlacePreparedMediaCommand } from '../commands/media.ts';
 
@@ -109,6 +111,31 @@ const configById = (config: TimelineConfig): unknown => ({ ...config,
   ...(Array.isArray(config.tracks) ? { tracks: byRowId(config.tracks) } : {}) });
 const sameConfig = (a: TimelineConfig, b: TimelineConfig) => same(authoredJson(configById(a)), authoredJson(configById(b)));
 
+/**
+ * Whether a recovery draft holds exactly what `document`, the last edit an outbox owner kept, was authored to say. Once
+ * that document is accepted such a draft has nothing left to recover. Both sides are read the way the editor displays
+ * a stored timeline, so the defaults it fills in are not a difference. The data bundle is compared whole, minus the
+ * transcript rows the editor derives on demand; anything else is.
+ */
+export function isDraftOfDocument(draft: Record<string, unknown>, document: CanonicalDocument): boolean {
+  const displayed = (stored: TimelineConfig, media: AssetRegistry, bundle?: TimelineBundleEnvelope | null) => {
+    const pair = canonicalizeTimelinePair(withDefaultTimelineOutput(stored), media);
+    const config = projectTimelineTracksForDisplay(pair.config);
+    return authoredJson({ config: { ...config, clips: byRowId(config.clips) },
+      registry: { ...pair.registry, assets: pair.registry.assets ?? {} },
+      // The draft's identity is the whole bundle it was authored with. The transcript rows inside it are projections
+      // the editor re-derives, so they are normalized; every other field, including the forward-compatible ones a
+      // newer writer left behind, has to match exactly or the draft still holds something this save never kept.
+      bundle: bundle ? { ...bundle, itemsBySchemaRef: persistedTranscriptItems(bundle.itemsBySchemaRef) } : null });
+  };
+  const saved = draft as unknown as TimelineSaveSource;
+  const stored = document.parent_revision.payload as unknown as Pick<TimelineSaveSource, 'registry'>
+    & Pick<TimelineConfig, 'clips'> & { config: TimelineConfig & Pick<TimelineSaveSource, 'bundle'> };
+  // Some stored timelines keep their clips only beside the config.
+  const { bundle, ...config } = { ...stored.config, clips: stored.config.clips ?? stored.clips };
+  return same(displayed(saved.config, saved.registry, saved.bundle), displayed(config, stored.registry, bundle));
+}
+
 // Rows serialization can materialize legacy placement defaults during a trim.
 // Compare and write the timing edit against the verified view before those
 // defaults. A different fit, geometry change or other track field still fails.
@@ -144,6 +171,17 @@ function trimWithoutPlacementDefaults(before: TimelineConfig, next: TimelineConf
       return { ...track, app };
     }),
   };
+}
+
+/** The clips an edit removed, when removing them is all it did; undefined for any other edit. */
+function onlyRemovedClips(before: TimelineSaveSource, next: TimelineSaveSource): string[] | undefined {
+  if (next.config.clips.length >= before.config.clips.length) return undefined;
+  const kept = new Set(next.config.clips.map(clip => clip.id));
+  const removed = before.config.clips.filter(clip => !kept.has(clip.id)).map(clip => clip.id);
+  const expected = { ...before.config, clips: before.config.clips.filter(clip => kept.has(clip.id)) };
+  return sameConfig(expected, trimWithoutPlacementDefaults(before.config, next.config))
+    && same(authoredJson(before.registry), authoredJson(next.registry))
+    && (next.bundle === undefined || same(before.bundle, next.bundle)) ? removed : undefined;
 }
 
 /**
@@ -289,8 +327,8 @@ export function isTimelineAuthoringRefusal(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && authoringRefusals.has(error));
 }
 
-function refuse(message: string, reason?: TimelineSaveRejectionCode, edit = false): never {
-  const error = new TimelineSaveError(`Local document save retained: ${message}`);
+function refuse(message: string, reason?: TimelineSaveRejectionCode, edit = false, failure?: TimelineSaveFailure): never {
+  const error = new TimelineSaveError(`Local document save retained: ${message}`, failure);
   if (edit) authoringRefusals.add(error);
   throw reason ? markTimelineSaveRejection(error, reason, 'TimelineSaveError') : error;
 }
@@ -300,19 +338,27 @@ function refuseEdit(message: string, reason?: TimelineSaveRejectionCode): never 
 }
 function checkHead(initial: TimelineCommandBasis, value: TimelineSaveSource,
   reason: TimelineSaveRejectionCode = 'original-head-unavailable') {
-  if (!initial.head.revisionId || !initial.head.publicationId
-    || initial.canonicalDocument.parent_revision.revision_id !== initial.head.revisionId
-    || value.head?.projectId !== initial.canonicalDocument.project_id
-    || value.head.timelineId !== initial.canonicalDocument.timeline_id
-    || value.head.headRevisionId !== initial.head.revisionId
-    || value.head.headPublicationId !== initial.head.publicationId) {
-    if (value.head?.projectId === initial.canonicalDocument.project_id
-      && value.head.timelineId === initial.canonicalDocument.timeline_id
-      && value.head.headRevisionId && value.head.headPublicationId
-      && (value.head.headRevisionId !== initial.head.revisionId || value.head.headPublicationId !== initial.head.publicationId)) {
+  const basis = initial.head;
+  const verified = value.head;
+  const sameTimeline = verified !== undefined
+    && verified.projectId === initial.canonicalDocument.project_id
+    && verified.timelineId === initial.canonicalDocument.timeline_id;
+  // A base with no acceptance identity is not a timeline that moved on: nothing
+  // can be authored against it, and no reload turns it into a saveable base.
+  if (!basis.revisionId || !basis.publicationId) {
+    refuse('original verified authoring head is unavailable', reason, false, 'missing-pin');
+  }
+  if (initial.canonicalDocument.parent_revision.revision_id !== basis.revisionId
+    || !sameTimeline || verified.headRevisionId !== basis.revisionId
+    || verified.headPublicationId !== basis.publicationId) {
+    if (sameTimeline && verified.headRevisionId && verified.headPublicationId) {
       throw markTimelineSaveRejection(new TimelineVersionConflictError('Local document save retained: original verified authoring head is unavailable'), reason);
     }
-    refuse('original verified authoring head is unavailable', reason);
+    // A displayed head with no acceptance of its own is the same missing pin as a
+    // basis with none: there is no version to author against either way, and it is
+    // never reported as a timeline that moved on.
+    refuse('original verified authoring head is unavailable', reason, false,
+      sameTimeline && !(verified.headRevisionId && verified.headPublicationId) ? 'missing-pin' : undefined);
   }
 }
 function checkSource(initial: TimelineCommandBasis, source: TimelineSaveSource) {
@@ -623,6 +669,16 @@ export function createTimelineLocalSaveHandoff(options: {
     }
     return baseline;
   }
+  /** The next edit is authored on what this one left: the editor's view, and the stored document behind it. */
+  function advance(next: TimelineSaveSource, after: CanonicalDocument, element = false) {
+    source = { ...next,
+      config: changes(source.config, source.config, next.config, ['config'], element) as TimelineConfig,
+      registry: changes(source.registry, source.registry, next.registry, ['registry']) as AssetRegistry,
+      ...(next.bundle === undefined && source.bundle !== undefined ? { bundle: source.bundle } : {}),
+    };
+    authoringSource = structuredClone(next);
+    document = structuredClone(after);
+  }
   const handoff: TimelineLocalSaveHandoff = {
     capture(input, gestureBasis) {
       historyEpoch++;
@@ -649,6 +705,23 @@ export function createTimelineLocalSaveHandoff(options: {
         if (unnamedRefusal) refuseEdit(unnamedRefusal, 'child-ownership-unavailable');
         const after = structuredClone(before);
         const payload = after.parent_revision.payload;
+        // Removing clips says only which ones: the semantic command keeps a clip's own size out of the request. Where it
+        // is not proven safe the edit continues below as a guarded document patch.
+        const removed = gestureBasis === undefined ? onlyRemovedClips(authoringSource, next) : undefined;
+        const deletes = removed && bareClipDeletes(before, removed);
+        if (deletes) {
+          const config = payload.config as Record<string, OutboxJson>;
+          if (Object.prototype.hasOwnProperty.call(parent, 'clips') && !same(parent.clips, config.clips)) {
+            refuse('contradictory parent clips mirror', 'parent-mirror-mismatch');
+          }
+          const gone = new Set(removed);
+          config.clips = (config.clips as OutboxJson[]).filter(clip => !gone.has(rowId(clip)));
+          if (Object.prototype.hasOwnProperty.call(parent, 'clips')) payload.clips = config.clips;
+          const pending = options.session.append({ before: toOutboxJson(before), after: toOutboxJson(after),
+            label: removed.length === 1 ? 'Delete clip' : `Delete ${removed.length} clips`, commands: deletes });
+          advance(next, after);
+          return pending;
+        }
         // A document that stores its clips only at the top level is edited there, whichever gesture it is.
         // An edit that names no gesture on such a document stays refused (its two clip lists may contradict),
         // except a placement-appearance edit, which is verified against the recomputed baseline below.
@@ -1169,18 +1242,12 @@ export function createTimelineLocalSaveHandoff(options: {
               : gestureBasis.kind === 'trim' ? `Trim ${gestureBasis.clipId}: ${canonicalJsonStringify(gestureBasis.patch)}`
                 : gestureBasis.kind === 'occurrence-window' ? `Set occurrence ${gestureBasis.occurrenceId} window to ${gestureBasis.durationMs}ms`
                 : gestureBasis.kind === 'element' ? gestureBasis.operation.name : 'Add media') : 'Save local editor changes', tags: [], ...(gestureBasis?.kind === 'element' || parentGesture ? { reads } : {}) } });
-        source = { ...next,
-          config: changes(source.config, source.config, next.config, ['config'], gestureBasis?.kind === 'element') as TimelineConfig,
-          registry: changes(source.registry, source.registry, next.registry, ['registry']) as AssetRegistry,
-          ...(next.bundle === undefined && source.bundle !== undefined ? { bundle: source.bundle } : {}),
-        };
+        advance(next, after, gestureBasis?.kind === 'element');
         if (gestureBasis?.kind === 'transition-clear') {
           for (const clip of source.config.clips) {
             if (gestureBasis.clipIds.includes(clip.id)) delete clip.transition;
           }
         }
-        authoringSource = structuredClone(next);
-        document = structuredClone(after);
         return pending;
       } catch (error) {
         // Only refuseEdit registers; unexpected errors and session or conflict errors stay unregistered.

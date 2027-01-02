@@ -3375,7 +3375,7 @@ describe('ExtensionLoader.load — pack routes use runtimeApiBase()', () => {
       expect(result.entries[0].errors).toEqual([]);
       expect(result.allLoaded).toBe(true);
       expect(result.loadedExtensions.map((extension) => extension.manifest.id)).toEqual(['com.test.door-routed']);
-      const { releaseAdmittedExtensionAssets } = await import('@/tools/video-editor/runtime/extensionLoader');
+      const { releaseAdmittedExtensionAssets } = await import('@/tools/video-editor/runtime/extensionLifecycle');
       releaseAdmittedExtensionAssets(result.loadedExtensions[0]);
       expect(calls).toEqual([
         `GET ${door}/api/runtime/packs/inventory`,
@@ -3432,7 +3432,7 @@ describe('ExtensionLoader.load — artifact lease across a prepared navigation',
       expect(calls[2]).toBe(`POST ${leaseRoute}`);
 
       // The retained lease is the one a later disposal hands back.
-      const { releaseAdmittedExtensionAssets } = await import('@/tools/video-editor/runtime/extensionLoader');
+      const { releaseAdmittedExtensionAssets } = await import('@/tools/video-editor/runtime/extensionLifecycle');
       releaseAdmittedExtensionAssets(result.loadedExtensions[0]);
       await vi.waitFor(() => expect(calls).toHaveLength(4));
       expect(calls[3]).toBe(`DELETE /api/runtime/packs/leases/${'2'.repeat(64)}`);
@@ -3487,6 +3487,106 @@ describe('ExtensionLoader.load — a revision that cannot be retained again', ()
     } finally {
       warn.mockRestore();
       navigation.resetDocumentNavigationForTests();
+      vi.stubGlobal('fetch', originalFetch);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The admitted lifecycle identity the loader records
+// ---------------------------------------------------------------------------
+
+describe('ExtensionLoader.load — admitted lifecycle identity', () => {
+  it('records the admitted executable, manifest digest and host authority generation, not the module object', async () => {
+    const { admittedLifecycleKey } = await import('@/tools/video-editor/runtime/extensionLifecycle');
+    const { releaseAdmittedExtensionAssets } = await import('@/tools/video-editor/runtime/extensionLifecycle');
+    const bundleContent = 'lifecycle identity';
+    const packRecord = await makePackRecord('com.test.lifecycle-identity', '1.0.0', bundleContent);
+    const artifactManifest = artifactFixture(packRecord, bundleContent,
+      "export default { manifest, activate() { return { dispose() {} }; } };");
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/runtime/packs/leases/')) {
+        return { ok: true, redirected: false, json: async () => ({ version: 1, lease: 'f'.repeat(64), released: true }) } as Response;
+      }
+      return originalFetch(input, init);
+    }));
+    try {
+      const loader = createExtensionLoader();
+      const validation = loader.validate([{ kind: 'installed', packRecord, bundleContent, artifactManifest }]);
+      const pkg = validation.entries[0].validatedPackage!;
+      const first = (await loader.load([pkg])).loadedExtensions[0];
+      const again = (await loader.load([pkg])).loadedExtensions[0];
+      const nextAuthority = (await loader.load([pkg], { hostAuthorityGeneration: 1 })).loadedExtensions[0];
+      expect(again).not.toBe(first);
+      expect(admittedLifecycleKey(again)).toBe(admittedLifecycleKey(first));
+      expect(admittedLifecycleKey(first)).toContain(artifactManifest.digest);
+      expect(admittedLifecycleKey(nextAuthority)).not.toBe(admittedLifecycleKey(first));
+      for (const extension of [first, again, nextAuthority]) releaseAdmittedExtensionAssets(extension);
+    } finally {
+      vi.stubGlobal('fetch', originalFetch);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Every lease an import takes is returned, whether or not its instance ever runs
+// ---------------------------------------------------------------------------
+
+describe('ExtensionLoader and the lifecycle host — balanced leases', () => {
+  it('holds only the running revision’s lease through A → failed B → A, and none after disposal', async () => {
+    const { createExtensionLifecycleHost } = await import('@/tools/video-editor/runtime/extensionLifecycle');
+    const held = new Map<string, string>();
+    let taken = 0;
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.startsWith('/api/runtime/packs/leases/')) return originalFetch(input, init);
+      const name = url.split('/').at(-1)!;
+      if (init?.method === 'DELETE') {
+        expect(held.delete(name), 'each lease is returned once').toBe(true);
+        return { ok: true, redirected: false, json: async () => ({}) } as Response;
+      }
+      const lease = (++taken).toString(16).padStart(64, '0');
+      held.set(lease, name);
+      return { ok: true, redirected: false, json: async () => ({ version: 1, lease }) } as Response;
+    }));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const revision = async (content: string, activate: string) => {
+      const packRecord = await makePackRecord('com.test.balanced-leases', '1.0.0', content);
+      return async () => {
+        // The Runtime admits one revision of a pack at a time: the one being loaded.
+        const artifactManifest = artifactFixture(packRecord, content, `export default { manifest, activate() { ${activate} } };`);
+        const loader = createExtensionLoader();
+        const validation = loader.validate([{ kind: 'installed', packRecord, bundleContent: content, artifactManifest }]);
+        return (await loader.load([validation.entries[0].validatedPackage!])).loadedExtensions[0];
+      };
+    };
+    try {
+      const importA = await revision('revision a', 'return { dispose() {} };');
+      const importB = await revision('revision b', "throw new Error('refused');");
+      const importC = await revision('revision c', 'return { dispose() {} }; /* c */');
+      const host = createExtensionLifecycleHost();
+      const context = () => ({}) as never;
+      const running = await importA();
+      host.synchronize([running], context);
+      const [lease] = held.keys();
+
+      const steps: Array<[() => Promise<AstridExtension>, (extension: AstridExtension) => never]> = [
+        [importB, context], [importB, context], [importA, context], [importB, context],
+        [importC, () => { throw new Error('no context'); }], [importA, context],
+      ];
+      for (const [load, contextFactory] of steps) {
+        host.synchronize([await load()], contextFactory);
+        expect(host.lifecycles.get('com.test.balanced-leases')?.extension).toBe(running);
+        expect([...held.keys()]).toEqual([lease]);
+      }
+
+      host.disposeAll();
+      expect(taken).toBe(7);
+      expect([...held.keys()]).toEqual([]);
+    } finally {
+      error.mockRestore();
       vi.stubGlobal('fetch', originalFetch);
     }
   });

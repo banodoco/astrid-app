@@ -19,6 +19,7 @@ import {
   classifyRuntimeCommitFailure,
   isRuntimeConflict,
   isRuntimeUnavailableFailure,
+  oversizedTimelineBody,
   type RuntimeConnectorError,
 } from './client.ts';
 import {
@@ -1218,6 +1219,22 @@ export class RuntimeDataProvider implements DataProvider {
       expectedHead,
       parentComposition,
     );
+    const publication = {
+      expected_head: expectedHead,
+      parent_revision_id: idempotencyKey,
+      parent_composition: parentComposition,
+      // Existing immutable child revisions are resolved by Runtime from
+      // the parent occurrences. The editor only changes the parent
+      // config/registry, so it must not reconstruct child authority.
+      internal_timeline_revisions: [],
+      shot_revisions: [],
+    };
+    // Refused before it owns this head, so the next edit is not held behind a save that was never sent.
+    // A replay was sent, and only the Runtime can say what became of it.
+    const tooLarge = replay ? undefined : oversizedTimelineBody(JSON.stringify({
+      ...publication, project_id: this.projectId, timeline_id: timelineId,
+    }));
+    if (tooLarge) throw this.toProviderError(tooLarge, timelineId, expectedVersion);
     this.unacknowledgedSaves.set(timelineId, {
       expectedVersion, requestSignature, expectedHead,
       parentComposition: structuredClone(parentComposition), idempotencyKey,
@@ -1246,16 +1263,7 @@ export class RuntimeDataProvider implements DataProvider {
       const saved = await this.client.publishParentComposition(
         this.projectId,
         timelineId,
-        {
-          expected_head: expectedHead,
-          parent_revision_id: idempotencyKey,
-          parent_composition: parentComposition,
-          // Existing immutable child revisions are resolved by Runtime from
-          // the parent occurrences. The editor only changes the parent
-          // config/registry, so it must not reconstruct child authority.
-          internal_timeline_revisions: [],
-          shot_revisions: [],
-        },
+        publication,
         idempotencyKey,
       );
       if (isTimelineDiagnosticsEnabled()) {
@@ -1636,11 +1644,22 @@ export class RuntimeDataProvider implements DataProvider {
         expectedVersion,
         typeof actual === 'number' ? actual : undefined,
       );
+    } else if (error instanceof ApiError && error.status === 409 && asRecord(error.details)?.reason === 'head_busy') {
+      // The Runtime refused because its inputs moved while this request
+      // verified them: nothing was accepted and the exact bytes stay
+      // retryable. Keep the typed refusal, so it never becomes the terminal
+      // schema rejection the generic 4xx branch below would report.
+      providerError = error;
     } else if (error instanceof ApiError && classifyRuntimeCommitFailure(error) === 'refused') {
       const reason = asRecord(error.details)?.reason;
       providerError = new TimelineSchemaIncompatibleError(
         `Workspace Runtime refused the timeline commit${typeof reason === 'string' ? ` (${reason})` : ''}: ${error.message}`,
       );
+    } else if (error instanceof ApiError && classifyRuntimeCommitFailure(error) === 'too_large') {
+      // This one payload is refused; the timeline's schema is fine, so a later, smaller edit must still save.
+      const { limit_bytes: limit, size_bytes: size } = error.details;
+      providerError = new TimelineSaveError(`This change is too large to save.${typeof limit === 'number'
+        ? ` The limit is ${limit} bytes${typeof size === 'number' ? ` and it needs ${size}` : ''}.` : ''}`);
     } else if (error instanceof ApiError && error.status === 404) {
       providerError = new TimelineNotFoundError(timelineId);
     } else if (error instanceof ApiError && error.status >= 400 && error.status < 500

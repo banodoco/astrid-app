@@ -1,6 +1,7 @@
 import { useCallback, useRef, type KeyboardEvent, type Ref } from 'react';
 import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button.tsx';
+import { collectDroppedEntries, readDroppedEntries } from '@/shared/lib/media/collectDroppedMedia.ts';
 import { CHAT_VOICE_ENABLED } from '@/tools/video-editor/hooks/chatVoice.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors.ts';
@@ -84,11 +85,23 @@ export function AgentChatComposer({
         event.dataTransfer.dropEffect = attachDisabled ? 'none' : 'copy';
       } : undefined}
       onDrop={onAttachFiles ? (event) => {
-        const files = Array.from(event.dataTransfer.files);
-        if (!files.length) return;
+        // Read every item's entry synchronously, before this handler's first await: the
+        // item list is gone once it yields.
+        const entries = readDroppedEntries(event.dataTransfer);
+        const droppedFiles = Array.from(event.dataTransfer.files);
+        if (!entries.length && !droppedFiles.length) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!attachDisabled) onAttachFiles(files);
+        if (attachDisabled) return;
+        // Only a drop carrying an actual directory entry is a folder drop; Chromium
+        // populates `items` for a plain file drop too, and those keep attaching as before.
+        if (!entries.some((entry) => entry.isDirectory)) {
+          if (droppedFiles.length) onAttachFiles(droppedFiles);
+          return;
+        }
+        void collectDroppedEntries(entries).then(({ files }) => {
+          if (files.length) onAttachFiles(files);
+        });
       } : undefined}
     >
       <div className="relative flex-1" {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.chatComposer }}>

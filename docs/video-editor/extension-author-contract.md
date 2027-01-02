@@ -338,7 +338,11 @@ Before render, `runExportGuard()` (S-062) scans the timeline for unknown clip ty
 
 In V1, extensions are **statically bundled** with the host application. There is no dynamic package loading, no CDN fetching, no `import()` for extension code, and no marketplace. Packages are either direct host-supplied modules (DEV-local or first-party) or repository-loaded installed packages; both flow through the provider-scoped extension runtime.
 
-**Installed-package management is shipped.** The Extension Manager already provides enable/disable toggles with immediate contribution visibility, schema-backed settings editing, and repository-backed persistence of enablement and settings (S-160–S-164). What remains absent is **packaging and install tooling**: there is no pack builder/bundler, no install command or install UI, no package discovery channel, no update mechanism, and no marketplace or registry (D-001, D-004, D-123). Distinguish these two facts in any documentation: *managing* an installed package (enable/disable, settings) works today; *producing, installing, discovering, or updating* packages does not exist yet.
+**Installed-package management is shipped.** The Extension Manager already provides enable/disable toggles with immediate contribution visibility, schema-backed settings editing, and repository-backed persistence of enablement and settings (S-160–S-164).
+
+**The command-line pack build and install path is shipped too.** `astrid packs validate <pack folder>` checks a pack statically against the same rules the installer applies, and `astrid packs add <pack folder> --toolchain <toolchain.json>` stages the pack, shows the review, builds its panel with the release-pinned Node/esbuild lock, and installs it into the user's pack collection. `astrid packs new --role ui` writes a panel pack that passes both as generated. A workspace started from source is handed the toolchain path by its launcher (`npm run dev:local` prints the `astrid packs add <pack folder> --toolchain <path>` line to copy). Panels reach this App the same way every installed package does — through the Runtime's admitted inventory — so there is still no `import()` of remote code, no CDN fetch, and no marketplace.
+
+What remains absent is the **manager-side and distribution half**: install, update and deletion from the manager UI, a package discovery channel, an update mechanism, migrations for older package metadata, and any marketplace or registry (D-001, D-004–D-010, D-123). Distinguish three states in any documentation: *managing* an installed package (enable/disable, settings) works today, *producing and installing* one works from the command line today, and *discovering, updating or uninstalling* one in the UI does not exist yet.
 
 ### 7.2 What is deferred
 
@@ -357,7 +361,7 @@ The M14 packaging milestone — everything that creates, installs, verifies, mig
 | Extension dependency diagnostics | D-009 |
 | Conflict override UI, dependency tree badges | D-010 |
 
-**Author obligation:** Do not document install, bundler, marketplace, discovery, or update workflows as available. Installed packages are managed (enable/disable, settings, persistence) but are not yet installable, bundleable, discoverable, or updatable through any tooling.
+**Author obligation:** Document packaging only as far as it exists. `astrid packs validate` and `astrid packs add --toolchain` are available and are the supported path for a panel pack; there is no install, update or delete in the manager UI, no discovery channel, no registry, and no marketplace, so do not document those.
 
 ### 7.3 What is unsupported
 
@@ -1293,3 +1297,4 @@ validation, but authored extensions and docs model the public import boundary.
 | 2026-06-20 | Initial author contract for M15. Written after pre-doc example readiness gate passed. All referenced examples are docs-safe. Deferred and unsupported classifications match the supported/deferred matrix. Trust envelope obligations included. Renderability, packaging, and compatibility promises codified. |
 | 2026-08-11 | T7.4: added §2.7 render-backed contributions (required-render `timelineOverlay`, `ctx.ui.registerRenderer`, ruler-only `markerLayer`, passive gesture arbitration, canary gate, deferred maturity promotion). §5.4 now states generic disposal never deletes project data (explicit Clear/Delete Data only). §7 distinguishes shipped installed-package management (enable/disable, settings, persistence — S-160–S-164) from absent installer, bundler, marketplace, discovery, and update tooling. |
 | 2026-10-19 | Folded the extension quickstart (§11) and the extension authoring guide (§12) into this contract; the trust envelope now lives in `docs/extensions/trust-and-security.md` §11. |
+| 2026-12-30 | §7.1 now states the shipped command-line pack path (`astrid packs validate`, `astrid packs add --toolchain`, `astrid packs new --role ui`, and the launcher's printed toolchain path) beside the shipped installed-package management; what stays deferred is the manager-side and distribution half (UI install/update/delete, discovery, registry, marketplace). |

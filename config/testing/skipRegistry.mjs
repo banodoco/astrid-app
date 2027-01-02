@@ -15,7 +15,7 @@
 // name and the helper evaluates it, so no catch-all can turn an unrelated error into a declared skip.
 // Share this definition with the Runtime (tests/lanes.py) and Astrid agent repos.
 
-import { agentCorpusCheckoutUnavailableReason, ffmpegUnavailableReason, harnessUnavailableReason, isWindows, macosLockfMissing, publicVisionRoadmapFeedMissing, pwshUnavailableReason, saveLoopPythonUnset, symlinkCreationRefused } from './skipConditions.mjs';
+import { agentCorpusCheckoutUnavailableReason, ffmpegUnavailableReason, harnessUnavailableReason, isWindows, macosLockfMissing, pomsCheckoutUnavailableReason, publicVisionRoadmapFeedMissing, pwshUnavailableReason, saveLoopPythonUnset, symlinkCreationRefused } from './skipConditions.mjs';
 
 /**
  * Skips reported at run time. `applies` = the predicate (true or a reason string when the skip applies, false when the test runs). `ci` = CI jobs (job ids in .github/workflows) where the skip condition is
@@ -42,6 +42,12 @@ export const SKIP_REGISTRY = {
     reason: 'the P1 corpus fixtures are git blobs of the Agent repo; a developer machine without an Agent checkout cannot read them',
     applies: agentCorpusCheckoutUnavailableReason,
     ci: ['vitest'],
+  },
+  'poms-checkout': {
+    skipWhen: 'no banodoco/poms_packs checkout at ASTRID_POMS_CHECKOUT (default ../poms_packs) carrying tests/',
+    reason: 'a pack keeps its own tests beside itself in banodoco/poms_packs, and this repository has the only JavaScript runner; point ASTRID_POMS_CHECKOUT at that checkout',
+    applies: pomsCheckoutUnavailableReason,
+    ci: ['checkout-lanes'],
   },
   'posix-owner-only-modes': {
     skipWhen: "process.platform === 'win32'",
@@ -108,7 +114,7 @@ export const SKIP_REGISTRY = {
  */
 export const LANES = {
   'vitest-checkout': {
-    what: 'src/tools/video-editor/{data/portableVisualSeamIntent,runtime/astridSceneAuthoring,dev/localExtensions.catalog}.test.ts (config/testing/lanes.ts)',
+    what: 'src/tools/video-editor/{runtime/recorderPack,data/portableVisualSeamIntent,runtime/astridSceneAuthoring,runtime/starterPack,dev/localExtensions.catalog}.test.ts, src/tools/video-editor/runtime/runtimePackRefresh.integration.test.ts, src/tools/video-editor/compositions/RendererPack.integration.test.ts, src/sdk/{documentSchema,manifest}.checkout.test.ts (config/testing/lanes.ts)',
     command: 'npm run test:checkout',
     ci: ['checkout-lanes'],
   },

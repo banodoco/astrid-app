@@ -58,6 +58,7 @@ import {
   useAgentChatBridge,
 } from "@/shared/contexts/AgentChatContext.tsx";
 import { setBuiltInExtensionEnabled } from "@/tools/video-editor/runtime/builtInExtensionEnablement.ts";
+import { createPendingWorkRegistry } from "@/tools/video-editor/runtime/pendingWorkRegistry.ts";
 import { STORAGE_KEYS } from "@/shared/lib/storage/storageKeys.ts";
 import { exitEditorTour, getEditorTourState, startEditorTour } from "@/shared/state/editorTourStore.ts";
 import {
@@ -423,7 +424,7 @@ vi.mock("@/tools/video-editor/contexts/VideoEditorProvider.tsx", async () => {
         status: "saved" | "saving" | "dirty" | "retrying" | "error",
       ) => void;
       onPendingWorkChange?: (
-        state: import("@/sdk/context.ts").ExtensionPendingWorkState,
+        state: import("@/tools/video-editor/runtime/pendingWorkRegistry.ts").PendingWorkSnapshot,
       ) => void;
       extensions?: readonly any[];
       timelineOverlaysEnabled?: boolean;
@@ -459,8 +460,9 @@ vi.mock("@/tools/video-editor/contexts/VideoEditorProvider.tsx", async () => {
         "saved" | "saving" | "dirty" | "retrying" | "error"
       >("saved");
       state.saveStatusCallback = onSaveStatusChange ?? null;
-      state.pendingWorkCallback =
-        onPendingWorkChange ?? null;
+      state.pendingWorkCallback = onPendingWorkChange
+        ? (pending) => onPendingWorkChange({ work: [], ...pending })
+        : null;
       state.lastProviderExtensions = extensions ?? null;
       state.lastTimelineOverlaysEnabled = timelineOverlaysEnabled ?? false;
 
@@ -1094,6 +1096,52 @@ describe("VideoEditorPage", () => {
       "data-timeline-id",
       "11111111-1111-1111-1111-111111111111",
     );
+  });
+  it("blocks project and timeline switches and closing the page while work is in progress, and Stop reaches only the newest open work", async () => {
+    state.discovery.projects = [{
+      slug: 'transcript-project', name: 'Transcript project', project_id: 'project-canonical-id',
+    }];
+    renderPage(
+      "/tools/video-editor?project=project-canonical-id&timeline=11111111-1111-1111-1111-111111111111",
+    );
+    await screen.findByTestId("video-editor-provider");
+    const registry = createPendingWorkRegistry();
+    registry.subscribe(() => state.pendingWorkCallback?.(registry.snapshot()));
+    const closing = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(closing()).toBe(false);
+    expect(screen.queryByTestId("pending-work-bar")).toBeNull();
+
+    const first = vi.fn();
+    const second = vi.fn();
+    let endFirst = () => {};
+    let endSecond = () => {};
+    act(() => {
+      endFirst = registry.begin("recorder", { status: "Recording", stop: first });
+      endSecond = registry.begin("recorder", { status: "Recording", stop: second });
+    });
+    expect(screen.getByRole("combobox", { name: "Select project" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Select timeline" })).toBeDisabled();
+    expect(closing()).toBe(true);
+    const user = userEvent.setup();
+    const bar = screen.getByTestId("pending-work-bar");
+    expect(within(bar).getAllByRole("button", { name: "Stop" })).toHaveLength(1);
+    await user.click(within(bar).getByRole("button", { name: "Stop" }));
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+
+    act(() => endSecond());
+    await user.click(within(screen.getByTestId("pending-work-bar")).getByRole("button", { name: "Stop" }));
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+
+    act(() => endFirst());
+    expect(screen.queryByTestId("pending-work-bar")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Select timeline" })).toBeEnabled();
+    expect(closing()).toBe(false);
   });
   it("offers exactly one header project and one preview timeline selector for direct Runtime URLs", async () => {
     renderPage(

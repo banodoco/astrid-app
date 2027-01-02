@@ -55,6 +55,27 @@ export function agentAuthoringUnavailableReason() {
  */
 export const AGENT_CORPUS_CHECKOUT = path.resolve(process.env.ASTRID_AGENT_CHECKOUT ?? path.join(REPO_ROOT, '..', 'astrid-agent'));
 
+/** Where the packs' own tests are: the banodoco/poms_packs checkout, or its sibling default. */
+export const POMS_CHECKOUT = path.resolve(process.env.ASTRID_POMS_CHECKOUT ?? path.join(REPO_ROOT, '..', 'poms_packs'));
+
+/**
+ * Why the pack-owned test wrappers have nothing to run here, or null. This repository ships no pack: a pack keeps its
+ * tests beside itself in banodoco/poms_packs, and this repository has the only JavaScript runner. A checkout without
+ * `tests/` is not that checkout, so the wrappers say so instead of reporting a green run of nothing.
+ */
+export function pomsCheckoutUnavailableReason() {
+  const configured = process.env.ASTRID_POMS_CHECKOUT?.trim();
+  if (configured && !path.isAbsolute(configured)) return `ASTRID_POMS_CHECKOUT must be an absolute path: ${configured}`;
+  try {
+    if (!statSync(POMS_CHECKOUT).isDirectory()) return `ASTRID_POMS_CHECKOUT is not a directory: ${POMS_CHECKOUT}`;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return `no banodoco/poms_packs checkout at ${POMS_CHECKOUT} (set ASTRID_POMS_CHECKOUT)`;
+    throw error;
+  }
+  if (!existsSync(path.join(POMS_CHECKOUT, 'tests'))) return `the checkout at ${POMS_CHECKOUT} carries no pack tests (set ASTRID_POMS_CHECKOUT to the banodoco/poms_packs checkout)`;
+  return null;
+}
+
 export function agentCorpusCheckoutUnavailableReason() {
   if (process.env.CI) return null;
   try {

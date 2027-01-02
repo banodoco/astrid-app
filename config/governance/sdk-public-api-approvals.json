@@ -1,7 +1,68 @@
 {
   "$schema": "../../config/schemas/sdk-public-api-approvals.schema.json",
   "description": "Human-edited approvals for intentional changes to the SDK public API manifest. Entries are keyed by export name. When the manifest check detects a change, it consults this file before failing. Remove entries once the manifest baseline has been updated with --write-baseline.",
-  "approvedChanges": {},
+  "approvedChanges": {
+    "ExtensionPendingWork": {
+      "approvedDeclarationHash": "5a74826a32180086f5dd11232a7c9d8a707bf0151dfdf4d4712fb13f94512f16",
+      "justification": "Plan 156 RP-9: work in progress an extension registers with the words to show and a Stop, so the editor can keep Stop reachable, block project and timeline switches and warn before the page closes."
+    },
+    "PanelScope": {
+      "approvedDeclarationHash": "745953526cc9f7cf5381c578e1683f0205b52275382516301f0130768feed210",
+      "justification": "Plan 156 RP-9: the verified person, workspace and project ids a panel runs for, so anything it keeps on this device is never shown to another person or project."
+    },
+    "DocumentSchemaSubset": {
+      "approvedDeclarationHash": "4c9dbf5a9a3f9090d1713eaf0b01417c2b10174de83ef23d81a027e11811e29e",
+      "justification": "Plan 156 K-4: a pack's panel checks its declared data format with the same schema and subset the agent applies; the subset the App assumes is published so it can be compared with the pack's own copy."
+    },
+    "DOCUMENT_SCHEMA_SUBSET": {
+      "approvedDeclarationHash": "5d17b332c1262441f423e9442d63cfdcf93343933f34f6e5eed08ea4e03b3c43",
+      "justification": "Plan 156 K-4: the supported draft-07 subset a pack schema may use, mirrored from examples/packs/field_notes/schemas/draft7-subset.json."
+    },
+    "DocumentSchemaIssue": {
+      "approvedDeclarationHash": "625e731209979b826b1c0f179fb8e7362981983ef7798180b1e654fcc01104cf",
+      "justification": "Plan 156 K-4: one failing field, named by the shared field-path convention (items[0].id), so a panel can show the author which value to fix."
+    },
+    "DocumentSchemaChecker": {
+      "approvedDeclarationHash": "364d6b3422af21f96a44f77b65146c972ba1cffa04fc9388d13119c87589bfa3",
+      "justification": "Plan 156 K-4: a compiled pack schema, checked many times; compile once per panel open."
+    },
+    "UnsupportedDocumentSchemaError": {
+      "approvedDeclarationHash": "3105b9f9d41153322aecf0fb095112dbb9d14fdc4d64fe65a0ee69dbe5c73137",
+      "justification": "Plan 156 K-4: a schema outside the subset is refused with the path that left it, never silently skipped, so an author is never left unchecked."
+    },
+    "createDocumentSchemaChecker": {
+      "approvedDeclarationHash": "85eeec7929b1e2c97308401b94ebd1ac6d1b5e00930709ad584957b5d365e013",
+      "justification": "Plan 156 K-4: compiles a pack's schema into a reusable checker for panels."
+    },
+    "PanelVideoAdapter": {
+      "approvedDeclarationHash": "9fba79217595b5a6093b0be4fd952a9e87fb0099ede3416b3509c2cea616018e",
+      "justification": "Plan 156 RP-15: a panel can store a take it just recorded in the project's gallery through the host's own import path, and, since RP-21, put media the project already stores on the open timeline at the playhead as one undoable edit. Both members are optional, so adapters that never record or place are unaffected."
+    },
+    "PanelMediaPlacementRequest": {
+      "approvedDeclarationHash": "65b3bf985c6a6d15fb0a880117838aaece0087ba274131625d6101f47464186b",
+      "justification": "Plan 156 RP-21: the media a panel already stored, named by the ids its own import returned, plus the clip's own `app` namespace, so a recorder panel can place a take on the open timeline without re-importing it."
+    },
+    "PanelMediaPlacementRefusal": {
+      "approvedDeclarationHash": "9036d8d948d00934e4304be10ead1269ff4a91448c29054f4c85553dc34c2c85",
+      "justification": "Plan 156 RP-21: the machine-readable reason a placement was refused — no timeline, another project, media missing, stale, unsupported or unreadable, a timeline that moved while the media was resolving, or `app` data the host will not write — so a panel reports what stopped it without parsing sentences."
+    },
+    "PanelMediaPlacementResult": {
+      "approvedDeclarationHash": "26f569083e1a446538666a20d050788d11ea7deeb50e569ee21defd7d436e17f",
+      "justification": "Plan 156 RP-21: the clip and track a placement made, or the reason it was refused, so a panel can address the new clip and the person gets one sentence for anything that stopped it."
+    },
+    "PanelMediaImportRequest": {
+      "approvedDeclarationHash": "6fe1189c4057d7088598cfbe07b8926afe2f8f52973b054cd20a61c0a72f665f",
+      "justification": "Plan 156 RP-15: one recorded video or voice-only WAV, named and identified by the panel itself so a retried import replays instead of storing the take twice."
+    },
+    "PanelMediaImportProgress": {
+      "approvedDeclarationHash": "0948080c9c08b451b71651fbb2568d03e7837f6a96f17a4b631fa85ff6c12538",
+      "justification": "Plan 156 RP-15: the two states a panel import reports — pending while the bytes are stored, done once the media settled — the same states a gallery import reports."
+    },
+    "PanelMediaImportResult": {
+      "approvedDeclarationHash": "7a302402946ab10a4f2bc3f91139ba202a10a2217922e83809547979e054a325",
+      "justification": "Plan 156 RP-15: the digest and generation a panel import settled as, so a recorder panel can name the take it has just stored."
+    }
+  },
   "_m2aExtractionRecord": {
     "milestone": "M2a — Core SDK Boundary Modules",
     "baselineUpdatedAt": "2026-06-25T23:39:00.000Z",

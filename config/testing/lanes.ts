@@ -14,12 +14,20 @@ export const CHECKOUT_LANE = [
   'src/tools/video-editor/runtime/astridSceneAuthoring.test.ts',
   // Checks the extension catalog against the selected Astrid checkout.
   'src/tools/video-editor/dev/localExtensions.catalog.test.ts',
+  // Runs the Recorder pack's own tests from the banodoco/poms_packs checkout
+  // (ASTRID_POMS_CHECKOUT); the pack's repository has no JavaScript runner.
+  'src/tools/video-editor/runtime/recorderPack.test.ts',
+  // Runs the panel `astrid packs new --role ui` generates from the selected Astrid
+  // checkout (ASTRID_CHECKOUT); Astrid has no JavaScript runner.
+  'src/tools/video-editor/runtime/starterPack.test.ts',
   // Builds an installed effect with explicitly selected Agent/Runtime roots,
   // then exercises their real browser transport and the open editor renderer.
   'src/tools/video-editor/runtime/runtimePackRefresh.integration.test.ts',
   // Installs an ordinary source renderer pack and proves a canonical save,
   // mixed world export, and the real editor copy action against that same host.
   'src/tools/video-editor/compositions/RendererPack.integration.test.ts',
+  'src/sdk/documentSchema.checkout.test.ts', // The App's pack schema check against the agent's shared examples.
+  'src/sdk/manifest.checkout.test.ts', // The App's installed-manifest check against the agent's shared rules and cases.
 ];
 
 /**

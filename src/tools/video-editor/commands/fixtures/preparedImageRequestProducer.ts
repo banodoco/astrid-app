@@ -3,7 +3,7 @@ import { ApiError } from '@/integrations/runtime/generated.ts';
 import { buildTimelineData } from '../../lib/timeline-data.ts';
 import { withDefaultTimelineOutput } from '../../lib/defaults.ts';
 import { canonicalizeTimelinePair, projectTimelineTracksForDisplay } from '../../lib/timeline-domain.ts';
-import { buildPlacePreparedMediaCommand } from '../../hooks/useAssetManagement.ts';
+import { buildPlacePreparedMediaCommand } from '../../hooks/preparedMediaPlacement.ts';
 import { previewPreparedMediaCommand } from '../media.ts';
 import { createCommitOutbox, toOutboxJson } from '../commitOutbox.ts';
 import { createLocalSaveSession } from '../localSaveSession.ts';

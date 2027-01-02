@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import path from 'path';
 import { fileURLToPath } from 'node:url';
 import { resolveAstridSource, validateAstridToolCatalog } from '../vite/astridSource';
+import { resolvePomsAlias } from '../vite/pomsSource';
 import { CHECKOUT_LANE, assertCheckoutLaneFilesExist } from './lanes';
 import SkipGuardReporter from './skipGuardReporter';
 
@@ -14,6 +15,10 @@ const astridPublicSource = resolveAstridSource(
   process.env.ASTRID_PUBLIC_CHECKOUT ?? '',
   'ASTRID_PUBLIC_CHECKOUT',
 );
+// The installed packs' own tests live beside their packs in banodoco/poms_packs. Resolved eagerly, always: a glob
+// through an alias that is not defined is a transform error, so the wrapper points this at a directory that holds no
+// pack when nothing is selected and declares the skip itself.
+const pomsAlias = resolvePomsAlias();
 export default defineConfig({
   root: projectRoot,
   resolve: {
@@ -23,6 +28,7 @@ export default defineConfig({
       '@astrid/editor-sdk': path.resolve(projectRoot, 'src/sdk/index.ts'),
       ...(astridSource ? { '@astrid': astridSource.sourceRoot, '@astrid-rendering/shared': path.join(astridSource.sourceRoot, 'packs/rendering/shared') } : {}),
       ...(astridPublicSource ? { '@astrid-public': astridPublicSource.sourceRoot } : {}),
+      '@poms': pomsAlias,
       'fake-indexeddb': path.resolve(projectRoot, 'vendor/fake-indexeddb/index.js'),
       // Share one React/Remotion runtime with Composition and linked host elements.
       'react': path.resolve(projectRoot, 'node_modules/react'),
@@ -56,6 +62,7 @@ export default defineConfig({
         path.resolve(projectRoot, '..', '..'),
         ...(astridSource ? [astridSource.checkout] : []),
         ...(astridPublicSource ? [astridPublicSource.checkout] : []),
+        pomsAlias,
       ],
     },
   },

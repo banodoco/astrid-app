@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { createHash } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -67,13 +68,14 @@ function fixtureAlias() {
     { find: /^react\/jsx-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-runtime.js') },
     { find: /^react\/jsx-dev-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-dev-runtime.js') },
     { find: /^react-dom\/client$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/client.js') },
+    { find: /^react-dom$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/index.js') },
     { find: /^remotion$/, replacement: path.join(APP_ROOT, 'node_modules/remotion/dist/esm/index.mjs') },
     { find: /^@astrid\/editor-sdk$/, replacement: path.join(APP_ROOT, 'src/sdk/index.ts') },
   ];
 }
 
 describe('extension shared module import map dev server', () => {
-  it('serves the same six wrappers in dev, with the import map injected before the module scripts', async () => {
+  it('serves the same seven wrappers in dev, with the import map injected before the module scripts', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'astrid-extension-import-map-dev-')));
     tempRoots.push(root);
     await Promise.all([
@@ -96,11 +98,13 @@ describe('extension shared module import map dev server', () => {
       ].join('\n')),
     ]);
     const { createExtensionImportMapPlugin, EXTENSION_IMPORT_MAP_ID } = await import('./extensionImportMap');
+    // The launcher's private copy of the lock, in its own pack-build directory (scripts/dev-local-workspace.mjs).
+    const sharedModulesLockPath = path.join(root, 'pack-build', 'extension-shared-modules.json');
     const server: ViteDevServer = await createViteServer({
       configFile: false, root, logLevel: 'silent', appType: 'custom', server: { middlewareMode: true, hmr: false },
       // Module URLs are compared, never executed, so the optimizer's pre-bundling is not part of this check.
       optimizeDeps: { noDiscovery: true, include: [] },
-      plugins: [createExtensionImportMapPlugin()], resolve: { alias: fixtureAlias() },
+      plugins: [createExtensionImportMapPlugin({ sharedModulesLockPath })], resolve: { alias: fixtureAlias() },
     });
     const { createServer: createHttpServer } = await import('node:http');
     const http = createHttpServer(server.middlewares);
@@ -110,7 +114,7 @@ describe('extension shared module import map dev server', () => {
     if (!address || typeof address === 'string') throw new Error('Dev fixture server did not bind a TCP port.');
     const base = `http://127.0.0.1:${address.port}`;
     try {
-      const names = ['react', 'react-jsx-runtime', 'react-jsx-dev-runtime', 'react-dom-client', 'remotion', 'astrid-editor-sdk'];
+      const names = ['react', 'react-jsx-runtime', 'react-jsx-dev-runtime', 'react-dom-client', 'react-dom', 'remotion', 'astrid-editor-sdk'];
       const reactWrapper = await fetch(`${base}/assets/astrid-extension-shared-react.js`);
       expect(reactWrapper.status).toBe(200);
       expect(reactWrapper.headers.get('content-type')).toContain('text/javascript');
@@ -132,6 +136,9 @@ describe('extension shared module import map dev server', () => {
       expect(hostReact).toBeDefined();
       expect(wrapperReact).toBe(hostReact);
 
+      // Nothing is written until the server serves the page it records: a launcher must never be handed a lock it cannot see.
+      expect(existsSync(sharedModulesLockPath), 'the dev server wrote the lock before serving the page').toBe(false);
+
       // appType 'custom' leaves the page to the host; the same transform Vite runs on index.html in dev.
       const html = await server.transformIndexHtml('/', await readFile(path.join(root, 'index.html'), 'utf8'));
       const importMap = html.indexOf(`<script type="importmap" id="${EXTENSION_IMPORT_MAP_ID}">`);
@@ -143,6 +150,7 @@ describe('extension shared module import map dev server', () => {
         'react/jsx-runtime': '/assets/astrid-extension-shared-react-jsx-runtime.js',
         'react/jsx-dev-runtime': '/assets/astrid-extension-shared-react-jsx-dev-runtime.js',
         'react-dom/client': '/assets/astrid-extension-shared-react-dom-client.js',
+        'react-dom': '/assets/astrid-extension-shared-react-dom.js',
         remotion: '/assets/astrid-extension-shared-remotion.js',
         '@astrid/editor-sdk': '/assets/astrid-extension-shared-astrid-editor-sdk.js',
       });
@@ -156,6 +164,16 @@ describe('extension shared module import map dev server', () => {
         expect(binding.sha256, specifier).toBe(createHash('sha256').update(served).digest('hex'));
         expect(binding.url, specifier).toBe(imports[specifier]);
       }
+
+      // The same record, owner-only, where the launcher's pack build toolchain names it: its digests are of the bytes this
+      // server serves, which is what `astrid packs add` compares them against.
+      const written = JSON.parse(await readFile(sharedModulesLockPath, 'utf8')) as ExtensionSharedModuleLock;
+      expect(written).toEqual(lock);
+      for (const [specifier, binding] of Object.entries(written.shared_modules)) {
+        const served = await (await fetch(`${base}${binding.url}`)).text();
+        expect(binding.sha256, specifier).toBe(createHash('sha256').update(served).digest('hex'));
+      }
+      if (process.platform !== 'win32') expect(statSync(sharedModulesLockPath).mode & 0o777).toBe(0o600);
       const { assertHostSharedModules, SHARED_SPECIFIERS, IMPORT_MAP_ID, SHARED_MODULES_ID } = await import('../../src/tools/video-editor/runtime/runtimeModuleImport');
       const body = (id: string) => new RegExp(`id="${id}">(.*?)</script>`).exec(html)![1];
       const original = (globalThis as { document?: unknown }).document;
@@ -197,7 +215,7 @@ describe('extension shared module import map dev server', () => {
     const server = await createViteServer({
       configFile: false, root: APP_ROOT, cacheDir: path.join(root, '.vite'), logLevel: 'silent', appType: 'custom',
       server: { middlewareMode: true, hmr: false }, resolve: { alias: [{ find: /^@\/(?!integrations\/runtime\/connection$)/, replacement: `${path.join(APP_ROOT, 'src')}/` }, { find: /^@astrid\/editor-sdk$/, replacement: path.join(APP_ROOT, 'src/sdk/index.ts') }] },
-      optimizeDeps: { noDiscovery: true, include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'remotion'] },
+      optimizeDeps: { noDiscovery: true, include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'react-dom', 'remotion'] },
       plugins: [{
         name: 'dev-e2e-page', enforce: 'pre',
         resolveId(id) {
@@ -265,6 +283,9 @@ describe('extension shared module import map dev server', () => {
 
 describe('extension shared module import map build', () => {
   it('wires the import map plugin into the actual App config for build and dev', async () => {
+    // The launcher sets this exact name for the private lock (scripts/dev-local-workspace.mjs); the App config reads it.
+    const { SHARED_MODULES_LOCK_ENV } = await import('./extensionImportMap');
+    expect(SHARED_MODULES_LOCK_ENV).toBe('ASTRID_APP_SHARED_MODULES_LOCK');
     const envNames = [
       'ASTRID_CHECKOUT', 'ASTRID_PUBLIC_CHECKOUT', 'ASTRID_ELEMENT_ARTIFACT_ROOT',
       'ASTRID_PROJECT_PACKS_ROOT', 'VITE_WORKSPACE_RUNTIME_URL', 'WORKSPACE_RUNTIME_TOKEN_FILE',
@@ -378,6 +399,7 @@ describe('extension shared module import map build', () => {
           { find: /^react\/jsx-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-runtime.js') },
           { find: /^react\/jsx-dev-runtime$/, replacement: path.join(APP_ROOT, 'node_modules/react/jsx-dev-runtime.js') },
           { find: /^react-dom\/client$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/client.js') },
+          { find: /^react-dom$/, replacement: path.join(APP_ROOT, 'node_modules/react-dom/index.js') },
           { find: /^remotion$/, replacement: path.join(APP_ROOT, 'node_modules/remotion/dist/esm/index.mjs') },
           { find: /^@astrid\/editor-sdk$/, replacement: path.join(APP_ROOT, 'src/sdk/index.ts') },
         ],
@@ -402,7 +424,7 @@ describe('extension shared module import map build', () => {
         rollupOptions: {
           input: path.join(packRoot, 'entry.js'),
           preserveEntrySignatures: 'strict',
-          external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'remotion', '@astrid/editor-sdk'],
+          external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'react-dom', 'remotion', '@astrid/editor-sdk'],
           output: { format: 'es', entryFileNames: 'index.js', chunkFileNames: 'chunks/[name]-[hash].js', minifyInternalExports: false },
         },
       },
@@ -415,7 +437,7 @@ describe('extension shared module import map build', () => {
     const firstModuleScript = html.indexOf('<script type="module"');
     expect(lock.version).toBe(1);
     expect(Object.keys(lock.shared_modules).sort()).toEqual([
-      '@astrid/editor-sdk', 'react', 'react-dom/client', 'react/jsx-dev-runtime', 'react/jsx-runtime', 'remotion',
+      '@astrid/editor-sdk', 'react', 'react-dom', 'react-dom/client', 'react/jsx-dev-runtime', 'react/jsx-runtime', 'remotion',
     ]);
     expect(lockPosition).toBeGreaterThan(html.indexOf('<head'));
     expect(importMapPosition).toBeGreaterThan(lockPosition);

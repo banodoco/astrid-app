@@ -1,10 +1,16 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type * as ReactQueryModule from '@tanstack/react-query';
 import { VideoEditorAssetPanelSurface } from './VideoEditorAssetPanelSurface';
 
 const state = vi.hoisted(() => ({ panels: [] as unknown[], visible: [] as unknown[] }));
 vi.mock('./AssetPanel.tsx', () => ({ default: () => null }));
+// The host imports panel media through the editor's query cache.
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactQueryModule>()),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
 vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({ useOptionalVideoEditorRuntime: () => null }));
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   useTimelineEditorData: () => ({ data: null, preferences: {} }),

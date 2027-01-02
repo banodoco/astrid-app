@@ -258,6 +258,7 @@ export function planAssetDropTarget({
   time,
   duration,
   placementPolicy,
+  newTrackId,
 }: {
   current: TimelineData | null;
   assetKind: 'audio' | 'visual';
@@ -268,6 +269,12 @@ export function planAssetDropTarget({
   time?: number;
   duration?: number;
   placementPolicy?: TimelineAssetPlacementPolicy;
+  /**
+   * The id of the track made when no existing one can take the media. Omitted, the next free `V<n>` or `A<n>`
+   * is used, which is the id an earlier, undone placement may already have been born with. The track keeps the
+   * `V<n>` or `A<n>` label either way.
+   */
+  newTrackId?: string;
 }): PlannedAssetDropTarget {
   if (!current) {
     return { ok: false, error: 'missing_timeline' };
@@ -322,7 +329,7 @@ export function planAssetDropTarget({
 
   const prefix = assetKind === 'audio' ? 'A' : 'V';
   const nextNumber = getTrackIndex(current.tracks, prefix) + 1;
-  resolvedTrackId = `${prefix}${nextNumber}`;
+  resolvedTrackId = newTrackId ?? `${prefix}${nextNumber}`;
   const newTrack = {
     id: resolvedTrackId,
     kind: assetKind,

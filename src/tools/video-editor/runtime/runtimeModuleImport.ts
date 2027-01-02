@@ -10,7 +10,7 @@ import { computeSha256 } from './extensionIntegrity';
 /** Build-time singleton bindings; the browser never constructs an import map. */
 export const SHARED_SPECIFIERS = [
   'react', 'react/jsx-runtime', 'react/jsx-dev-runtime',
-  'react-dom/client', 'remotion', '@astrid/editor-sdk',
+  'react-dom/client', 'react-dom', 'remotion', '@astrid/editor-sdk',
 ] as const;
 export const IMPORT_MAP_ID = 'astrid-extension-importmap';
 export const SHARED_MODULES_ID = 'astrid-extension-shared-modules';
@@ -58,7 +58,7 @@ export function assertHostSharedModules(
   if (mapElement?.getAttribute('type') !== 'importmap' || !isRecord(map?.imports) || map.scopes !== undefined || !isRecord(lock)
     || (expected !== undefined && canonical(Object.keys(expected).sort()) !== canonical([...required].sort()))) {
     throw new SharedModulesError(expected !== undefined
-      ? 'All six host singleton bindings are required.'
+      ? 'All seven host singleton bindings are required.'
       : `The editor page needs a pinned import map binding ${required.join(', ')}.`);
   }
   for (const specifier of required) {

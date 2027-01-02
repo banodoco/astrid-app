@@ -71,7 +71,7 @@ function inventoryResponse(packs: unknown[]) {
   });
 }
 
-const SHARED_SPECIFIERS = ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'remotion', '@astrid/editor-sdk'];
+const SHARED_SPECIFIERS = ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'react-dom', 'remotion', '@astrid/editor-sdk'];
 const SHARED_MODULES = Object.fromEntries(SHARED_SPECIFIERS.map((specifier, index) => [specifier,
   { sha256: HEX(String(index + 1)), version: '1.0.0', url: `/assets/shared-${index}.js` }]));
 

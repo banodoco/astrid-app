@@ -4,7 +4,9 @@ import { EmptyWorkspaceGuidance } from '@/shared/components/RuntimeConnection/Em
 import { WorkspaceDiscoveryPending } from '@/shared/components/RuntimeConnection/WorkspaceDiscoveryPending.tsx';
 import { useNativeEditorRecovery } from '../hooks/useNativeEditorRecovery.ts';
 import { assertNativeEditorConnection } from "@/integrations/astrid/nativeEditorConnection.ts";
-import type { ExtensionPendingWorkState } from "@/sdk/context.ts";
+import type { PendingWorkSnapshot } from "@/tools/video-editor/runtime/pendingWorkRegistry.ts";
+import { PendingWorkBar } from "@/tools/video-editor/components/PendingWorkBar.tsx";
+import { registerDraftSafeReloadGuard } from "@/shared/lib/updates/draftSafeReload.ts";
 import {
   useRuntimeEditorDiscovery,
   chooseRuntimeTimeline,
@@ -89,6 +91,8 @@ import { EditorTourSlot } from "@/tools/video-editor/tour/timeline/editorTourSlo
 import { EditorTourTimelineDriver } from "@/tools/video-editor/tour/timeline/EditorTourTimelineDriver.tsx";
 import { createEditorTourDataProvider } from "@/tools/video-editor/tour/timeline/tourDataProvider.ts";
 import { tourHeaderProps } from "@/tools/video-editor/tour/timeline/tourHeaderProps.ts";
+
+const NO_PENDING_WORK: PendingWorkSnapshot["work"] = [];
 
 type ProviderSelection = {
   dataProvider: DataProvider;
@@ -626,11 +630,11 @@ export default function VideoEditorPage() {
 
   const [extensionPendingWork, setExtensionPendingWork] = useState<{
     scope: string;
-    state: ExtensionPendingWorkState;
+    state: PendingWorkSnapshot;
   } | null>(null);
   const scope = providerSelection?.remountKey ?? "";
   const onPendingWorkChange = useCallback(
-    (state: ExtensionPendingWorkState) =>
+    (state: PendingWorkSnapshot) =>
       setExtensionPendingWork((previous) =>
         previous?.scope === scope &&
         JSON.stringify(previous.state) === JSON.stringify(state)
@@ -643,6 +647,18 @@ export default function VideoEditorPage() {
     extensionPendingWork?.scope === scope ? extensionPendingWork.state : null;
   const extensionWriting = extensionWork?.writing ?? false;
   const extensionUnsaved = extensionWork?.unsaved ?? false;
+  const extensionRunning = extensionWork?.work ?? NO_PENDING_WORK;
+  // Work in progress (a recording) also holds the page open: closing it or reloading for an
+  // update is refused or warned about until the work has stopped.
+  const extensionWorkOpen = extensionRunning.length > 0;
+  useEffect(() => {
+    if (!extensionWorkOpen) return undefined;
+    return registerDraftSafeReloadGuard({
+      label: "Work in progress",
+      flush: async () => { throw new Error("Work is in progress. Stop it before leaving the editor."); },
+      isDirty: () => true,
+    });
+  }, [extensionWorkOpen]);
   const isSwitchBlockedBySave =
     mountedSaveStatus === "saving" ||
     mountedSaveStatus === "retrying" ||
@@ -1074,6 +1090,7 @@ export default function VideoEditorPage() {
           connectionUrl={runtimeOrigin() || (typeof location === "undefined" ? null : location.origin)}
         />
       )}
+      {extensionWorkOpen && <PendingWorkBar work={extensionRunning} />}
       {providerSelection ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <VideoEditorProvider

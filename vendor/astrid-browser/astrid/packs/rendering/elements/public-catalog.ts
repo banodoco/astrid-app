@@ -468,6 +468,272 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
           }
         ],
         "type": "select"
+      },
+      {
+        "description": "",
+        "label": "Anchor",
+        "name": "anchor",
+        "options": [
+          {
+            "label": "Top Left",
+            "value": "top-left"
+          },
+          {
+            "label": "Top",
+            "value": "top"
+          },
+          {
+            "label": "Top Right",
+            "value": "top-right"
+          },
+          {
+            "label": "Left",
+            "value": "left"
+          },
+          {
+            "label": "Center",
+            "value": "center"
+          },
+          {
+            "label": "Right",
+            "value": "right"
+          },
+          {
+            "label": "Bottom Left",
+            "value": "bottom-left"
+          },
+          {
+            "label": "Bottom",
+            "value": "bottom"
+          },
+          {
+            "label": "Bottom Right",
+            "value": "bottom-right"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "description": "",
+        "label": "Cta Divider",
+        "name": "ctaDivider",
+        "type": "boolean"
+      },
+      {
+        "description": "",
+        "label": "Cta Label Font Size",
+        "name": "ctaLabelFontSize",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Cta Spacing",
+        "name": "ctaSpacing",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Cta Sprite Gap",
+        "name": "ctaSpriteGap",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Cta Sprite Radius",
+        "name": "ctaSpriteRadius",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Cta Sprite Size",
+        "name": "ctaSpriteSize",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Cta Text Font Size",
+        "name": "ctaTextFontSize",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Cta Text Weight",
+        "name": "ctaTextWeight",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Decorator",
+        "name": "decorator",
+        "options": [
+          {
+            "label": "Bar",
+            "value": "bar"
+          },
+          {
+            "label": "Dot",
+            "value": "dot"
+          },
+          {
+            "label": "None",
+            "value": "none"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "description": "",
+        "label": "Left Sprite Gap",
+        "name": "leftSpriteGap",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Left Sprite Radius",
+        "name": "leftSpriteRadius",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Left Sprite Size",
+        "name": "leftSpriteSize",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Line Height",
+        "name": "lineHeight",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Max Width",
+        "name": "maxWidth",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Offset X",
+        "name": "offsetX",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Offset Y",
+        "name": "offsetY",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Sprite Space",
+        "name": "spriteSpace",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Subtitle Font Size",
+        "name": "subtitleFontSize",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Subtitle Position",
+        "name": "subtitlePosition",
+        "options": [
+          {
+            "label": "Above",
+            "value": "above"
+          },
+          {
+            "label": "Below",
+            "value": "below"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "description": "",
+        "label": "Subtitle Spacing",
+        "name": "subtitleSpacing",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Subtitle Transform",
+        "name": "subtitleTransform",
+        "options": [
+          {
+            "label": "Uppercase",
+            "value": "uppercase"
+          },
+          {
+            "label": "Lowercase",
+            "value": "lowercase"
+          },
+          {
+            "label": "Capitalize",
+            "value": "capitalize"
+          },
+          {
+            "label": "None",
+            "value": "none"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "description": "",
+        "label": "Subtitle Weight",
+        "name": "subtitleWeight",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Cols",
+        "name": "topSpriteCols",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Fps",
+        "name": "topSpriteFps",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Frames",
+        "name": "topSpriteFrames",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Gap",
+        "name": "topSpriteGap",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Radius",
+        "name": "topSpriteRadius",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Rows",
+        "name": "topSpriteRows",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Top Sprite Size",
+        "name": "topSpriteSize",
+        "type": "number"
+      },
+      {
+        "description": "",
+        "label": "Weight",
+        "name": "weight",
+        "type": "number"
       }
     ],
     "renderability": {
@@ -475,12 +741,15 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "supported",
       "workerExport": "supported"
     },
-    "revision": "sha256:6575848081267d8ac02b802f109dd8fedb4bddb94469b914190f83b2e73be56f",
+    "revision": "sha256:e1bbb888329ee7540021ac9abe0d74128614024e31524601aac1313f8ec61f27",
     "runtime": {
       "adapter": "remotion"
     },
     "schema": {
       "properties": {
+        "accent": {
+          "type": "string"
+        },
         "align": {
           "enum": [
             "left",
@@ -489,8 +758,202 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
           ],
           "type": "string"
         },
+        "anchor": {
+          "enum": [
+            "top-left",
+            "top",
+            "top-right",
+            "left",
+            "center",
+            "right",
+            "bottom-left",
+            "bottom",
+            "bottom-right"
+          ],
+          "type": "string"
+        },
+        "backdropFilter": {
+          "type": "string"
+        },
+        "background": {
+          "type": "string"
+        },
+        "border": {
+          "type": "string"
+        },
+        "borderLeft": {
+          "type": "string"
+        },
+        "borderRadius": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "boxShadow": {
+          "type": "string"
+        },
         "content": {
           "type": "string"
+        },
+        "ctaDivider": {
+          "type": "boolean"
+        },
+        "ctaLabel": {
+          "type": "string"
+        },
+        "ctaLabelColor": {
+          "type": "string"
+        },
+        "ctaLabelFontSize": {
+          "type": "number"
+        },
+        "ctaLabelLetterSpacing": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "ctaSpacing": {
+          "type": "number"
+        },
+        "ctaSpriteColor": {
+          "type": "string"
+        },
+        "ctaSpriteGap": {
+          "type": "number"
+        },
+        "ctaSpriteRadius": {
+          "type": "number"
+        },
+        "ctaSpriteSize": {
+          "type": "number"
+        },
+        "ctaText": {
+          "type": "string"
+        },
+        "ctaTextColor": {
+          "type": "string"
+        },
+        "ctaTextFontSize": {
+          "type": "number"
+        },
+        "ctaTextWeight": {
+          "type": "number"
+        },
+        "decorator": {
+          "enum": [
+            "bar",
+            "dot",
+            "none"
+          ],
+          "type": "string"
+        },
+        "leftSpriteColor": {
+          "type": "string"
+        },
+        "leftSpriteGap": {
+          "type": "number"
+        },
+        "leftSpriteRadius": {
+          "type": "number"
+        },
+        "leftSpriteSize": {
+          "type": "number"
+        },
+        "letterSpacing": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "lineHeight": {
+          "type": "number"
+        },
+        "maxWidth": {
+          "type": "number"
+        },
+        "offsetX": {
+          "type": "number"
+        },
+        "offsetY": {
+          "type": "number"
+        },
+        "padding": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "spriteSpace": {
+          "type": "number"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "subtitleColor": {
+          "type": "string"
+        },
+        "subtitleFontSize": {
+          "type": "number"
+        },
+        "subtitleLetterSpacing": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "subtitlePosition": {
+          "enum": [
+            "above",
+            "below"
+          ],
+          "type": "string"
+        },
+        "subtitleSpacing": {
+          "type": "number"
+        },
+        "subtitleTransform": {
+          "enum": [
+            "uppercase",
+            "lowercase",
+            "capitalize",
+            "none"
+          ],
+          "type": "string"
+        },
+        "subtitleWeight": {
+          "type": "number"
+        },
+        "textShadow": {
+          "type": "string"
+        },
+        "topSpriteColor": {
+          "type": "string"
+        },
+        "topSpriteCols": {
+          "type": "number"
+        },
+        "topSpriteFps": {
+          "type": "number"
+        },
+        "topSpriteFrames": {
+          "type": "number"
+        },
+        "topSpriteGap": {
+          "type": "number"
+        },
+        "topSpriteRadius": {
+          "type": "number"
+        },
+        "topSpriteRows": {
+          "type": "number"
+        },
+        "topSpriteSize": {
+          "type": "number"
+        },
+        "weight": {
+          "type": "number"
         }
       },
       "required": [

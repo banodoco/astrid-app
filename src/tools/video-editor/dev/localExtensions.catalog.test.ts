@@ -20,8 +20,9 @@ describe('Astrid editor catalog build/import boundary', () => {
   });
 
   it('loads only generated pack entries and includes the Live Three.js scene', () => {
-    const scene = ASTRID_EDITOR_EXTENSION_CATALOG.find(({ packId }) => packId === 'rendering');
+    const scene = ASTRID_EDITOR_EXTENSION_CATALOG.find(({ packId }) => packId === 'threejs_worlds');
     expect(scene).toBeDefined();
+    expect(scene!.entryPath).toBe('ui/threejs-live-editor/extension.tsx');
     expect(scene!.extension.manifest.id).toBe('haus.astrid.threejs-live-editor');
     expect(scene!.extension.manifest.label).toBe('Three.js Live Editor');
     expect(scene!.extension.manifest.contributions).toContainEqual(

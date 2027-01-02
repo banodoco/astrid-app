@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { webcrypto } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import manifest from '../asset-manifest.json';
-import { parsePreparedScenePackage, ingestPreparedPackage } from '@astrid/packs/rendering/ui/threejs-live-editor/authoring';
+import { parsePreparedScenePackage, ingestPreparedPackage } from '@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring';
 import type { ProjectObjectStorage } from '@/sdk/video/assets/projectObjects.ts';
 
 afterEach(() => vi.unstubAllGlobals());

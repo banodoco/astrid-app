@@ -26,14 +26,20 @@ import { deriveContributionSummary, type ContributionSummary } from './contribut
 import { ManagerSummaryBar } from './ManagerSummaryBar';
 import { PackageCard } from './PackageCard';
 import type { PackageDiagnosticSummary } from './PackageDiagnostics';
-import { devLocalExtensions } from '@/tools/video-editor/dev/localExtensions';
+import { devLocalAddonPacks, devLocalExtensions } from '@/tools/video-editor/dev/localExtensions';
 import { selectReviewedExtensions } from '@/tools/video-editor/runtime/extensionReleaseControls';
 import {
   getSnapshot as getBuiltInDisabledSnapshot,
   setBuiltInExtensionEnabled,
   subscribe as subscribeBuiltInEnablement,
 } from '@/tools/video-editor/runtime/builtInExtensionEnablement';
-import { PACKS_NEED_NEWER_ASTRID, usePacksUnsupported } from '@/tools/video-editor/runtime/runtimePackSupport';
+import {
+  missingBundledPack,
+  missingPackHint,
+  PACKS_NEED_NEWER_ASTRID,
+  useInstalledPackIds,
+  usePacksUnsupported,
+} from '@/tools/video-editor/runtime/runtimePackSupport';
 
 export type { ContributionSummary } from './contributionSummary';
 export type { PackageDiagnosticSummary } from './PackageDiagnostics';
@@ -57,6 +63,8 @@ interface BuiltInExtensionRow {
   readonly description: string | null;
   readonly disabled: boolean;
   readonly active: boolean;
+  /** The addon pack this extension belongs to when the Runtime's inventory does not list it. */
+  readonly missingPack: string | undefined;
   readonly summary: ContributionSummary | null;
 }
 
@@ -87,6 +95,8 @@ function BuiltInExtensionsSection({
     getBuiltInDisabledSnapshot,
   );
 
+  const installedPackIds = useInstalledPackIds();
+
   const activeBuiltInExtensionIds = useMemo(() => {
     const ids = new Set<string>();
     for (const ext of extensionRuntime?.extensions ?? []) {
@@ -104,7 +114,8 @@ function BuiltInExtensionsSection({
       const disabled = disabledIds.has(id);
       // Active state derives from the runtime's enabled extension list; a
       // disabled built-in is omitted from that list but must stay listed here.
-      const active = !disabled && activeBuiltInExtensionIds.has(id);
+      const missingPack = missingBundledPack(ext, devLocalAddonPacks, installedPackIds);
+      const active = !disabled && missingPack === undefined && activeBuiltInExtensionIds.has(id);
       const summary =
         active && extensionRuntime
           ? deriveContributionSummary(id, extensionRuntime)
@@ -116,10 +127,11 @@ function BuiltInExtensionsSection({
         description: ext.manifest.description ?? null,
         disabled,
         active,
+        missingPack,
         summary,
       };
     });
-  }, [activeBuiltInExtensionIds, disabledIds, extensionRuntime, extensions]);
+  }, [activeBuiltInExtensionIds, disabledIds, extensionRuntime, extensions, installedPackIds]);
 
   const summaryLine = (row: BuiltInExtensionRow): string => {
     if (row.active && row.summary) {
@@ -137,6 +149,7 @@ function BuiltInExtensionsSection({
       }
       return parts.length > 0 ? parts.join(' · ') : 'Active';
     }
+    if (row.missingPack !== undefined) return missingPackHint(row.missingPack);
     return row.disabled ? 'Inactive (disabled)' : 'Inactive';
   };
 

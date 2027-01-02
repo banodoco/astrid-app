@@ -123,7 +123,7 @@ describe('Astrid element operation adapter', () => {
 
   it('preserves owner and revision through editor serialization and save/reload', async () => {
     const ownedContext = buildAstridAgentElementContext({ astridEffects: ASTRID_EFFECT_CATALOG });
-    for (const packId of ['local', 'rendering']) {
+    for (const packId of ['rendering']) {
       let payload = { ...documentPayload(), config: {
         ...documentPayload().config, tracks: [{ id: 'picture', kind: 'visual' }],
       } };
@@ -141,7 +141,7 @@ describe('Astrid element operation adapter', () => {
       expect((payload.config as TimelineConfig).clips.find((clip) => clip.elementRef)?.elementRef).toEqual(element);
       const reloaded = new AstridElementOperationAdapter(ownedContext, { get: vi.fn(async () => payload), save }, 'astrid-intro');
       await expect(reloaded.execute({ name: 'timeline.apply_element', project: 'astrid-intro', timeline: 'main', expected_version: 8, clip_id: 'a', placement: 'overlay', element: { ...element, packId: 'unknown' } })).rejects.toThrow('not registered');
-      await expect(reloaded.execute({ name: 'timeline.apply_element', project: 'astrid-intro', timeline: 'main', expected_version: 8, clip_id: 'a', placement: 'overlay', element: { ...element, packId: packId === 'local' ? 'rendering' : 'local' } })).rejects.toThrow('not registered');
+      await expect(reloaded.execute({ name: 'timeline.apply_element', project: 'astrid-intro', timeline: 'main', expected_version: 8, clip_id: 'a', placement: 'overlay', element: { ...element, packId: 'local' } })).rejects.toThrow('not registered');
       expect(save).toHaveBeenCalledTimes(1);
     }
   });

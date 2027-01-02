@@ -96,6 +96,47 @@ describe('actual ACP store scene roundtrip', () => {
     expect(stripAstridEditorContext(acp.promptProjectSession.mock.calls[1][3][0].text)).toBe('');
   });
 
+  it.each([
+    ['a missing object', async () => { throw new Error('Project object not found'); }, /Project object not found/],
+    ['a corrupt object', async () => { throw new Error('Stored world failed integrity verification'); }, /failed integrity verification/],
+    ['an object of another project', async () => { throw new Error('Object belongs to another project'); }, /another project/],
+    ['an object that resolved to an empty scene', async () => ({ kind: 'read', capture: {
+      projectId: 'p', timelineId: 't', capturedTimelineVersion: 7,
+      packageRevision: `sha256:${'a'.repeat(64)}`, entryRevision: `sha256:${'b'.repeat(64)}`, packageObjectId: 'package', entryObjectId: 'entry',
+    }, placementIds: ['clip'], timing: [{ id: 'clip', at: 2, duration: 20 }], source: { text: '', offset: 0, totalLength: 0 } }), /Invalid live-scene read result/],
+  ])('refuses a ref-only scene read over %s and feeds the refusal back instead of an empty scene', async (_name, handler, message) => {
+    const port = new LiveSceneOperationPort();
+    port.setReader({ snapshot: () => ({ projectId: 'p', timelineId: 't', baseVersion: 7 }) } as TimelineReader);
+    port.registration('haus.astrid.threejs-live-editor')!.register(handler as never);
+    const pending: unknown[] = [];
+    let calls = 0;
+    let feedback: { results: Array<{ ok: boolean; error?: string; result?: unknown }> } | undefined;
+    const acp = { ...emptyAcp(),
+      promptProjectSession: vi.fn(async (_project: string, _connection: string, session: string, blocks: Array<{ text: string }>) => {
+        calls += 1;
+        let text = 'The scene could not be read.';
+        if (calls === 1) {
+          const contract = blocks.find((block) => block.text.startsWith('<astrid_live_scene_context>'))!.text;
+          const scope = JSON.parse(contract.replace('<astrid_live_scene_context>', '').replace('</astrid_live_scene_context>', '')).scope;
+          text = `<astrid_live_scene_request>${JSON.stringify({ schema: 'astrid.live-scene-request/v1', requestId: 'read', scope,
+            placementIds: ['clip'], action: 'read', offset: 0, length: 100 })}</astrid_live_scene_request>`;
+        } else {
+          feedback = JSON.parse(blocks[0].text.replace('<astrid_live_scene_result>', '').replace('</astrid_live_scene_result>', ''));
+        }
+        pending.push({ params: { sessionId: session, update: { sessionUpdate: 'agent_message_chunk', messageId: `reply-${calls}`, content: { type: 'text', text } } } });
+        return {};
+      }),
+      events: vi.fn(async () => ({ notifications: pending.splice(0), disconnected: false })),
+    };
+    const store = new AstridAgentSessionStore({ acp } as unknown as AstridLocalClient);
+    await store.prompt('session-origin', { message: 'Edit scene' }, editorContext(port));
+    expect(feedback?.results).toHaveLength(1);
+    expect(feedback!.results[0].ok).toBe(false);
+    expect(feedback!.results[0].error).toMatch(message);
+    expect(feedback!.results[0].result).toBeUndefined();
+    expect((await store.get('p', 'session-origin')).turns.at(-1)?.content).toMatch(/Live-scene request failed/);
+  });
+
   it('surfaces a live-scene ACP module-load failure and still ends the scene turn', async () => {
     vi.resetModules();
     vi.doMock('../runtime/liveSceneAcpRoundtrip', () => {

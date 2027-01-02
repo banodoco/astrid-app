@@ -128,6 +128,55 @@ export function clipCopyPlayback(userAgent: string, mediaType: string | null | u
   }
 }
 
+/**
+ * The object the Stage actually plays for one copy: the alpha proxy, or CR-5's middle contact-sheet
+ * still where the browser was not proved for that proxy. The Stage keys both the media element and
+ * the decoded size that element reports on this object, so a carried copy keeps its label while its
+ * object is unchanged and a replacement never wears the size of the copy it displaced.
+ */
+export function clipCopyPlaybackObject(
+  copy: NonNullable<ClipCopyResult['copy']>,
+  playback: ClipCopyPlayback,
+): string {
+  return playback === 'still' ? copy.outputs.contact_sheet.object_id : copy.outputs.clip_copy.object_id;
+}
+
+/** The actual decoded pixel size of a copy, as the media element that played it reports. */
+export type ClipCopyDimensions = { width: number; height: number };
+
+const decodedExtent = (value: number | undefined): number | null => (
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+);
+
+/**
+ * The copy's real decoded dimensions, read from the media element that decoded it. A preview copy is
+ * the half-resolution proxy EA-2f renders, so the Stage shows what actually decoded rather than the
+ * composition's nominal resolution. A video reports `videoWidth`/`videoHeight`; the middle still
+ * reports `naturalWidth`/`naturalHeight`. Null until the element has decoded a real size.
+ */
+export function clipCopyDecodedDimensions(
+  media: { videoWidth?: number; videoHeight?: number; naturalWidth?: number; naturalHeight?: number } | null | undefined,
+): ClipCopyDimensions | null {
+  if (!media) return null;
+  const width = decodedExtent(media.videoWidth) ?? decodedExtent(media.naturalWidth);
+  const height = decodedExtent(media.videoHeight) ?? decodedExtent(media.naturalHeight);
+  return width === null || height === null ? null : { width, height };
+}
+
+/**
+ * The caption the Stage shows for the copy it plays: the copy's actual decoded dimensions, marked as
+ * a preview so a lower-resolution proxy is never read as the delivery resolution. Null until the
+ * media has decoded a real size.
+ */
+export function clipCopyPreviewCaption(
+  dimensions: ClipCopyDimensions | null | undefined,
+  quality: ClipCopyQuality = CLIP_PREVIEW_QUALITY,
+): string | null {
+  if (!dimensions || decodedExtent(dimensions.width) === null || decodedExtent(dimensions.height) === null) return null;
+  const size = `${Math.round(dimensions.width)}×${Math.round(dimensions.height)}`;
+  return quality === 'preview' ? `Preview ${size}` : `Full quality ${size}`;
+}
+
 export interface ClipCopyClient {
   lookup(selection: ClipCopySelection, key: string, signal: AbortSignal): Promise<ClipCopyResult>;
   render(selection: ClipCopySelection, key: string, signal: AbortSignal): Promise<ClipCopyResult>;

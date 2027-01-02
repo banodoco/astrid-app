@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { FC } from 'react';
 import {
   collectBuiltInKnownIds,
@@ -8,10 +11,27 @@ import {
 import { COMPOSITION_DIAGNOSTIC_CODE } from '@/tools/video-editor/runtime/composition/diagnostics.ts';
 import { createProcessResultAttachRecord } from '@/tools/video-editor/runtime/composition/processResultAttach.ts';
 import { planRender } from '@/tools/video-editor/runtime/renderPlanner.ts';
+import { buildRenderTimelinePayload, decideRenderRoute } from '@/tools/video-editor/lib/renderRouter.ts';
+import {
+  executeRenderPipeline,
+  type BrowserRenderResult,
+  type RenderPipelineEvent,
+  type RenderPipelineMiddleware,
+} from '@/tools/video-editor/render/renderPipeline.ts';
+import {
+  clipCopyFailure,
+  clipCopySelection,
+  clipCopyView,
+  createClipCopyClient,
+} from '@/tools/video-editor/lib/clipCopyClient.ts';
+import { clipCopyFixtureResult } from '@/tools/video-editor/compositions/fixtures/clipCopy.ts';
+import type { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
+import type { TimelineRenderRequest } from '@/tools/video-editor/hooks/timeline-state-types.ts';
 import {
   getVideoFamilyDefinition,
   getVideoFamilyLegacyBridgeStatus,
 } from '@astrid/editor-sdk';
+import { ASTRID_EDITOR_EXTENSION_CATALOG } from '@astrid/packs/rendering/editor/catalog';
 import type {
   KnownIdCollection,
   InactiveKnownIds,
@@ -29,6 +49,30 @@ import type {
 } from '@/tools/video-editor/clip-types/ClipTypeRegistry.ts';
 import type { VideoEditorProcessDescriptor } from '@/tools/video-editor/runtime/extensionSurface.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import {
+  TH1_AUDIO_OBJECT,
+  TH1_CAMERA,
+  TH1_DELIVERY_CANVAS,
+  TH1_DELIVERY_CLIPS,
+  TH1_DELIVERY_RESOLUTION,
+  TH1_FRAME_TIMES,
+  TH1_GRAPHIC_ELEMENT_REF,
+  TH1_GRAPHIC_PLACEMENT,
+  TH1_PREVIEW_CANVAS,
+  TH1_PYTHON_OVERLAY_INPUTS,
+  TH1_THEME,
+  TH1_WORLD_PACKAGE,
+} from '@/tools/video-editor/compositions/fixtures/deliveryReference.ts';
+import {
+  TH5_AUTO,
+  TH5_CANDIDATE,
+  TH5_DEMO,
+  TH5_EXPORT,
+  TH5_JOINED_SUPPORT,
+  TH5_MANUAL_PREVIEW,
+  TH5_PACK_ONLY_ADDITION,
+  TH5_RECEIPT,
+} from '@/tools/video-editor/runtime/installedDemoRecord.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2906,5 +2950,622 @@ describe('scanExportConfig — edge cases', () => {
     );
 
     expect(result.inactiveExtensionIds.clipTypeIds.has('future-clip')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The delivery export (TH-2b / TH-5)
+//
+// The film is the saved revision rendered at the delivery canvas through the App's own Render
+// journey: the Render button's route decision, then the managed Runtime task the App admits. The
+// manual preview is a separate route (`/v1/clip-renders`) and a separate object, so both adapter
+// traces are observed: warming the preview must move no frame of the film, a repeat export of the
+// unchanged revision must be answered from the task the Runtime already holds, and a refused film
+// must be reported as a refusal instead of the preview being scaled up into it.
+// ---------------------------------------------------------------------------
+
+/** One adapter frame: the request the App posted, and the key the App chose for it. */
+type AdapterFrame = { readonly url: string; readonly key: string; readonly body: Record<string, unknown> };
+
+const RENDER_CAPABILITY_PAGE = {
+  items: [{
+    capability_id: 'rendering.render',
+    definition_digest: `sha256:${'d'.repeat(64)}`,
+    status: 'ready',
+    required_resource_keys: [],
+    estimated_scratch_bytes: 17,
+    estimated_output_bytes: 4096,
+  }],
+  next_cursor: null,
+};
+
+/** The Runtime's own task resource for one admission, in the envelope the App validates. */
+function admittedRenderTask(taskId: string, body: Record<string, unknown>, key: string) {
+  const now = '2027-01-01T00:00:00Z';
+  return {
+    task_id: taskId,
+    run_id: `run-${taskId}`,
+    project_id: body.project,
+    state: 'queued',
+    version: 1,
+    capability_id: body.capability_id,
+    capability_digest: body.capability_digest,
+    schema_version: '1',
+    input_object_ids: body.input_object_ids,
+    spec: {
+      schema_version: '1',
+      capability_digest: body.capability_digest,
+      input_object_ids: body.input_object_ids,
+      spec: body.spec,
+    },
+    idempotency_key: key,
+    created_at: now,
+    updated_at: now,
+    attempt_id: null,
+    runtime_epoch: 1,
+  };
+}
+
+/**
+ * The Runtime the App's Render journey reaches, and nothing else: its capability catalog, then one
+ * task per `Idempotency-Key`. Replaying a key is the Runtime's dedup primitive — `AstridLocalTaskRoutes.admit`
+ * requires the header and expects the same body — so a repeated export is answered from the task the
+ * Runtime already holds rather than admitting a second one. `refuse` makes the Runtime refuse the
+ * film: a refusal is the only way the App can be told to stop.
+ */
+function renderRuntimeLedger(options: { readonly refuse?: string } = {}) {
+  const frames: AdapterFrame[] = [];
+  const tasks = new Map<string, { readonly taskId: string; readonly body: Record<string, unknown> }>();
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime');
+    const path = url.pathname.replace(/^\/api\/astrid/, '');
+    const key = new Headers(init?.headers as HeadersInit).get('Idempotency-Key') ?? '';
+    if (path === '/v1/capabilities') {
+      frames.push({ url: path, key, body: {} });
+      return new Response(JSON.stringify(RENDER_CAPABILITY_PAGE), { status: 200 });
+    }
+    if (path === '/v1/tasks' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      frames.push({ url: path, key, body });
+      if (options.refuse) {
+        return new Response(JSON.stringify({
+          code: 'render_refused',
+          message: options.refuse,
+          details: {},
+          request_id: 'request-refusal',
+        }), { status: 422 });
+      }
+      const admitted = tasks.get(key) ?? { taskId: `task-${tasks.size + 1}`, body };
+      tasks.set(key, admitted);
+      return new Response(
+        JSON.stringify({
+          data: admittedRenderTask(admitted.taskId, body, key),
+          receipt: {
+            receipt_id: `receipt-${admitted.taskId}`,
+            command_kind: 'task.create',
+            idempotency_key: key,
+            request_hash: `sha256:${'e'.repeat(64)}`,
+            project_id: body.project,
+            project_seq: [1, 1],
+            event_ids: [],
+            result: { task_id: admitted.taskId },
+            created_at: '2027-01-01T00:00:00Z',
+          },
+        }),
+        { status: 201 },
+      );
+    }
+    throw new Error(`the App posted outside the Runtime task surface: ${path}`);
+  });
+  return { fetcher, frames, tasks };
+}
+
+/**
+ * The Runtime the App's manual preview reaches: the per-clip copy routes only, answering every
+ * request from the App's own pinned declared copy. A preview request that reached the film route
+ * throws here, because a preview is not a film.
+ */
+function previewRuntime() {
+  const frames: AdapterFrame[] = [];
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime');
+    frames.push({
+      url: url.pathname,
+      key: new Headers(init?.headers as HeadersInit).get('Idempotency-Key') ?? '',
+      body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+    });
+    if (!url.pathname.startsWith('/api/runtime/v1/clip-renders')) {
+      throw new Error(`the manual preview reached a film route: ${url.pathname}`);
+    }
+    return new Response(JSON.stringify({
+      data: clipCopyFixtureResult({ clip: TH1_GRAPHIC_ELEMENT_REF.id }),
+      receipt: {},
+    }), { status: 200 });
+  });
+  const runtime = {
+    baseUrl: '/api/runtime',
+    ensureSession: vi.fn().mockResolvedValue({}),
+    readStatus: vi.fn().mockResolvedValue({}),
+    objectContentUrl: (id: string) => `/api/runtime/v1/objects/${encodeURIComponent(id)}`,
+  };
+  return { frames, client: createClipCopyClient(runtime as unknown as AstridRuntimeClient, fetcher) };
+}
+
+/**
+ * TH-1's mixed project as the App's resolved config carries it: the saved world on its own track,
+ * the title, the admitted graphic on the overlay track, and the ordinary audio. Every clip value is
+ * the delivery reference's own (`deliveryReference.ts`).
+ */
+function deliveryProject(): ResolvedTimelineConfig {
+  return {
+    output: { resolution: TH1_DELIVERY_RESOLUTION, fps: TH1_DELIVERY_CANVAS.fps, file: 'film.mp4' },
+    theme: TH1_THEME,
+    theme_overrides: {
+      visual: {
+        canvas: {
+          width: TH1_DELIVERY_CANVAS.width,
+          height: TH1_DELIVERY_CANVAS.height,
+          fps: TH1_DELIVERY_CANVAS.fps,
+        },
+      },
+    },
+    tracks: [
+      { id: TH1_DELIVERY_CLIPS.world.track, kind: 'visual', label: 'Worlds' },
+      { id: TH1_DELIVERY_CLIPS.title.track, kind: 'visual', label: 'Titles' },
+      { id: TH1_GRAPHIC_PLACEMENT.track, kind: 'visual', label: 'Overlay' },
+      { id: TH1_DELIVERY_CLIPS.audio.track, kind: 'audio', label: 'Audio' },
+    ],
+    clips: [
+      makeClip(TH1_DELIVERY_CLIPS.world.id, {
+        track: TH1_DELIVERY_CLIPS.world.track,
+        clipType: TH1_DELIVERY_CLIPS.world.clipType,
+        at: TH1_DELIVERY_CLIPS.world.at,
+        from: TH1_DELIVERY_CLIPS.world.from,
+        to: TH1_DELIVERY_CLIPS.world.to,
+        speed: TH1_DELIVERY_CLIPS.world.speed,
+        app: {
+          liveScene: {
+            revision: TH1_WORLD_PACKAGE.revision,
+            source: { objectId: TH1_WORLD_PACKAGE.sourceObjectId, revision: TH1_WORLD_PACKAGE.revision },
+            packageBody: TH1_WORLD_PACKAGE.packageBody,
+          },
+        },
+      }),
+      makeClip(TH1_DELIVERY_CLIPS.title.id, {
+        track: TH1_DELIVERY_CLIPS.title.track,
+        clipType: TH1_DELIVERY_CLIPS.title.clipType,
+        at: TH1_DELIVERY_CLIPS.title.at,
+        hold: TH1_DELIVERY_CLIPS.title.hold,
+        text: { content: 'Lantern Valley' },
+      }),
+      makeClip(TH1_GRAPHIC_ELEMENT_REF.id, {
+        track: TH1_GRAPHIC_PLACEMENT.track,
+        clipType: TH1_GRAPHIC_ELEMENT_REF.id,
+        at: TH1_GRAPHIC_PLACEMENT.at,
+        hold: TH1_GRAPHIC_PLACEMENT.hold,
+        elementRef: { ...TH1_GRAPHIC_ELEMENT_REF },
+        params: { color: TH1_PYTHON_OVERLAY_INPUTS.params.color },
+      }),
+      makeClip(TH1_DELIVERY_CLIPS.audio.id, {
+        track: TH1_DELIVERY_CLIPS.audio.track,
+        clipType: TH1_DELIVERY_CLIPS.audio.clipType,
+        at: TH1_DELIVERY_CLIPS.audio.at,
+        from: TH1_DELIVERY_CLIPS.audio.from,
+        to: TH1_DELIVERY_CLIPS.audio.to,
+        speed: TH1_DELIVERY_CLIPS.audio.speed,
+        asset: TH1_DELIVERY_CLIPS.audio.asset,
+        volume: TH1_DELIVERY_CLIPS.audio.volume,
+      }),
+    ],
+    registry: {
+      [TH1_DELIVERY_CLIPS.audio.asset]: { src: '/media/pulse.wav', media_id: TH1_AUDIO_OBJECT.mediaId, media_type: 'audio/wav' },
+    },
+    app: {
+      canonicalComposition: { projectId: 'project', parentDocumentId: 'timeline', headRevisionId: 'revision-1' },
+    },
+  };
+}
+
+/** The App's own request for the saved revision: what the Render button renders. */
+function deliveryRequest(config: ResolvedTimelineConfig, timelineId = 'timeline-1'): TimelineRenderRequest {
+  return {
+    timelineId,
+    assetRegistry: { assets: { [TH1_AUDIO_OBJECT.objectId]: { src: '/media/pulse.wav', type: 'audio/wav' } } },
+    resolvedConfig: config,
+    renderMetadata: null,
+    renderRuntime: { projectId: 'project', destination: 'download' },
+  };
+}
+
+/** Press Render: the App's own route decision for the saved revision, then the pipeline that admits it. */
+async function runRenderJourney(
+  request: TimelineRenderRequest,
+  middlewares: readonly RenderPipelineMiddleware[] = [],
+) {
+  return executeRenderPipeline({
+    decision: decideRenderRoute(request.resolvedConfig),
+    request,
+    startBrowserRender: async (): Promise<BrowserRenderResult> => ({ status: 'done', message: 'the browser renderer ran the film' }),
+    middlewares,
+  });
+}
+
+/** The film's own resolved shape: the output it renders and the clips it renders, as the App composes them. */
+type DeliveredFilm = {
+  readonly output: { readonly resolution: string; readonly fps: number };
+  readonly clips: readonly (Record<string, unknown> & { readonly id: string; readonly clipType?: string })[];
+};
+
+/** The film itself: the composition the App builds for the saved revision the Runtime is asked to snapshot. */
+function deliveredFilm(request: TimelineRenderRequest): DeliveredFilm {
+  const { payload, error } = buildRenderTimelinePayload({ request });
+  expect(error).toBeUndefined();
+  // `payload.timeline` is the Runtime-facing projection the App just built; reading it as the film's own shape.
+  return payload!.timeline as DeliveredFilm;
+}
+
+describe('delivery export — TH-1\'s saved world and title through the App Render journey (TH-2b)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('cold-exports the saved revision through Render and traces the task the App admits', async () => {
+    const request = deliveryRequest(deliveryProject());
+    const ledger = renderRuntimeLedger();
+    vi.stubGlobal('fetch', ledger.fetcher);
+    const events: RenderPipelineEvent[] = [];
+
+    // The App's own Render decision for this project: the film goes to the managed Runtime worker.
+    const decision = decideRenderRoute(request.resolvedConfig);
+    expect(decision.route).toBe('worker-astrid-runtime');
+    expect(decision.hasThemedClip).toBe(true);
+
+    const result = await runRenderJourney(request, [event => { events.push(event); }]);
+
+    // Delivery ran, as a Runtime task, and never borrowed the browser renderer the preview uses.
+    expect(result.status).toBe('queued');
+    expect(result.providerId).toBe('worker-astrid-runtime');
+    expect(result.taskId).toBe('task-1');
+    expect(events.map(event => event.type)).toEqual(['beforeRender', 'assetMaterialized', 'afterRender']);
+    expect(events.at(-1)).toMatchObject({ providerId: 'worker-astrid-runtime' });
+
+    // The adapter frames, in order, and the identity the App registered this export under: the saved
+    // timeline, the download destination and the film's name — never a preview request key.
+    expect(ledger.frames.map(frame => frame.url)).toEqual(['/v1/capabilities', '/v1/tasks']);
+    expect(ledger.frames[1].key)
+      .toBe(`astrid.render:v1:${request.timelineId}:download:timeline-${request.timelineId}.mp4`);
+
+    // What the App admitted: one film task for the saved revision, with Runtime owning the manifest
+    // rather than the browser sending timeline bytes, registry bytes or its own input set.
+    const admission = ledger.frames[1].body;
+    expect(admission).toMatchObject({
+      project: 'project',
+      capability_id: 'rendering.render',
+      schema_version: '1',
+      input_object_ids: [],
+      spec: {
+        family: 'rendering.render',
+        output_policy: { format: 'mp4', destination: 'download', filename: `timeline-${request.timelineId}.mp4` },
+      },
+    });
+    expect(admission.spec).toMatchObject({
+      params: {
+        timeline_ref: request.timelineId,
+        output_name: `timeline-${request.timelineId}.mp4`,
+        canonical_project_id: 'project',
+        canonical_head_revision_id: 'revision-1',
+      },
+    });
+  });
+
+  it('composes the film from the admitted world, the title and the admitted graphic at the delivery canvas', () => {
+    const film = deliveredFilm(deliveryRequest(deliveryProject()));
+
+    // The world is the App-admitted clip type carrying TH-1's saved package, trimmed to 63–65 at
+    // speed 2 as the reference pins — never plain media, and never the preview window's 6.0–7.0.
+    const world = film.clips.find(clip => clip.id === TH1_DELIVERY_CLIPS.world.id)!;
+    expect(world).toMatchObject({
+      clipType: TH1_DELIVERY_CLIPS.world.clipType,
+      track: 'worlds',
+      at: 0,
+      from: 63,
+      to: 65,
+      speed: 2,
+      app: {
+        liveScene: {
+          revision: TH1_WORLD_PACKAGE.revision,
+          source: { objectId: 'package-object', revision: TH1_WORLD_PACKAGE.revision },
+          packageBody: TH1_WORLD_PACKAGE.packageBody,
+        },
+      },
+    });
+    expect(world.from).not.toBe(TH1_FRAME_TIMES.source_window_start_seconds);
+
+    // The title is held one second, not the 30 seconds the camera window's frame count would make.
+    const title = film.clips.find(clip => clip.id === TH1_DELIVERY_CLIPS.title.id)!;
+    expect(title).toMatchObject({ clipType: 'text', at: 0, hold: 1 });
+
+    // The graphic is the App-admitted pack element, inside the localized shot — not a catalog
+    // clipType the App does not have, and not six seconds past the window it is composed into.
+    const graphic = film.clips.find(clip => clip.id === TH1_GRAPHIC_ELEMENT_REF.id)!;
+    expect(graphic).toMatchObject({
+      clipType: TH1_GRAPHIC_ELEMENT_REF.id,
+      elementRef: TH1_GRAPHIC_ELEMENT_REF,
+      at: 0,
+      hold: 1,
+    });
+    expect(film.clips.map(clip => clip.clipType)).not.toContain('am-callout');
+
+    // The localized shot is one second at the authored 30 fps, and the graphic sits inside it.
+    const localizedShotSeconds = (TH1_CAMERA.end_frame - TH1_CAMERA.start_frame) / TH1_CAMERA.fps;
+    expect(localizedShotSeconds).toBe(TH1_FRAME_TIMES.duration_seconds);
+    expect(TH1_GRAPHIC_PLACEMENT.at).toBe(0);
+    expect(TH1_GRAPHIC_PLACEMENT.at + TH1_GRAPHIC_PLACEMENT.hold).toBeLessThanOrEqual(localizedShotSeconds);
+
+    // The film is the delivery canvas, and the preview proxy is half of it on each axis, so a preview
+    // frame can never be the delivered frame.
+    expect(film.output.resolution).toBe(TH1_DELIVERY_RESOLUTION);
+    expect(TH1_PREVIEW_CANVAS).toEqual({
+      width: TH1_DELIVERY_CANVAS.width / 2,
+      height: TH1_DELIVERY_CANVAS.height / 2,
+    });
+
+    // The world package is TH-1's own: its revision recomputes from the pinned package body.
+    expect(`sha256:${createHash('sha256').update(TH1_WORLD_PACKAGE.packageBody).digest('hex')}`)
+      .toBe(TH1_WORLD_PACKAGE.revision);
+  });
+
+  it('delivers the same film with or without a warm preview, and answers the repeat export from the first task', async () => {
+    // Cold: the saved revision exported with no preview warmed anywhere.
+    const coldLedger = renderRuntimeLedger();
+    vi.stubGlobal('fetch', coldLedger.fetcher);
+    const cold = await runRenderJourney(deliveryRequest(deliveryProject()));
+
+    // Warm only the preview: one copy job through the App's own preview client, carrying only the
+    // saved selector, at the preview quality, on the copy route — never a film task.
+    const preview = previewRuntime();
+    const selection = clipCopySelection(deliveryProject(), 'project', TH1_GRAPHIC_ELEMENT_REF.id);
+    // The preview is registered as the preview: the proxy quality, for the one saved graphic clip.
+    expect(selection).toEqual({
+      project: 'project', revision: 'revision-1', clip: TH1_GRAPHIC_ELEMENT_REF.id, quality: 'preview',
+    });
+    const warmed = await preview.client.render(selection!, 'warm-the-preview', new AbortController().signal);
+    expect(preview.frames.map(frame => frame.url)).toEqual(['/api/runtime/v1/clip-renders']);
+    expect(warmed.copy?.outputs.clip_copy.object_id).toBe('copy.webm');
+    expect(clipCopyView(warmed).status).toBe('current');
+
+    // Then export the same saved revision through Render: cold, with the preview nowhere in it.
+    const warmLedger = renderRuntimeLedger();
+    vi.stubGlobal('fetch', warmLedger.fetcher);
+    const warmRequest = deliveryRequest(deliveryProject());
+    const first = await runRenderJourney(warmRequest);
+
+    // Warming the preview moved nothing: the App admitted the same film as the no-preview export, and
+    // the copy the preview holds is not an input of the film in any spelling.
+    expect(cold.status).toBe('queued');
+    expect(first.status).toBe('queued');
+    expect(warmLedger.frames[1].body).toEqual(coldLedger.frames[1].body);
+    expect(JSON.stringify(warmLedger.frames[1].body)).not.toContain(warmed.copy!.outputs.clip_copy.object_id);
+
+    // A second export of the unchanged revision is a repeat hit: one registered task, one key, and the
+    // task the Runtime already holds — not a second film.
+    const repeat = await runRenderJourney(warmRequest);
+    expect(repeat.taskId).toBe(first.taskId);
+    expect(warmLedger.tasks.size).toBe(1);
+    const admissions = warmLedger.frames.filter(frame => frame.url === '/v1/tasks');
+    expect(admissions).toHaveLength(2);
+    expect(new Set(admissions.map(frame => frame.key))).toEqual(new Set([admissions[0].key]));
+  });
+
+  it('refuses a failed delivery, reports it as a refusal and never scales the warmed preview into the film', async () => {
+    // The App is holding a settled preview copy of the graphic before the film is attempted.
+    const preview = previewRuntime();
+    const selection = clipCopySelection(deliveryProject(), 'project', TH1_GRAPHIC_ELEMENT_REF.id)!;
+    const warmed = await preview.client.render(selection, 'warm-the-preview', new AbortController().signal);
+
+    const request = deliveryRequest(deliveryProject());
+    const ledger = renderRuntimeLedger({ refuse: 'The Runtime refused this film: the world pack is not installed.' });
+    vi.stubGlobal('fetch', ledger.fetcher);
+    const events: RenderPipelineEvent[] = [];
+    const startBrowserRender = vi.fn(async (): Promise<BrowserRenderResult> => ({ status: 'done', message: 'the browser renderer ran the film' }));
+
+    const result = await executeRenderPipeline({
+      decision: decideRenderRoute(request.resolvedConfig),
+      request,
+      startBrowserRender,
+      middlewares: [event => { events.push(event); }],
+    });
+
+    // A refused film is reported as a refusal: no silent success, and no browser render standing in.
+    expect(result.status).toBe('error');
+    expect(result.providerId).toBe('worker-astrid-runtime');
+    expect(result.message).toContain('the world pack is not installed');
+    expect(events.map(event => event.type)).toEqual(['beforeRender', 'assetMaterialized', 'renderFailed']);
+    expect(startBrowserRender).not.toHaveBeenCalled();
+    // The Runtime registered no film task for the refused export.
+    expect(ledger.tasks.size).toBe(0);
+
+    // The preview survived the refusal: the App still reads the copy it warmed, at its own object.
+    const recheck = await preview.client.lookup(selection, 'after-the-refusal', new AbortController().signal);
+    expect(recheck.copy?.outputs.clip_copy.object_id).toBe(warmed.copy?.outputs.clip_copy.object_id);
+    expect(clipCopyView(recheck).status).toBe('current');
+    expect(clipCopyFailure(recheck)).toBeNull();
+
+    // And the refused film was never the preview scaled up: it is composed at the delivery canvas from
+    // the admitted clips, and the preview's object is not one of its inputs.
+    const film = deliveredFilm(request);
+    expect(film.output.resolution).toBe(TH1_DELIVERY_RESOLUTION);
+    expect(film.clips.map(clip => clip.id)).toContain(TH1_DELIVERY_CLIPS.world.id);
+    expect(JSON.stringify(film)).not.toContain(warmed.copy!.outputs.clip_copy.object_id);
+    expect(JSON.stringify(ledger.frames[1].body)).not.toContain(warmed.copy!.outputs.clip_copy.object_id);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Installed demo record (TH-5)
+// ---------------------------------------------------------------------------
+
+describe('TH-5 installed demo record — pack-only addition and delivery export', () => {
+  const repoRoot = resolve(import.meta.dirname, '..', '..', '..', '..');
+  const readRepoJson = (relative: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(resolve(repoRoot, relative), 'utf8')) as Record<string, unknown>;
+
+  it('pins one candidate whose identity is the installation\'s joined binaries, not a branch or the pin', () => {
+    const manifest = readRepoJson(TH5_CANDIDATE.installed.manifest.path) as {
+      release: number;
+      app: { sha: string };
+      agent: { sha: string };
+      runtime: { sha: string; schema_digest: string };
+      source: { sha: string };
+    };
+    const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance) as {
+      astrid_commit: string;
+      astrid_tree: string;
+    };
+
+    expect(TH5_CANDIDATE.repository).toBe('banodoco/astrid-app');
+    // The installed identity is the installation's own build IDs, read from the manifest — and no
+    // branch name appears anywhere in the candidate it names.
+    expect(JSON.stringify(TH5_CANDIDATE)).not.toContain('release/');
+    expect(TH5_CANDIDATE.installed.manifest.release).toBe(manifest.release);
+    expect(TH5_CANDIDATE.installed.manifest.app).toBe(manifest.app.sha);
+    expect(TH5_CANDIDATE.installed.manifest.agent).toBe(manifest.agent.sha);
+    expect(TH5_CANDIDATE.installed.manifest.runtime).toBe(manifest.runtime.sha);
+    expect(TH5_CANDIDATE.installed.manifest.runtimeSchema).toBe(manifest.runtime.schema_digest);
+    expect(TH5_CANDIDATE.installed.manifest.source).toBe(manifest.source.sha);
+    // The staged pack tree is measured here, at the rule every pin on this host uses.
+    expect(TH5_CANDIDATE.installed.stagedPackTree.rule).toBe('pack-tree-v1');
+    expect(TH5_CANDIDATE.installed.stagedPackTree.files).toBeGreaterThan(0);
+    expect(TH5_CANDIDATE.installed.stagedPackTree.digest).toMatch(/^[0-9a-f]{64}$/);
+
+    // The vendored pin is the staging claim, stated beside the installed one and never as it.
+    expect(TH5_CANDIDATE.staged.provenance).toBe(TH5_PACK_ONLY_ADDITION.provenance);
+    expect(TH5_CANDIDATE.staged.commit).toBe(provenance.astrid_commit);
+    expect(TH5_CANDIDATE.staged.tree).toBe(provenance.astrid_tree);
+    expect(TH5_CANDIDATE.staged.measured.matchesStagedBytes).toBe(true);
+    expect(TH5_CANDIDATE.staged.measured.pinnedFiles).toBeGreaterThan(0);
+
+    // The receipt names the focused proof, and each selector is a file this repo holds.
+    expect(TH5_RECEIPT.proof).toEqual([
+      'src/tools/video-editor/runtime/exportGuard.test.ts',
+      'src/tools/video-editor/components/PreviewPanel/previewRevision.test.ts',
+    ]);
+    expect(TH5_RECEIPT.proof.every(file => existsSync(resolve(repoRoot, file)))).toBe(true);
+    // The receipt carries the identity and the artifacts this record measured, not restated strings.
+    expect(TH5_RECEIPT.installed).toBe(TH5_CANDIDATE.installed);
+    expect(TH5_RECEIPT.artifacts).toBe(TH5_DEMO.artifacts);
+    expect(TH5_RECEIPT.fixtures.every(file => existsSync(resolve(repoRoot, file)))).toBe(true);
+  });
+
+  it('verifies the demo\'s artifacts against their own bytes and records why the rest are unverified', () => {
+    const artifacts = Object.values(TH5_DEMO.artifacts);
+    expect(artifacts).toHaveLength(3);
+    for (const artifact of artifacts) {
+      // Existence is re-derived here, so a vanished path can never stay claimed as present.
+      expect(artifact.exists).toBe(artifact.path !== null && existsSync(resolve(repoRoot, artifact.path)));
+      expect(artifact.observation.length).toBeGreaterThan(0);
+      if (artifact.status === 'verified') {
+        expect(artifact.gap).toBeNull();
+        expect(artifact.digest).not.toBeNull();
+        // The bytes are read here and they carry what the file that records them says they carry.
+        expect(artifact.digest).toBe(createHash('sha256')
+          .update(readFileSync(resolve(repoRoot, artifact.path!)))
+          .digest('hex'));
+        expect(artifact.digest).toBe(artifact.recorded!.digest);
+      } else {
+        // An unverified artifact says what is missing and why; it is never a bare constant.
+        expect(artifact.gap).not.toBeNull();
+        expect(artifact.digest).toBeNull();
+      }
+    }
+
+    // The verified one is the example project, and its path and digest are the release manifest's own
+    // values rather than authored here.
+    const project = TH5_DEMO.artifacts.project;
+    expect(project.status).toBe('verified');
+    const release = readRepoJson(project.recorded!.path) as {
+      assets: { world: { filename: string; sha256: string } };
+    };
+    expect(release.assets.world.sha256).toBe(project.recorded!.digest);
+    expect(project.path).toBe(`public/astrid/onboarding/lantern-valley-14s-v1/${release.assets.world.filename}`);
+
+    // The demo's recording was never captured and the pack guide is not staged on this candidate:
+    // both say so with what would close them, instead of pointing at a plausible-looking file.
+    expect(TH5_DEMO.artifacts.recording).toMatchObject({ path: null, exists: false, status: 'unverified' });
+    expect(TH5_DEMO.artifacts.guide).toMatchObject({ status: 'unverified' });
+    expect(TH5_DEMO.artifacts.guide.gap).toContain('astrid/packs/threejs_worlds/docs/references/worlds-authoring.md');
+  });
+
+  it('marks every creator step, and keeps the joined halves apart from the missing runtime half', () => {
+    expect(TH5_DEMO.steps.length).toBeGreaterThan(0);
+    expect(TH5_DEMO.steps.every(step => step.observation.length > 0)).toBe(true);
+    // No step claims a run this record did not make: no installed app ran for it.
+    expect(TH5_DEMO.steps.every(step => step.status === 'unverified')).toBe(true);
+
+    // The halves that landed are halves of their own branches, and the runtime half is the one the
+    // installation does not carry — a half is never presented as the joined proof.
+    expect(TH5_JOINED_SUPPORT.app.state).toBe('half');
+    expect(TH5_JOINED_SUPPORT.agent.state).toBe('half');
+    expect(TH5_JOINED_SUPPORT.runtime.state).toBe('missing');
+    expect(TH5_JOINED_SUPPORT.runtime.installed).toBe(TH5_CANDIDATE.installed.manifest.runtime);
+    expect(TH5_JOINED_SUPPORT.runtime.installed).not.toBe(TH5_JOINED_SUPPORT.runtime.commit);
+    expect(TH5_JOINED_SUPPORT.joined).toMatchObject({ status: 'unverified', missingHalf: 'runtime' });
+    expect(TH5_AUTO).toMatchObject({ status: 'unverified', missing: 'runtime' });
+  });
+
+  it('records the pack-only addition: declared vendor files, generated catalog, no handwritten host edit', () => {
+    const declared = readRepoJson(TH5_PACK_ONLY_ADDITION.declaredFiles) as {
+      directories: { path: string }[];
+    };
+    expect(declared.directories.map(entry => entry.path)).toContain(TH5_CANDIDATE.pack.packRoot);
+
+    // Every vendored pack file sits under the declared pack root, so the addition is the pack alone.
+    const provenance = readRepoJson(TH5_PACK_ONLY_ADDITION.provenance) as { files: Record<string, string> };
+    const packFiles = Object.keys(provenance.files).filter(file => file.startsWith('astrid/packs/threejs_worlds/'));
+    expect(packFiles.length).toBeGreaterThan(0);
+    expect(packFiles.every(file => file.startsWith(`${TH5_CANDIDATE.pack.packRoot}/`))).toBe(true);
+
+    // The host reads the pack through the generated catalog entry, never through a handwritten edit.
+    const catalog = readFileSync(resolve(repoRoot, TH5_PACK_ONLY_ADDITION.catalog), 'utf8');
+    expect(catalog).toContain('DO NOT EDIT — generated');
+    expect(catalog).toContain(`packId: '${TH5_CANDIDATE.pack.packId}'`);
+    expect(catalog).toContain(`entryPath: '${TH5_CANDIDATE.pack.catalogEntryPath}'`);
+    expect(TH5_PACK_ONLY_ADDITION.handwrittenHostEdits).toEqual([]);
+  });
+
+  it('exports the pinned candidate\'s film through Render with the App-admitted world and graphic', async () => {
+    const request = deliveryRequest(deliveryProject(), 'lantern-valley');
+    const ledger = renderRuntimeLedger();
+    vi.stubGlobal('fetch', ledger.fetcher);
+    const events: RenderPipelineEvent[] = [];
+    try {
+      const result = await runRenderJourney(request, [event => { events.push(event); }]);
+      expect(result.status).toBe('queued');
+      expect(events.map(event => event.type)).toEqual(['beforeRender', 'assetMaterialized', 'afterRender']);
+      expect(ledger.frames.map(frame => frame.url)).toEqual(['/v1/capabilities', '/v1/tasks']);
+      expect(TH5_EXPORT.ridesPreview).toBe(false);
+
+      // The film the pinned candidate delivers is the delivery size the record pins.
+      const film = deliveredFilm(request);
+      expect(film.output.resolution).toBe(TH5_EXPORT.resolution);
+      expect(film.output.fps).toBe(TH5_MANUAL_PREVIEW.delivery.fps);
+
+      // The world is the clip type the App's own generated catalog admits for the vendored pack, and
+      // the graphic is the project element its pack installs: neither an `am-callout` catalog clip
+      // nor an invented world effect ref.
+      const worldClipType = ASTRID_EDITOR_EXTENSION_CATALOG
+        .find(entry => entry.entryPath === TH5_CANDIDATE.pack.catalogEntryPath)
+        ?.extension.manifest.contributions
+        ?.flatMap(contribution => (
+          contribution.kind === 'clipType' && typeof contribution.clipTypeId === 'string' ? [contribution.clipTypeId] : []
+        ))
+        .at(0);
+      expect(worldClipType).toBe(TH1_DELIVERY_CLIPS.world.clipType);
+      expect(film.clips.find(clip => clip.id === TH1_DELIVERY_CLIPS.world.id)).toMatchObject({ clipType: worldClipType });
+      expect(film.clips.map(clip => clip.clipType)).not.toContain('am-callout');
+      // The film's one element ref is the admitted graphic, so no other pack ref was invented into it.
+      expect(film.clips.flatMap(clip => (clip.elementRef === undefined ? [] : [clip.elementRef])))
+        .toEqual([TH1_GRAPHIC_ELEMENT_REF]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

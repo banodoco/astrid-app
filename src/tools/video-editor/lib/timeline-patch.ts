@@ -1,4 +1,5 @@
 import {newTrackPlacementMarkers} from '@/tools/video-editor/lib/placement-markers.ts';
+import {refuseNewLiveSceneContent} from '@/tools/video-editor/lib/liveSceneRef.ts';
 /**
  * TimelinePatch pure validation, compilation, and preview.
  *
@@ -163,6 +164,18 @@ function validateClipUpdate(
     diags.push(diag('error', 'timeline-patch/invalid-payload', 'clip.update: fit must be contain or cover', {
       operationIndex: idx, op: op.op, target: op.target, detail: {key: 'fit', actual: p.fit},
     }));
+  }
+  const incomingApp = p?.app;
+  const incomingLiveScene = typeof incomingApp === 'object' && incomingApp !== null && !Array.isArray(incomingApp)
+    ? (incomingApp as Record<string, unknown>).liveScene
+    : undefined;
+  if (incomingLiveScene !== undefined && incomingLiveScene !== null) {
+    const refusal = refuseNewLiveSceneContent(incomingLiveScene);
+    if (refusal) {
+      diags.push(diag('error', 'timeline-patch/live-scene-refused', `clip.update: ${refusal}`, {
+        operationIndex: idx, op: op.op, target: op.target, detail: {key: 'app.liveScene'},
+      }));
+    }
   }
   // Validate mode if present
   if (p && p.mode !== undefined) {

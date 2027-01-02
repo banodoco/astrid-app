@@ -7,6 +7,12 @@ const MAX_SCROLL_SPEED = 12;
  * Auto-scroll a container when the pointer is near its edges.
  * Call on every pointermove/dragover. Returns a cleanup function
  * that stops the scroll animation.
+ *
+ * `onTick` is a sample of the position the scroll revealed, so it runs once per
+ * frame the container really moved — a pointer parked in an edge zone of a
+ * container already at that edge has nothing new to hand over, and this loop is
+ * what every caller's own re-resolution (a drag's preview, a marquee's
+ * selection) is driven from, so a frame with no movement must not publish one.
  */
 export function createAutoScroller(
   container: HTMLElement,
@@ -24,8 +30,20 @@ export function createAutoScroller(
       return;
     }
 
+    const previousLeft = container.scrollLeft;
+    const previousTop = container.scrollTop;
     container.scrollLeft += dx;
     container.scrollTop += dy;
+
+    if (container.scrollLeft === previousLeft && container.scrollTop === previousTop) {
+      // Already at that edge: nothing moved under the pointer, so stop rather
+      // than spin a frame loop that republishes a position the caller already
+      // has. The next pointer move restarts the loop if the pointer is still in
+      // an edge zone.
+      frameId = null;
+      return;
+    }
+
     onTick?.(lastClientX, lastClientY);
     RafLoopDetector.track('autoScroll');
     frameId = requestAnimationFrame(tick);

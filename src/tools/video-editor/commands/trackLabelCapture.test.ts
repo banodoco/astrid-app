@@ -219,7 +219,7 @@ describe('portable parent track label capture', () => {
     expect(() => finishTrackLabel(basis, set('A'))).toThrow();
   });
 
-  it.each([undefined, NaN, Infinity, new Date(), new Map(), () => 'x'])('refuses non-JSON authored input %s', (value) => {
+  it.each([undefined, NaN, Infinity, new Date('2026-01-01T00:00:00.000Z'), new Map(), () => 'x'])('refuses non-JSON authored input %s', (value) => {
     const input = copy(original);
     Object.assign(input.parent, { invalid: value });
     expect(() => captureTrackLabel(input, ref)).toThrow('finite JSON');

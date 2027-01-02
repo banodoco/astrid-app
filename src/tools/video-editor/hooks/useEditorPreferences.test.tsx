@@ -213,4 +213,26 @@ describe('useEditorPreferences right panel state', () => {
     expect(result.current.preferences.showDataLanesByKind?.['astrid.transcript']).toBe(false);
   });
 
+  it('hands the store one preferences object per stored record, not one per render', () => {
+    // The record is read on every render of the editor's state hook and written
+    // into the timeline store's `data` slice, so a rebuilt object replaces the
+    // slice — and with it every editor consumer — on renders that changed
+    // nothing (Plan 86 TF-4.2: the drag's global-store fan-out).
+    const { result, rerender } = renderHook(
+      ({ width }) => useEditorPreferences('stable-identity', width),
+      { initialProps: { width: 1280 } },
+    );
+    const first = result.current.preferences;
+    rerender({ width: 1280 });
+    expect(result.current.preferences).toBe(first);
+
+    act(() => result.current.setScaleWidth(240));
+    expect(result.current.preferences.scaleWidth).toBe(240);
+    expect(result.current.preferences).not.toBe(first);
+
+    const zoomed = result.current.preferences;
+    rerender({ width: 1280 });
+    expect(result.current.preferences).toBe(zoomed);
+  });
+
 });

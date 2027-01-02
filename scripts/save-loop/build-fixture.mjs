@@ -480,7 +480,18 @@ export function sampleFixtureWitness(witness, frame) {
     expected_empty_visual: active_media.every(row => row.kind === 'audio') && active_non_media.length === 0};
 }
 
-/** Self-contained browser function: read actual source pixels, never ready attributes. */
+/**
+ * Self-contained browser function: read actual source pixels, never ready attributes.
+ *
+ * Remotion keeps a Sequence mounted ahead of (`premountFor`) and behind (`postmountFor`) its own
+ * range so its media are ready. Those mounts are frozen on the sequence's first/last frame and
+ * Remotion hides the wrapper itself (`display: none`, or `opacity: 0` with
+ * `hideWhilePremounted="opacity"`, plus `pointer-events: none`), so they hold a picture that is
+ * not the preview's. Classify by that authored role: read only nodes with no hidden ancestor up to
+ * the composition, and report the readiness mounts instead of counting them as preview media.
+ * Visible media are still read in full, so an extra visible media node still fails the count and an
+ * authored object with no picture still fails as missing.
+ */
 export function readFixturePreview() {
   const compositions = document.querySelectorAll('[data-testid="video-editor-preview-surface"] .__remotion-player');
   if (compositions.length !== 1) throw new Error('fixture witness: missing unique Player composition');
@@ -489,7 +500,17 @@ export function readFixturePreview() {
   const query = new URL(location.href).searchParams;
   const player = window.__frameParityPlayer;
   if (!player || player.isPlaying()) throw new Error('fixture witness: Player is not paused');
-  const media = Array.from(composition.querySelectorAll('canvas,video,img')).map(node => {
+  const mountedOutsidePicture = node => {
+    for (let element = node; element && element !== composition; element = element.parentElement) {
+      if (element.hidden) return true;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true;
+      if (style.opacity !== '' && Number(style.opacity) === 0) return true;
+    }
+    return false;
+  };
+  const mounted = Array.from(composition.querySelectorAll('canvas,video,img'));
+  const media = mounted.filter(node => !mountedOutsidePicture(node)).map(node => {
     const kind = node.tagName.toLowerCase();
     if (kind === 'video' && (node.readyState < 2 || node.seeking)) throw new Error('fixture witness: native video not decoded');
     if (kind === 'img' && (!node.complete || !node.naturalWidth)) throw new Error('fixture witness: image not decoded');
@@ -505,7 +526,8 @@ export function readFixturePreview() {
     return {kind, width, height, marker_rgba: Array.from(context.getImageData(0, 0, 50, 1).data)};
   });
   return {revision_id: revision, project_id: query.get('project'), timeline_id: query.get('timeline'),
-    frame: player.getCurrentFrame(), unavailable: !!document.querySelector('[data-preview-target],[data-testid="preview-media-error"],[data-testid="preview-loading-placeholder"]'), media};
+    frame: player.getCurrentFrame(), unavailable: !!document.querySelector('[data-preview-target],[data-testid="preview-media-error"],[data-testid="preview-loading-placeholder"]'),
+    non_picture_mounts: mounted.length - media.length, media};
 }
 
 export function assertFixturePreview(sample, observed) {
@@ -532,6 +554,7 @@ export function assertFixturePreview(sample, observed) {
   }
   return {status: 'pass', revision_id: observed.revision_id, frame: sample.frame,
     verified_visual_media: expected.length, expected_empty_visual: sample.expected_empty_visual, active_non_media,
+    non_picture_mounts: observed.non_picture_mounts ?? 0,
     non_media_visual_parity: 'unproven: inventory is not visual/effect fidelity proof',
     audio_level_parity: 'unproven: no independent authored-level oracle'};
 }

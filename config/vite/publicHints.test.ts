@@ -35,14 +35,14 @@ function preload(pathname: string, fonts: string[] = []) {
 }
 
 describe('public preload hints', () => {
-  it('only warms the public text faces used above the fold, matching the CORS font request', () => {
+  it('warms the Home text faces with matching CORS and leaves Vision bandwidth to its shell', () => {
     const primary = 'Inter-Regular-Public-a1.woff2';
     const home = ['Inter-Medium-Public-b2.woff2', 'Inter-Bold-Public-c3.woff2'];
     const fonts = [primary, ...home, 'Inter-Regular-d4.woff2', 'Other.woff2'];
     const getFonts = (path: string) => preload(path, fonts).filter(link => link.as === 'font');
     const hint = (name: string) => ({ href: '/assets/' + name, rel: 'preload', as: 'font', crossOrigin: '' });
     expect(getFonts('/')).toEqual([]);
-    expect(getFonts('/vision')).toEqual([hint(primary)]);
+    expect(getFonts('/vision')).toEqual([]);
     expect(getFonts('/home')).toEqual([primary, ...home].map(hint));
   });
   it.each(['/', '/vision.html', '/tools/video-editor', '/home/'])('leaves %s to the classifier', path => {

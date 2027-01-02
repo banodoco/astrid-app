@@ -15,7 +15,6 @@ function preload(path: string) {
 
 beforeEach(() => {
   compact = true;
-  vi.stubGlobal('fetch', undefined);
   hint.content = editor + ' /assets/panels-abcd1234.css';
   document.head.append(hint);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);

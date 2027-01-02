@@ -24,10 +24,11 @@ export function publicHints(bundle: OutputBundle) {
     }
     // These small, same-origin subsets are otherwise discovered on the
     // first layout. Avoid a second pass over an already mounted editor.
-    // Vision uses only the regular face until its dynamic feed arrives.
-    for (const file of Object.keys(bundle)) {
-      if (!/^assets\/Inter-(Regular|Medium|Bold)-Public-[\w-]+\.woff2$/.test(file)) continue;
-      if (room === 'PublicAstridShell' || file.includes('-Regular-')) files.add(file);
+    // On Vision, leave the connection to the shell and the compact globe.
+    if (room === 'PublicAstridShell') {
+      for (const file of Object.keys(bundle)) {
+        if (/^assets\/Inter-(Regular|Medium|Bold)-Public-[\w-]+\.woff2$/.test(file)) files.add(file);
+      }
     }
     return [...files];
   };

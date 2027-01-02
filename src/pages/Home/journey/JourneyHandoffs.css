@@ -1,3 +1,10 @@
+/* Only the paper's mask follows the ruler. No image, label or live
+   diffusion frame inside it needs to inherit the moving edge. */
+@property --j-cover {
+  syntax: '*';
+  inherits: false;
+}
+
 /* The film strip is live in every chapter. Everything around it has a
    physical edge to open from and return to. A CSS transition, including
    its first frame, can reverse without replaying the entrance. */
@@ -6,199 +13,297 @@
     --j-close: 480ms;
     --j-open: 680ms;
   }
-  .j-stack .j-work {
-    --dock: -20% 5%;
-    --fold: 0.62 0.72;
-    --hinge: left center;
-    --shut: inset(44% 100% 56% 0 round 14px);
-    --wait: 520ms;
+  /* Stagger only a new illustration. Once its panels have started,
+     a retained panel can reverse from its current position immediately. */
+  .j-stage .j-illustration {
+    animation: j-reverse-ready 0s 720ms forwards;
   }
-  .j-stack .j-agent {
-    --dock: 3% -72%;
-    --fold: 0.91 0.42;
-    --hinge: center;
-    --shut: inset(0 6% 100% round 8px);
+  /* Keep the gallery and score as soon as their leading edges enter.
+     A second turn can now reverse them without remounting either one. */
+  .j-stage .j-illustration:has(.j-edit, .j-tray) {
+    animation-delay: 305ms;
+  }
+  @keyframes j-reverse-ready {
+    to {
+      --j-reopen: ready;
+    }
+  }
+  .j-stage {
+    --j-out: cubic-bezier(0.42, 0, 0.48, 1);
+    --j-in: cubic-bezier(0.36, 0.02, 0.21, 1);
+  }
+  /* These routes also serve direct jumps past the adjacent chapter. */
+  .j-stack :is(.j-agent, .j-runtime) {
+    --park: 0 calc(52svh + 84px);
     --wait: 480ms;
-    --j-close: 380ms;
+    --j-close: 420ms;
   }
   .j-stack .j-runtime {
-    --dock: 5% -114%;
-    --fold: 0.85 0.35;
-    --hinge: center;
-    --shut: inset(0 6% 100% round 8px);
     --wait: 565ms;
-    --j-close: 460ms;
   }
-  .j-stack .j-label {
-    --dock: 18px 0;
-    --shut: inset(-8px 0 -8px 100%);
-    --wait: calc(530ms + var(--i) * 70ms);
-    --j-open: 360ms;
-    --j-close: 255ms;
+  /* The gallery and the film share a clock on the way home. The film
+     can move at once, but it must stay opaque until the gallery clears. */
+  .astrid-showcase {
+    --j-gallery-dock: 510ms;
   }
-  .j-stack :is(.j-wires, .j-analysis-route, .j-model-route) {
-    --shut: inset(50% 0 50% 0);
-    --wait: 720ms;
-    --j-open: 420ms;
-    --j-close: 160ms;
+  .astrid-public-site[data-journey='1'] .astrid-showcase:has(.j-tray) .astrid-timeline-surface {
+    --astrid-surface-focus: 320ms ease var(--j-gallery-dock);
+    --pull-focus: var(--astrid-surface-focus);
+    --pull-blur: var(--j-gallery-dock);
   }
-
-  /* Lift the contact sheet clear before the expanding timeline can
-     cross it. The same edge clears the first picture on the way back. */
+  /* Put the lower edge of the gallery's viewport just inside the film,
+     underneath the real ruler. Tall cards can now slide the full distance
+     without emerging below the shrinking track. Leave the sides and top
+     clear for the shadow. The separate Gallery → Edit flight stays free. */
+  .j-stage:not([data-splice]) .j-illustration:has(> .j-tray) {
+    --ruler: calc((var(--j-panel-top) + var(--j-gallery-height) + var(--j-panel-gap)) * 100%);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --ruler: calc(99% - var(--j-pocket-film) * 100%);
+    }
+    clip-path: inset(-50% -25% var(--j-cover, calc(100% - var(--ruler) - 6%)));
+  }
   .j-tray .j-lakes {
-    --dock: 0 -21%;
-    --fold: 0.94;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 620ms;
-    --j-close: 405ms;
-    --j-open: 540ms;
+    --park: 0 109%;
+    --depth: 0.9;
+    --wait: 320ms;
+    --j-open: 675ms;
+    --j-close: var(--j-gallery-dock);
+    --j-out: cubic-bezier(0.35, 0, 0.24, 1);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --park: 0 75%;
+      --depth: 0.4;
+    }
   }
-  .j-tray > .j-readouts {
-    --dock: 0 38%;
-    --fold: 0.92 0.8;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 650ms;
-    --j-close: 360ms;
+  /* Catch the monitor as it recedes. Start small enough to fit under
+     the strip, then open the whole gallery evenly above the ruler. */
+  [data-journey='2'][data-journey-from='1'] .j-tray .j-lakes {
+    --park: 0 124%;
+    --depth: 0.7;
+    --wait: 20ms;
+    --j-in: cubic-bezier(0.21, 0.08, 0.2, 1);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --park: 0 90%;
+    }
   }
-  .j-edit .j-rhythm {
-    --dock: 0 24%;
-    --fold: 0.82 0.8;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 390ms;
+  [data-audience='agent'][data-journey='2'][data-journey-from='1'] .j-tray .j-lakes {
+    --wait: 60ms;
+    --j-open: calc(var(--j-generation-slide) - var(--wait));
+    --j-in: cubic-bezier(0.31, 0.04, 0.22, 1);
   }
-  .j-edit .j-history {
-    --dock: 0 22%;
-    --fold: 0.94 0.8;
-    --shut: inset(100% 0 0 round 14px);
-    --wait: 500ms;
-  }
-  .j-edit :is(.j-caption, .j-project) {
-    --dock: 0 -14px;
-    --shut: inset(0 100% 0 0);
-    --wait: 645ms;
-    --j-close: 240ms;
+  /* The Beat-sync extension always travels in from the right. The
+     score, flags and project stay at their working size throughout. */
+  .j-edit :is(.j-rhythm, .j-project) {
+    --park: calc(50vw + 50% + 56px) 0;
+    --wait: 155ms;
+    --j-open: 1040ms;
+    --j-close: 575ms;
   }
 
+  /* Only cards that pass behind the film change depth. */
   .j-stage
-    .j-illustration
-    :is(
-      .j-label,
-      .j-agent,
-      .j-runtime,
-      .j-work,
-      .j-wires,
-      .j-model-route,
-      .j-analysis-route,
-      .j-tray > .j-readouts,
-      .j-lakes,
-      .j-rhythm,
-      .j-history,
-      .j-project,
-      .j-caption
-    ) {
-    --move: var(--j-open) var(--j-ease) var(--wait);
+    .j-illustration[data-leaving]
+    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project) {
+    --move: var(--j-open) var(--j-in) var(--wait);
+    @container style(--j-reopen: ready) {
+      --move: var(--j-open) var(--j-in);
+    }
     transition:
       translate var(--move),
       scale var(--move),
-      clip-path var(--move),
       --j-phase var(--j-duration) steps(4);
-    transform-origin: var(--hinge, center bottom);
     translate: 0 0;
     scale: 1;
-    clip-path: inset(-120px round 14px);
     @starting-style {
-      translate: var(--dock, 0 0);
-      scale: var(--fold, 1);
-      clip-path: var(--shut);
+      translate: var(--park);
+      scale: var(--depth, 1);
     }
   }
-  /* The timeline and its history scroll out of the viewport together. */
   .j-stage
     .j-illustration[data-leaving='true']
-    :is(
-      .j-label,
-      .j-agent,
-      .j-runtime,
-      .j-work,
-      .j-wires,
-      .j-model-route,
-      .j-analysis-route,
-      .j-tray > .j-readouts,
-      .j-lakes,
-      .j-rhythm,
-      .j-history,
-      .j-project,
-      .j-caption
-    ) {
-    --move: var(--j-close) var(--j-ease);
-    translate: var(--dock, 0 0);
-    scale: var(--fold, 1);
-    clip-path: var(--shut);
+    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project) {
+    --move: var(--j-close) var(--j-out);
+    translate: var(--park);
+    scale: var(--depth, 1);
   }
-  /* First expose a sliver of the waterline, then its reflection. Keep
-     lettering out of the picture mask so the IDs always read whole. */
-  .j-illustration[data-live='true'] .j-shot .j-frame {
-    animation: j-print 680ms var(--j-rise) calc(740ms + var(--i) * 300ms) backwards;
-  }
-  .j-illustration[data-live='true'] .j-shot > span {
-    animation: j-peek 300ms var(--j-rise) calc(990ms + var(--i) * 300ms) backwards;
-  }
-  .j-route i,
-  .j-machines[data-cloud='true'] i {
-    animation: j-connect 480ms var(--j-ease) backwards;
-  }
-  .j-route i + span,
-  .j-tray .j-readouts > [data-pending='false'] {
-    animation: j-peek 340ms var(--j-rise) 370ms backwards;
-  }
-  .j-shot-mink {
-    animation: j-peek 260ms var(--j-rise) 90ms backwards;
-  }
-  [data-framing='true'] .j-shot-mink {
-    animation-delay: 520ms;
-  }
-  .j-tray .j-lake-mink {
-    animation: j-peek 460ms var(--j-rise) 820ms backwards;
-  }
-  @media (max-width: 1099px) {
-    .j-stack .j-work {
-      --dock: 0 -20%;
-      --fold: 0.78 0.62;
-      --hinge: center top;
-      --shut: inset(0 8% 100% round 14px);
-    }
-    .j-edit .j-history {
-      --wait: 340ms;
-    }
-  }
-}
 
-@keyframes j-print {
-  from {
-    clip-path: inset(56% 0 44% round 7px);
-    translate: calc((2 - var(--i)) * 5%) 12%;
-    scale: 0.93;
+  /* The actual editor sits between the plates and the loose prints.
+     Keep that order during reversals and pending-editor replacement. */
+  .j-stage[data-fan],
+  .j-stage:has(.j-lakes) {
+    z-index: auto;
+    .j-pending-editor { z-index: 2; }
   }
-  to {
-    clip-path: inset(0 round 7px);
+  .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan], + .j-stage .j-lakes) {
+    z-index: 2;
+  }
+  .j-stage:has(> .j-illustration[data-at-ruler]) {
+    z-index: 3;
+    /* Chat and monitor share the editor's stacking context. In Agent
+       mode the whole gallery must pass behind the opening conversation. */
+    [data-audience='agent'] & { z-index: 1; }
+  }
+  /* Keep the recessed monitor and inspector out of the gallery's way.
+     Use the current chapter here, since the source changes a frame
+     before the destination when the visitor turns back. */
+  .astrid-public-site[data-audience='agent'][data-journey='2']
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+    opacity: 0 !important;
+  }
+  .astrid-public-site[data-audience='agent'][data-journey='1'][data-journey-from='2']
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+    --astrid-surface-focus: 300ms ease calc(var(--j-gallery-dock) - 100ms);
+    --pull-focus: var(--astrid-surface-focus);
+  }
+  /* Keep the parked gallery out of the open gaps until it moves. */
+  .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-tray .j-lakes {
+    transition:
+      translate var(--move),
+      scale var(--move),
+      visibility 0s var(--wait),
+      --j-phase var(--j-duration) steps(4);
+    @starting-style { visibility: hidden; }
+  }
+  .j-stage:not([data-splice]) .j-illustration[data-leaving='true'] .j-tray .j-lakes {
+    --wait: var(--j-close);
+    visibility: hidden;
+    /* Pass the edge back as the monitor emerges. Moving the gallery
+       away too early leaves an empty beat above the strip. */
+    [data-journey='1'] & {
+      --depth: 0.7;
+      --park: 0 124%;
+      --j-out: cubic-bezier(0.7, 0, 0.68, 1);
+      @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+        --park: 0 100%;
+      }
+    }
+  }
+  .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) .astrid-surface.astrid-chat-surface {
+    background: transparent;
+  }
+  .j-stage[data-fan] .j-illustration[data-leaving] {
+    &[data-leaving='true'] .j-edit-actors {
+      z-index: 3;
+      translate: 100vw 0;
+      transition: translate 420ms var(--j-out);
+    }
+    /* The monitor shares the film's centre until the stack starts
+       spreading. Leave the cable's measuring box in its final place. */
+    .j-stack .j-work {
+      z-index: 1;
+      --monitor-park: -104% 75%;
+    }
+    /* Each offset is the distance from that plate's resting centre to
+       the film's, expressed in heights of the translating card. */
+    .j-agent {
+      --lift: 115%;
+      --spread: 960ms cubic-bezier(0.52, 0, 0.15, 1);
+    }
+    .j-runtime {
+      --lift: 195%;
+      --spread: 1130ms cubic-bezier(0.53, 0, 0.18, 1.035);
+    }
+    :is(.j-agent, .j-runtime) {
+      --park: var(--j-fan-x) calc(var(--j-fan-y) - var(--lift));
+      --depth: 0.79;
+      z-index: 1;
+      background-color: var(--astrid-panel);
+      transition:
+        translate var(--spread),
+        scale var(--spread),
+        --j-phase var(--j-duration) steps(4);
+    }
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      .j-agent { --lift: 136%; }
+      .j-runtime { --lift: 261%; }
+      .j-stack .j-work {
+        --monitor-park: 0 105%;
+        @container illustration (width >= 430px) and (aspect-ratio >= 3/2) {
+          --monitor-park: -60% 19%;
+          --monitor-depth: 0.62;
+        }
+      }
+    }
+  }
+  .j-stage[data-fan] .j-illustration[data-leaving='true'] :is(.j-agent, .j-runtime) {
+    --spread: 735ms cubic-bezier(0.35, 0, 0.24, 1);
+  }
+  .astrid-landing-grid:not([data-journey-refit]):has(.j-stage[data-fan]) {
+    .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+      transition: transform 885ms cubic-bezier(0.53, 0, 0.21, 1) !important;
+    }
+    .astrid-player-surface {
+      --spread: 1080ms cubic-bezier(0.49, 0, 0.16, 1.035);
+    }
+    .astrid-inspector-surface {
+      --spread: 965ms cubic-bezier(0.51, 0, 0.15, 1);
+    }
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+      transition: transform var(--spread), translate var(--spread), visibility 0s !important;
+    }
+    [data-journey-scene='edit'] & .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+      --spread: 735ms cubic-bezier(0.35, 0, 0.24, 1);
+      transition: transform var(--spread), translate var(--spread), visibility 0s 750ms !important;
+    }
+  }
+
+  /* Wait for the last lift, then slide the empty tray under the
+     expanding timeline. The extension crosses from the right while
+     the pictures land. Both paths reverse from their current frame. */
+  .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
+    --park: 0 96%;
+    --depth: 0.94;
+    --j-open: 815ms;
+    --j-close: 570ms;
+    --wait: 165ms;
+    background-color: var(--astrid-panel);
+  }
+  .j-stage[data-splice='edit']:has(.j-source-prints:not([data-skipped])) .j-lakes:has(.j-image:not([data-departed])) {
+    --move: 225ms var(--j-in);
+    translate: 0 0;
     scale: 1;
   }
-}
-@keyframes j-connect {
-  from {
-    clip-path: inset(-8px 100% -8px 0);
+  /* Start Beat-sync with the timeline's expansion on both layouts. */
+  .j-stage[data-splice] .j-edit :is(.j-rhythm, .j-project) {
+    z-index: 1;
+    --wait: 565ms;
+    --j-open: 1080ms;
+    --j-in: cubic-bezier(0.39, 0, 0.24, 1);
   }
-  to {
-    clip-path: inset(-8px);
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+    .astrid-landing-grid:has(.j-stage[data-splice='edit']):not([data-journey-refit])
+      .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+      transition: transform 765ms var(--j-ease) 565ms !important;
+    }
   }
-}
-@keyframes j-peek {
-  from {
-    translate: 0 80%;
-    clip-path: inset(0 0 100%);
+  /* The phone proofs travel in a tighter group. Keep the score with
+     the project name and make room for the first edit above the lane. */
+  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+    .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
+      --park: 0 41%;
+      --depth: 0.75;
+      --j-close: 540ms;
+      --j-open: 760ms;
+    }
+    .j-stage[data-splice] .j-edit :is(.j-project, .j-rhythm) {
+      --wait: 200ms;
+      --j-open: 1060ms;
+    }
+    .j-source-prints[data-ready] i[data-flying] {
+      filter: none;
+    }
   }
-  to {
-    translate: 0 0;
-    clip-path: inset(0);
+  /* Reveal each action on the same paint that retires its print. */
+  [data-journey-scene='edit'] .astrid-timeline-surface [data-source-arrival]:not([data-awaiting-print]) {
+    animation: j-source-select 370ms ease-out;
+  }
+  @keyframes j-source-select {
+    0%, 24% {
+      outline: 2px solid var(--j-orange);
+      outline-offset: -2px;
+    }
+    to {
+      outline: 2px solid transparent;
+      outline-offset: -2px;
+    }
   }
 }

@@ -1,0 +1,145 @@
+import { expect, test, type Page } from '@playwright/test';
+import { verticalTouch } from './support/verticalTouch';
+
+test.use({
+  isMobile: true,
+  hasTouch: true,
+  viewport: { width: 390, height: 844 },
+});
+
+async function landed(page: Page, id: string, section: string) {
+  await expect(page).toHaveURL(new RegExp('#' + id + '$'));
+  await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-journey', section);
+  // Chapter copy shares the first room; only Vision occupies the second.
+  await expect.poll(() => page.locator(section === '5' ? '.j-finale' : '.j-track')
+    .evaluate((el) => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+}
+
+test('a second contact during a flick back to the hero keeps the next chapter links usable', async ({
+  page,
+  browserName,
+}) => {
+  await page.setViewportSize({ width: 393, height: 792 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const up = page.getByRole('link', { name: /Previous chapter/ });
+  const down = page.getByRole('link', { name: /Next chapter/ });
+  const site = page.locator('.astrid-public-site');
+  // Flick into Generate, then touch the same part of the sheet twice.
+  // The disabled Up target may be gone by the time the second tap hits.
+  await verticalTouch(page, browserName, 50, Array.from({ length: 7 }, (_, i) => Math.round(586 - 388 * i / 6)));
+  await expect(site).toHaveAttribute('data-journey', '2');
+  const box = (await up.boundingBox())!;
+  const tap = () => page.touchscreen.tap(Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2));
+  await tap();
+  await tap();
+  await landed(page, 'tour-start', '1');
+  await down.tap();
+  await landed(page, 'generate', '2');
+  await up.tap();
+  await landed(page, 'tour-start', '1');
+});
+
+test('the Open-source tools link survives a toolbar resize on a return visit', async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent');
+  const site = page.locator('.astrid-public-site');
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const down = page.getByRole('link', { name: /Next chapter/ });
+  const up = page.getByRole('link', { name: /Previous chapter/ });
+  await down.tap();
+  await landed(page, 'generate', '2');
+  await up.tap();
+  await landed(page, 'tour-start', '1');
+
+  const card = site.locator('article[data-callout="tools"]');
+  await card.locator('.astrid-callout-toggle').tap();
+  await expect(card).toHaveAttribute('data-open', 'true');
+  const link = card.locator('.astrid-callout-link');
+  // Measuring the link directly avoids scrolling a child of the sticky
+  // editor into view, which would move the chapter behind it.
+  await expect
+    .poll(() =>
+      link.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        return height >= 44 && el.contains(hit);
+      }),
+    )
+    .toBe(true);
+  const box = (await link.boundingBox())!;
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
+  const shorter = { width: 390, height: 716 };
+  if (browserName === 'chromium') {
+    // When the toolbar moves the card away from a stationary thumb,
+    // touchend still targets the link but the browser can click the editor.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.setViewportSize(shorter);
+    await expect.poll(async () => (await link.boundingBox())!.y).toBeLessThan(box.y - 44);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } else {
+    // WebKit exposes atomic taps only. Resize immediately after release.
+    await page.touchscreen.tap(x, y);
+    await page.setViewportSize(shorter);
+  }
+  await landed(page, 'generate', '2');
+  await page.goBack();
+  await landed(page, 'tour-start', '1');
+  await down.tap();
+  await landed(page, 'generate', '2');
+});
+
+test('a press on the returning chapter bar survives a resize after reading Vision', async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 714 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#extend');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+  const up = page.getByRole('link', { name: /Previous chapter/ });
+  const down = page.getByRole('link', { name: /Next chapter/ });
+  const box = (await up.boundingBox())!;
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
+  const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+  await down.tap();
+  await landed(page, 'vision', '5');
+  await page.locator('#vision a[href="/vision"]').tap();
+  await expect(site).toHaveAttribute('data-astrid-lifecycle', 'retained');
+  await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
+
+  // Skip the finale. Tap the returning bar as soon as the chapter is in
+  // place. A locator would wait for the full-page snapshot to disappear.
+  await page.evaluate(() => history.go(-2));
+  await page.waitForSelector('.astrid-public-site[data-astrid-lifecycle="active"][data-journey="4"]');
+  await expect.poll(() => site.locator('.j-track').evaluate((el) => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
+  if (cdp) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => (await up.boundingBox())!.y).toBeGreaterThan(box.y + 44);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } else {
+    await page.touchscreen.tap(x, y);
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  await landed(page, 'edit', '3');
+  await down.tap();
+  await landed(page, 'extend', '4');
+  await up.tap();
+  await landed(page, 'edit', '3');
+});

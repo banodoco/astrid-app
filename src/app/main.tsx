@@ -9,6 +9,7 @@ import {
 import { runtimeOrigin, setRuntimeOrigin } from '@/integrations/runtime/connection.ts';
 import { installDocumentRequestRegistry, installNavigationPreparationProtocol } from '@/shared/lib/navigation/documentNavigation.ts';
 import { releaseBootLayerWhenReady } from '@/app/bootLayer.ts';
+import { hasLocalPreloadRecovery } from '@/shared/runtime/preloadRecovery';
 import { migrateAstridBrowserStorage } from '@/migrations/astridRenameBrowserMigration.ts';
 
 async function main(): Promise<void> {
@@ -34,14 +35,18 @@ async function main(): Promise<void> {
   }
 
   const owner = classifyBrowserEntry(new URL(window.location.href));
+  const boot = document.getElementById('boot');
   if (owner === 'public') {
+    // The site paints immediately. The in-app startup animation belongs
+    // only to a workspace that is waiting for its runtime.
+    boot?.remove();
     const { renderPublicEntry } = await import('@/app/publicBootstrap.tsx');
     clearPreloadReloadAfterRender(rootElement);
-    renderPublicEntry(rootElement);
-    releaseBootLayerWhenReady(rootElement);
+    await renderPublicEntry(rootElement);
     return;
   }
 
+  boot?.removeAttribute('hidden');
   await startApp(rootElement);
 }
 
@@ -108,6 +113,7 @@ function preloadChunkUrl(event: Event): string {
  * the error boundary; a different URL may reload after the settled boot cooldown.
  */
 function handlePreloadError(event: Event): void {
+  if (hasLocalPreloadRecovery()) return;
   preloadErrorSeen = true;
   try {
     const url = preloadChunkUrl(event);

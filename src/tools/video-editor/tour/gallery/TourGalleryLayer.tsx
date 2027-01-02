@@ -17,7 +17,7 @@ export const TOUR_GALLERY_MOUNT_AFTER_MS = TOUR_MOVE_MS + 240;
  * store moves (the old card leaves, the targets hold still), and the pane slides in on the very frame the highlight sets
  * off for it, and out on the frame the highlight leaves, with the same duration and easing: one motion, both ways.
  */
-export function TourGalleryLayer() {
+export function TourGalleryLayer({ offset = 0 }: { offset?: number }) {
   // The tour's chat is the Tasks pane and the user's Generations lock must not show around the tour's own.
   useEditorTourPaneLockHold();
   const act = useEditorTour((s) => s.act);
@@ -48,5 +48,5 @@ export function TourGalleryLayer() {
   useEffect(() => { if (open) setClosing(true); }, [open]);
   const onClosed = useCallback(() => setClosing(false), []);
   if (!open && !awaited && !(atLand && warmed) && !closing) return null;
-  return <EditorTourGenerationsPane open={open} anchored={open || awaited} animate={!reducedMotion} onClosed={onClosed} />;
+  return <EditorTourGenerationsPane offset={offset} open={open} anchored={open || awaited} animate={!reducedMotion} onClosed={onClosed} />;
 }

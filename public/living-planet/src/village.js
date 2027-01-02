@@ -45,7 +45,7 @@ function code(g,x,y,z,r,c){
  for(let j of [-1,1])for(let k of [-1,1])beam(p,c,[j*.98,0,0],[j*.52,k*.39,0],.119,.087)
  beam(p,c,[-.16,-.53,0],[.16,.53,0],.104,.083)
 }
-function cottage(){
+export function cottage(){
  const p=studioSite()
  studioFootings(p)
  // Tie the projecting edge to the slope without overhanging the path.
@@ -94,7 +94,7 @@ function furnish(p){
  const frame=studioFrame(p)
  chair(frame);keyboard(frame)
  mink(frame,0,0,0,0,1,'artist')
- const s=hot(p,0,.91,.43,1.12,'Artist’s studio','With each keystroke, Astrid adds another ray to the star on the screen.',draw)
+ const s=hot(p,0,.91,.43,1.12,'Artist’s studio','Between ComfyUI runs, Astrid catches Melih’s latest video in banodoco.',draw)
  s.zoom=2.079
 }
 import {windmill} from './windmill.js'

@@ -9,7 +9,8 @@ const SECTIONS = [
 
 /** On wide screens this is a small editorial side rail; on phones it becomes
  * a compact horizontal strip rather than covering the reading column. */
-export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = false }: {
+export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = false, visible = true }: {
+  visible?: boolean;
   reducedMotion: boolean;
   includeHelp: boolean;
   includeRoadmap?: boolean;
@@ -24,6 +25,7 @@ export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = 
     (includeRoadmap || section.id !== 'astrid-vision-roadmap')), [includeHelp, includeRoadmap]);
 
   useEffect(() => {
+    if (!visible) return;
     let frame = 0;
     const measure = () => {
       frame = 0;
@@ -81,16 +83,18 @@ export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = 
       window.removeEventListener('wheel', interrupted);
       window.removeEventListener('touchstart', interrupted);
       window.clearTimeout(jumpFallbackRef.current);
+      pendingJumpRef.current = null;
+      finishJumpRef.current = () => {};
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [sections]);
+  }, [sections, visible]);
 
   // On phones, position the active section in the middle as far as the
   // horizontal scroll bounds allow. The first/last links naturally clamp.
   // Recenter as the Astrid wordmark folds and the nav gains more width.
   useEffect(() => {
     const nav = navRef.current;
-    if (!nav) return;
+    if (!visible || !nav) return;
     const alignActive = (behavior: ScrollBehavior) => {
       const active = nav.querySelector<HTMLAnchorElement>('a[aria-current="location"]');
       if (!active || nav.scrollWidth <= nav.clientWidth) return;
@@ -115,7 +119,7 @@ export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = 
       ? new ResizeObserver(() => alignActive('auto')) : null;
     resize?.observe(nav);
     return () => resize?.disconnect();
-  }, [activeId, reducedMotion]);
+  }, [visible, activeId, reducedMotion]);
 
   return (
     <nav ref={navRef} className="astrid-vision-section-nav" aria-label="Vision page sections">

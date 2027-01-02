@@ -1,8 +1,41 @@
-import { levelAt } from './journeyTiming';
 import * as THREE from 'three';
+import { JOURNEY_DOWNBEATS } from './journeyTiming';
+import { buoyAt, center, frames, height, lakeModel, voyage, width, type Face } from './StructureViewWorld';
 
 export type SceneSize = { width: number; height: number; ratio: number };
 export type StructureScene = ReturnType<typeof renderStructure>;
+
+// Pack all the triangles for each independently moving part into one draw.
+// The transparent glass and reflected faces share planes, so render the
+// layers in illustration order instead of fighting over the depth buffer.
+function mesh(faces: Face[]) {
+  const vertices: number[] = [];
+  const colors: number[] = [];
+  const triangles: number[] = [];
+  const color = new THREE.Color();
+  for (const { points, fill, bottom } of faces) {
+    const start = vertices.length / 3;
+    points.forEach((point, i) => {
+      const paint = i > 1 && bottom ? bottom : fill;
+      color.set(paint.slice(0, 7));
+      colors.push(color.r, color.g, color.b, paint.length > 7 ? parseInt(paint.slice(7), 16) / 255 : 1);
+      vertices.push(...point);
+      if (i > 1) triangles.push(start, start + i - 1, start + i);
+    });
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geometry.setIndex(triangles);
+  const material = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthTest: false,
+    side: THREE.DoubleSide,
+  });
+  material.forceSinglePass = true;
+  return new THREE.Mesh(geometry, material);
+}
 
 export function renderStructure(
   canvas: HTMLCanvasElement | OffscreenCanvas,
@@ -11,19 +44,20 @@ export function renderStructure(
   onFailure: () => void,
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.sortObjects = false;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(24, 1, 0.1, 30);
+  const camera = new THREE.OrthographicCamera(-width / 2, width / 2, height / 2, -height / 2, 1, 1000);
   // A worker has no HTMLImageElement. Flip at decode time because WebGL
   // ignores the texture's flipY flag when uploading an ImageBitmap.
   const loader =
     typeof document === 'undefined'
       ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' })
       : new THREE.ImageLoader();
-  const amber = 0xff782b;
   let loaded = 0;
   let disposed = false;
 
   function toPlane(url: string, index: number) {
+    const { x, y, z, width, height } = frames[index];
     const map = new THREE.Texture();
     loader.load(
       url,
@@ -32,6 +66,10 @@ export function renderStructure(
           if ('close' in image) image.close();
           return;
         }
+        // Match the SVG's xMidYMid slice without stretching a long hold.
+        const aspect = width / height / (image.width / image.height);
+        map.repeat.set(Math.min(1, aspect), Math.min(1, 1 / aspect));
+        map.offset.set((1 - map.repeat.x) / 2, (1 - map.repeat.y) / 2);
         map.image = image;
         map.needsUpdate = true;
         loaded++;
@@ -40,103 +78,29 @@ export function renderStructure(
       onFailure,
     );
     map.colorSpace = THREE.SRGBColorSpace;
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.63, 1), new THREE.MeshBasicMaterial({ map }));
-    plane.rotation.y = 1.06;
-    plane.position.set((index - 1) * 2, 0.61, 0);
-    plane.add(
-      new THREE.LineSegments(
-        new THREE.EdgesGeometry(plane.geometry),
-        new THREE.LineBasicMaterial({ color: 0xffce97 }),
-      ),
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({ map, transparent: true, depthTest: false }),
     );
+    plane.position.set(x + width / 2, y - height / 2, z);
     return plane;
   }
-  const planes = clips.map(toPlane);
-  scene.add(...planes);
-
-  function line(points: number[][], color: number, opacity = 1) {
-    const geometry = new THREE.BufferGeometry().setFromPoints(
-      points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
-    );
-    const stroke = new THREE.Line(
-      geometry,
-      new THREE.LineBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-      }),
-    );
-    scene.add(stroke);
-    return stroke;
-  }
-
-  const floor = new THREE.GridHelper(12, 24, 0x9d7550, 0x9d7550);
-  floor.material.transparent = true;
-  floor.material.opacity = 0.16;
-  floor.position.y = -1;
-  scene.add(floor);
-  line(
-    [
-      [-2.8, 0, 0],
-      [2.8, 0, 0],
-    ],
-    amber,
-    0.8,
-  );
-  line(
-    [
-      [-2.8, -1, 0],
-      [2.8, -1, 0],
-    ],
-    0xffddb5,
-    0.42,
-  );
-
-  function dot(x: number, y: number, size: number, color: number) {
-    const marker = new THREE.Mesh(
-      new THREE.SphereGeometry(size, 16, 10),
-      new THREE.MeshBasicMaterial({ color }),
-    );
-    marker.position.set(x, y, 0);
-    scene.add(marker);
+  const model = lakeModel();
+  const canoe = mesh(model.canoe);
+  const paddle = mesh(model.paddle);
+  paddle.position.set(8, 14, 2);
+  canoe.add(paddle);
+  const cursor = mesh(model.cursor);
+  const buoys = JOURNEY_DOWNBEATS.map((beat) => {
+    const marker = mesh(model.buoy);
+    marker.position.set(...buoyAt(beat));
     return marker;
-  }
-  for (const {
-    position: { x },
-  } of planes) {
-    line(
-      [
-        [x, -1, 0],
-        [x, 0.12, 0],
-      ],
-      0xffc899,
-      0.5,
-    );
-    dot(x, 0, 0.073, amber);
-    dot(x, -1, 0.037, 0xfff0d7);
-  }
-
-  const wave = Array.from({ length: 240 }, (_, i) => {
-    const height = 0.02 + levelAt(i, 240) * 0.21;
-    return [-2.7 + (i * 5.4) / 239, -0.57 + (i % 2 ? height : -height), 0];
   });
-  line(wave, 0xe9b58e, 0.75);
-  const cursor = line(
-    [
-      [0, -1, 0],
-      [0, 0, 0],
-    ],
-    amber,
-  );
-  const head = dot(0, 0, 0.046, 0xfff4dd);
+  scene.add(mesh(model.landscape), canoe, ...buoys, mesh(model.glass), ...clips.map(toPlane), cursor);
 
   let painted = false;
   function resize({ width, height, ratio }: SceneSize) {
     renderer.setDrawingBufferSize(width, height, ratio);
-    camera.aspect = width / height;
-    // The SVG trims 24 units at each vertical edge of the 300 × 220 projection.
-    camera.zoom = Math.min(220 / 172, camera.aspect / (300 / 220));
-    camera.updateProjectionMatrix();
     if (painted) renderer.render(scene, camera);
   }
 
@@ -151,14 +115,15 @@ export function renderStructure(
     // SVG even when a worker starts slowly. Resume keeps the previous phase.
     if (!painted) start = now;
     elapsed = now - start;
-    // Start at the SVG pose. Open the space between clips as the playhead
-    // passes, then settle back before it wraps without snapping the camera.
-    const sweep = (elapsed % 6000) / 6000;
-    const arc = Math.cos(sweep * 2 * Math.PI);
-    const yaw = 0.51 - 0.12 * (1 - arc);
-    cursor.position.x = head.position.x = 2.7 * (2 * sweep - 1);
-    camera.position.set(9.8 * Math.sin(yaw), 3.8, 9.8 * Math.cos(yaw));
-    camera.lookAt(-2.7 * 0.035 * arc, 0, 0);
+    const pose = voyage(elapsed);
+    camera.rotation.set(-pose.pitch, pose.yaw, 0, 'YXZ');
+    camera.position.set(0, 0, 500).applyQuaternion(camera.quaternion);
+    camera.position.y += center;
+    cursor.position.set(...pose.cursor);
+    canoe.position.set(...pose.canoe);
+    paddle.rotation.z = pose.paddle;
+    canoe.material.opacity = paddle.material.opacity = pose.opacity;
+    buoys.forEach((buoy, i) => buoy.scale.setScalar(pose.scales[i]));
     renderer.render(scene, camera);
     if (!painted) {
       painted = true;
@@ -175,11 +140,7 @@ export function renderStructure(
       disposed = true;
       renderer.setAnimationLoop(null);
       scene.traverse((object) => {
-        if (
-          object instanceof THREE.Mesh ||
-          object instanceof THREE.Line ||
-          object instanceof THREE.LineSegments
-        ) {
+        if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
           object.material.map?.image?.close?.();
           object.material.map?.dispose();

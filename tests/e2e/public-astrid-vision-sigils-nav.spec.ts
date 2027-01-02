@@ -132,10 +132,11 @@ test('mobile hero gets breathing room and the editorial cues and pillar numbers 
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     const hero = page.locator('#astrid-vision-manifesto');
     const heroPadding = await hero.evaluate(el => Number.parseFloat(getComputedStyle(el).paddingTop));
-    // The phone hero clears the sticky bar by its own 26px pad, then the planet
-    // reserves a full row below the copy (PublicAstridPlanet.css, <=960px).
+    // On a phone the hero carries no pad of its own: the planet reserves the
+    // row above the copy and the copy still clears the sticky bar by >=26px
+    // (PublicAstridPlanet.css zeroes the hero pad at <=640px portrait).
     if (width === 390) {
-      expect(heroPadding).toBe(26);
+      expect(heroPadding).toBe(0);
       const copyTop = await page.locator('.astrid-vision-hero-copy').evaluate(el => el.getBoundingClientRect().top);
       const barBottom = await page.locator('.astrid-vision > .astrid-vision-bar').evaluate(el => el.getBoundingClientRect().bottom);
       expect(copyTop - barBottom).toBeGreaterThanOrEqual(26);

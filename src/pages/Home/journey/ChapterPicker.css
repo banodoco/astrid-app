@@ -1,0 +1,352 @@
+/* A short timeline in the space beside the title. All five marks share one
+   target so a tap anywhere can open the chapter list. */
+.astrid-public-site {
+  --marks-width: clamp(56px, 20vw - 10px, 86px);
+  --marks-muted: color-mix(in srgb, var(--astrid-ink) 70%, var(--astrid-panel));
+  --marks-border: color-mix(in srgb, var(--astrid-ink) 18%, transparent);
+  --marks-hairline: color-mix(in srgb, var(--astrid-ink) 10%, transparent);
+  --marks-gap: 3px;
+  --marks-thickness: 3px;
+}
+:is(.astrid-public-site, .j-page-links) {
+  --marks-shift: max(0px, (var(--j-control) - var(--j-cap) + 2 * var(--j-arrow-inset)) / 2);
+}
+.j-chapter-trigger {
+  --marks-line: var(--j-note-title, var(--j-title));
+  position: absolute;
+  z-index: 4;
+  --marks-top: calc(var(--j-pad) + var(--marks-line) * 0.14 + 1px);
+  top: max(0px, var(--marks-top) - 20px);
+  right: calc(var(--j-gutter) + var(--marks-shift) - 4px);
+  width: calc(var(--marks-width) + 16px);
+  height: 44px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: clamp(0px, var(--marks-top), 20px) 8px 0;
+  display: none;
+  place-items: start center;
+  appearance: none;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  .j-chapter-trigger {
+    display: grid;
+  }
+  /* In the large-type layout the chapter name takes the place of the marks. */
+  [data-reading]:not([data-journey='1']) .j-page-links .j-chapter-trigger {
+    inset: 0 calc(var(--j-gutter) + var(--j-pair) + 10px) 0 var(--j-gutter);
+    margin-block: auto;
+    width: auto;
+    padding: 0;
+  }
+  [data-reading]:not([data-journey='1']) .j-page-links .j-chapter-marks {
+    display: none;
+  }
+}
+[data-journey='1'] .j-chapter-trigger {
+  --marks-line: var(--j-intro-heading, var(--j-title));
+  --marks-top: calc(var(--j-pad) + var(--marks-line) * 0.125);
+}
+.j-finale .j-chapter-trigger {
+  top: max(16px, env(safe-area-inset-top));
+  right: calc(var(--j-gutter) + 2px);
+  padding-block: 0;
+  align-items: center;
+}
+.j-chapter-marks {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--marks-gap);
+  width: 100%;
+  height: var(--marks-thickness);
+}
+.j-chapter-marks i {
+  background: color-mix(in srgb, var(--astrid-ink) 27%, transparent);
+  display: block;
+  border-radius: 1px;
+}
+.j-chapter-marks i[data-status='past'] {
+  background: color-mix(in srgb, var(--astrid-ink) 60%, transparent);
+}
+.j-chapter-marks i[data-status='now'] {
+  background: var(--j-orange);
+}
+.j-chapter-trigger:is(:active, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--astrid-ink) 6%, transparent);
+}
+.j-chapter-trigger:focus-visible,
+.j-chapter-picker button:focus-visible {
+  outline: 2px solid var(--j-orange);
+  outline-offset: 1px;
+}
+.j-chapter-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  overflow: auto;
+  pointer-events: auto;
+  width: min(296px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 20px);
+  padding: 0 7px 7px;
+  box-sizing: border-box;
+  border: 1px solid var(--marks-border);
+  border-radius: 15px;
+  color: var(--astrid-ink);
+  background: color-mix(in srgb, var(--astrid-panel) 98%, var(--astrid-ink));
+  box-shadow:
+    0 14px 40px #06061150,
+    0 2px 6px #06061122;
+  font:
+    500 14px/1.2 Inter,
+    system-ui,
+    sans-serif;
+  text-align: left;
+  overscroll-behavior: contain;
+}
+
+.j-chapter-picker::backdrop {
+  background: rgb(8 10 20 / 0.28);
+}
+.j-chapter-picker header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-left: 10px;
+  height: 45px;
+  margin: 0 0 4px;
+  border-bottom: 1px solid var(--marks-hairline);
+  font: 400 11px/1 var(--j-mono);
+  text-transform: uppercase;
+  color: var(--marks-muted);
+  letter-spacing: 0.075em;
+}
+.j-chapter-picker button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  background: none;
+  border: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  touch-action: manipulation;
+  text-align: left;
+  min-height: 44px;
+  border-radius: 9px;
+  -webkit-tap-highlight-color: transparent;
+}
+.j-chapter-picker header button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  margin-right: -5px;
+}
+.j-chapter-picker nav {
+  display: grid;
+  gap: 1px;
+}
+.j-chapter-picker nav button {
+  display: grid;
+  width: 100%;
+  height: 49px;
+  box-sizing: border-box;
+  grid-template-columns: 17px 46px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 0 12px 0 10px;
+  letter-spacing: -0.015em;
+}
+.j-chapter-picker nav button span:first-child {
+  color: var(--marks-muted);
+  font: 400 11px/1 var(--j-mono);
+}
+.j-chapter-picker nav img {
+  display: block;
+  object-fit: cover;
+  width: 46px;
+  height: 28px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--marks-border);
+}
+.j-chapter-picker nav button:is([aria-current], [data-choice]) {
+  background: color-mix(in srgb, var(--j-orange) 10%, transparent);
+}
+.j-chapter-picker nav button:is([aria-current], [data-choice]) span:first-child {
+  color: var(--j-accent);
+}
+.j-chapter-picker[data-selecting] nav button[aria-current]:not([data-choice]) {
+  background: none;
+}
+.j-chapter-picker header button:active,
+.j-chapter-picker nav button:active {
+  background: var(--marks-hairline);
+}
+.j-chapter-picker nav button[data-choice] {
+  background: color-mix(in srgb, var(--j-orange) 15%, transparent);
+}
+
+@media (hover: hover) {
+  .j-chapter-trigger:hover {
+    background: color-mix(in srgb, var(--astrid-ink) 6%, transparent);
+  }
+  .j-chapter-picker button:hover {
+    background: var(--marks-hairline);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-chapter-marks i,
+  .j-chapter-trigger {
+    transition: background-color 0.16s;
+  }
+  /* The list and the dimming layer reverse from the current frame if
+     the visitor changes direction before the transition completes. */
+  .j-chapter-picker[open],
+  .j-chapter-picker[open]::backdrop {
+    opacity: 0;
+    transition:
+      opacity 130ms ease-in,
+      transform 130ms cubic-bezier(0.4, 0, 0.7, 1);
+  }
+  .j-chapter-picker[open] {
+    transform: translateY(5px) scale(0.985);
+  }
+  .j-chapter-picker[open][data-side='below'] {
+    transform: translateY(-5px) scale(0.985);
+  }
+  .j-chapter-picker[open][data-shown],
+  .j-chapter-picker[open][data-shown]::backdrop {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 160ms ease-out,
+      transform 180ms cubic-bezier(0.2, 0.72, 0.26, 1);
+  }
+  .j-chapter-picker button {
+    transition:
+      background-color 90ms,
+      transform 90ms ease-out;
+  }
+  .j-chapter-picker nav button:active {
+    transform: scale(0.987);
+  }
+  .j-chapter-picker header button:active {
+    transform: scale(0.93);
+  }
+}
+/* Use the visible edges of the two arrow circles for the marks above.
+   On narrow phones give the heading room before the marks reach full width. */
+@media (orientation: portrait) {
+  .astrid-public-site[data-journey]:not([data-reading]),
+  .astrid-public-site:not([data-reading]) .j-page-links {
+    --marks-width: min(var(--j-pair) - 2 * var(--marks-shift), max(56px, 40vw - 70px));
+    --marks-gap: clamp(3px, 1vw, 4px);
+  }
+}
+/* Short phones use a smaller chapter heading and tighter leading. */
+@media (width < 540px) and (orientation: portrait) {
+  .astrid-public-site[data-phone-fit='short']:not([data-journey='1']) .j-chapter-trigger {
+    --marks-top: calc(var(--j-pad) + 3px);
+  }
+}
+@media (720px <= width < 1400px) and (height>=600px) and ((width < 1100px) or (pointer: coarse)) {
+  .astrid-public-site {
+    --marks-width: 100px;
+    --marks-gap: 4px;
+    --marks-thickness: 4px;
+  }
+  [data-journey='1'] .j-chapter-trigger {
+    --marks-top: calc(var(--j-pad) + var(--marks-line) * 0.25);
+  }
+  [data-journey]:not([data-journey='1']) .j-chapter-trigger {
+    --marks-top: calc(var(--j-pad) + var(--marks-line) * 0.195);
+  }
+  .j-chapter-picker {
+    width: 310px;
+    font-size: 15px;
+  }
+  .j-chapter-picker nav button {
+    height: 55px;
+    gap: 12px;
+  }
+  @media (orientation: landscape) and (width>=900px) and ((pointer: coarse) or (any-pointer:coarse)) {
+    .astrid-public-site .j-sheet .astrid-hero-subtitle,
+    .astrid-public-site .j-copy .j-note .j-deck {
+      max-width: min(22em, 100% - var(--marks-width) - 22px);
+    }
+    .astrid-public-site {
+      --marks-width: clamp(74px, 8.3vw, 96px);
+      --marks-thickness: 3px;
+    }
+    .j-page-links .j-chapter-trigger {
+      --marks-top: calc(var(--j-pad) + var(--j-title) * 0.31);
+    }
+  }
+}
+@media (540px <= width < 1400px) and (height<=565px) and ((width < 1100px) or (pointer: coarse)) {
+  .astrid-public-site {
+    --marks-width: 58px;
+  }
+  @media (height>350px) {
+    .astrid-public-site .j-sheet .astrid-hero-subtitle,
+    .astrid-public-site .j-copy .j-note .j-deck {
+      max-width: calc(100% - var(--marks-width) - 16px);
+    }
+  }
+  @media (height<=350px) {
+    .j-page-links .j-chapter-trigger {
+      right: calc(var(--j-gutter) + var(--j-pair) + 14px);
+    }
+    [data-journey='1'] .j-page-links .j-chapter-trigger {
+      --marks-top: calc((var(--j-cap) - 29px) / 2);
+    }
+    .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet {
+      padding-right: calc(var(--j-gutter) + var(--j-pair) + var(--marks-width) + 40px);
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    }
+    .astrid-public-site .j-copy .j-note {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) calc(var(--j-pair) + var(--marks-width) + 28px);
+    }
+    .astrid-public-site .j-copy .j-note h2 {
+      font-size: clamp(17px, 3.35vw, 21px);
+    }
+  }
+}
+@media (height<=350px) {
+  .j-chapter-picker nav button {
+    height: 44px;
+  }
+  .j-chapter-picker header {
+    height: 42px;
+  }
+}
+@media (width<305px) {
+  .j-chapter-picker nav button {
+    gap: 6px;
+    padding-inline: 5px;
+    font-size: 13px;
+    grid-template-columns: 15px 40px 1fr;
+  }
+}
+
+@media (forced-colors: active) {
+  .j-chapter-trigger {
+    border: 1px solid ButtonText;
+  }
+  .j-chapter-marks i {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+  .j-chapter-marks i[data-status='now'],
+  .j-chapter-picker nav button[aria-current] {
+    outline: 1px solid Highlight;
+  }
+}

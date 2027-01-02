@@ -1,0 +1,106 @@
+.j-pending-editor {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  color: var(--j-ink);
+  --slot: color-mix(in srgb, var(--j-ink) 4%, var(--astrid-panel));
+
+  [data-plate] {
+    position: absolute;
+    translate: -50% -50%;
+    overflow: hidden;
+    border-radius: 8px;
+    border: var(--j-edge);
+    box-shadow: var(--j-shadow);
+    background-color: var(--astrid-panel);
+  }
+  [data-plate='player'] {
+    background: var(--astrid-panel) var(--j-lake-preview) center 30% / cover;
+  }
+  [data-plate='inspector'] {
+    display: flex;
+    align-items: center;
+    justify-content: space-evenly;
+    font-size: clamp(9px, 1.15vw, 14px);
+  }
+  .j-pending-timeline {
+    display: grid;
+    grid-template-columns: 16% 84%;
+    grid-template-rows: 14% 39% 39%;
+    container-type: inline-size;
+    font-size: clamp(9px, 1vw, 14px);
+  }
+  &[data-empty='true'] .j-pending-timeline {
+    grid-template-rows: 16% 21% 53%;
+  }
+  &[data-stack='true'] .j-pending-timeline {
+    grid-template-rows: 50% 50%;
+  }
+}
+.j-pending-timeline {
+  > * {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    border-bottom: var(--j-edge);
+    min-height: 0;
+  }
+  > div:has(svg) {
+    padding-left: 1cqw;
+    font-size: 1.45cqw;
+    border-right: var(--j-edge);
+    svg { width: 1.2em; }
+  }
+  > svg {
+    width: 100%;
+    height: 100%;
+    color: var(--astrid-accent);
+    background-color: var(--slot);
+  }
+  .j-pending-ticks {
+    grid-column: 2;
+    gap: 0;
+    font: 1.25cqw var(--j-mono);
+    span { width: 17.85%; }
+  }
+  .j-pending-shots {
+    gap: 1px;
+    padding-block: 0.5cqw;
+    i {
+      flex: 1;
+      height: 100%;
+      background: var(--slot);
+      border-radius: 4px;
+      border: var(--j-edge);
+      border-style: dashed;
+    }
+    [data-action-id]:not([data-awaiting-print]) {
+      background: var(--slot) var(--j-lake-preview) center / cover;
+      border-style: solid;
+    }
+  }
+}
+@container (width < 490px) {
+  .j-pending-timeline > div:has(svg) {
+    justify-content: center;
+    font-size: 2.4cqw;
+    span { display: none; }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-pending-editor [data-plate] {
+    transition-property: left, top, width, height, transform, scale;
+    transition-duration: 720ms;
+    transition-timing-function: var(--j-ease);
+    @starting-style { scale: 0.96 0.76; }
+  }
+}
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
+  /* Match the film's lead-in while the gallery prints lift out. */
+  .j-stage[data-splice] .j-pending-editor .j-pending-timeline {
+    transition-delay: 45ms;
+    transition-duration: 700ms;
+    transition-timing-function: cubic-bezier(0.39, 0, 0.21, 1);
+  }
+}

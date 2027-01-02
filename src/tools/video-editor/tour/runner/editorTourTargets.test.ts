@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardHidden, editorTourTargets, phoneLandPosition } from './EditorTourRunner';
+import { cardHidden, editorTourTargets, phoneExplainerPosition } from './EditorTourRunner';
 
 describe('editorTourTargets', () => {
   it('spotlights the act’s new row with the preview on land', () => {
@@ -24,9 +24,17 @@ describe('editorTourTargets', () => {
   });
 });
 
-describe('phoneLandPosition', () => {
-  it('hangs a phone’s land card from the top of the screen, whatever its height: folding its body never moves its top', () => {
-    expect(phoneLandPosition()).toEqual({ left: 12, top: 6 });
+describe('phoneExplainerPosition', () => {
+  it('follows the bottom of the highlighted result, regardless of target order', () => {
+    const preview = { x: 7, y: 148, width: 376, height: 217 };
+    const row = { x: 7, y: 449, width: 359, height: 48 };
+    expect(phoneExplainerPosition([row, preview])).toEqual({ left: 12, top: 505 });
+    expect(phoneExplainerPosition([preview, row])).toEqual({ left: 12, top: 505 });
+    expect(phoneExplainerPosition([preview])).toEqual({ left: 12, top: 373 });
+  });
+
+  it('sits under the Generations pane on the second half of step 2', () => {
+    expect(phoneExplainerPosition([{ x: 0, y: 361, width: 390, height: 325 }])).toEqual({ left: 12, top: 694 });
   });
 });
 

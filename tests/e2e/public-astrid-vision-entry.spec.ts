@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
+import { displayedHeadline, displayedSubject } from './support/visionCopy';
 
 test.setTimeout(90_000);
 
@@ -102,7 +103,8 @@ test('cold skeleton and loaded hero share layout without restarting a text entra
   await page.evaluate(() => document.fonts.ready);
   const before = await hero(page);
   release();
-  await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+  await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(feed.pillars.length);
+  await expect(page.locator('#astrid-vision-title')).toHaveText(displayedHeadline(feed.vision.title));
   const after = await hero(page);
   const motion = await page.locator('#astrid-vision-title').evaluate(node => node.getAnimations().map(animation => ({ playState: animation.playState, time: animation.currentTime })));
   record(`cold-entry-${info.project.name}`, { source: feed.source, before, after, motion });
@@ -141,7 +143,8 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
     requestAnimationFrame(sample);
   });
   release();
-  await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+  await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(feed.pillars.length);
+  await expect(page.locator('#astrid-vision-title')).toHaveText(displayedHeadline(feed.vision.title));
   const frames = await page.locator('#astrid-vision-title').evaluate(node => new Promise<{ height: number; width: number; font: string; transform: string; parentWidth: number }[]>(resolve => {
     const samples: { height: number; width: number; font: string; transform: string; parentWidth: number }[] = [];
     const sample = () => {
@@ -166,12 +169,12 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
   await expect(page.locator('.astrid-vision')).toBeHidden();
   await expect(link).toBeVisible();
   await link.click();
-  await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+  await expect(page.locator('#astrid-vision-title')).toHaveText(displayedHeadline(feed.vision.title));
   await expect(page.getByRole('status', { name: "Loading Astrid's vision" })).toHaveCount(0);
 });
 
 // Use tablet emulation explicitly rather than resizing a 3x phone context.
-test('iPad keeps the hero fitted and lets the journey scroll below it', async ({ browser, baseURL, request }, info) => {
+test('iPad keeps the hero fitted while the chapter controls move in and out of Generate', async ({ browser, baseURL, request }, info) => {
   const response = await request.get(FEED); expect(response.ok()).toBe(true);
   const feed = await response.json() as PublicVisionContent;
   const context = await browser.newContext({ baseURL, viewport: { width: 820, height: 1180 },
@@ -194,21 +197,26 @@ test('iPad keeps the hero fitted and lets the journey scroll below it', async ({
       for (const audience of ['App', 'Agent']) {
         await home.getByRole('button', { name: audience, exact: true }).click();
         await expect(home).toHaveAttribute('data-audience', audience.toLowerCase());
-        await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('clip');
-        await page.locator('#generate').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
-        await expect(home).toHaveAttribute('data-journey', '3');
-        await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
+        // The touch chapters share a single viewport. Verify both real
+        // controls and that neither navigation scrolls the document.
+        await expect(home).toHaveAttribute('data-chapter-deck', '');
+        await expect(page.locator('html')).toHaveCSS('overflow-y', 'clip');
+        await home.getByRole('link', { name: /Next chapter/ }).tap();
+        await expect(home).toHaveAttribute('data-journey', '2');
+        await expect(home.locator('#generate h2')).toBeInViewport();
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        await home.getByRole('link', { name: /Previous chapter/ }).tap();
         await expect(home).toHaveAttribute('data-journey', '1');
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
         const geometry = await home.evaluate(node => ({
           height: innerHeight, y: scrollY, scrollHeight: document.documentElement.scrollHeight,
           hero: node.querySelector('.astrid-landing-grid')!.getBoundingClientRect().toJSON(), home: node.getBoundingClientRect().toJSON(),
-          controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions'].map(selector => {
+          controls: ['.astrid-brand', 'h1', '.astrid-hero-subtitle', '.astrid-hero-actions'].map(selector => {
             const box = node.querySelector(selector)!.getBoundingClientRect();
             return { selector, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
           }),
         }));
-        expect(geometry.scrollHeight).toBeGreaterThan(viewport.height * 4);
+        expect(geometry.scrollHeight).toBeLessThanOrEqual(viewport.height + 1);
         expect(Math.abs(geometry.hero.height - viewport.height)).toBeLessThanOrEqual(1);
         expect(geometry.home.y).toBe(0);
         for (const box of geometry.controls) {
@@ -342,7 +350,7 @@ for (const width of [375, 390, 414]) {
     for (let trip = 0; trip < 2; trip++) {
       await beginHeadlineTrace(page);
       await page.getByRole('link', { name: 'Vision', exact: true }).click();
-      await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+      await expect(page.locator('#astrid-vision-title')).toHaveText(displayedHeadline(feed.vision.title));
       await expect(page.getByRole('status', { name: "Loading Astrid's vision" })).toHaveCount(0);
       await expect.poll(() => page.evaluate(() =>
         (window as unknown as { headlineSamples: { source: string }[] }).headlineSamples.filter(s => s.source === 'frame').length),
@@ -356,8 +364,8 @@ for (const width of [375, 390, 414]) {
       expect.soft(samples.every(sample => sample.wrap === 'wrap'), 'never invoke paragraph balancing for this heading').toBe(true);
       expect.soft(samples.every(sample => Math.abs(sample.width - sample.column) <= 1), 'use the whole mobile reading column').toBe(true);
       expect.soft(new Set(samples.map(sample => JSON.stringify(sample.lines))).size, 'word-to-line assignment is invariant from insertion').toBe(1);
-      expect.soft(samples.every(sample => sample.text === feed.vision.title)).toBe(true);
-      expect.soft(samples.every(sample => sample.lines.join(' ') === feed.vision.title)).toBe(true);
+      expect.soft(samples.every(sample => sample.text === displayedHeadline(feed.vision.title))).toBe(true);
+      expect.soft(samples.every(sample => sample.lines.join(' ') === displayedHeadline(feed.vision.title))).toBe(true);
       if (width === 390) await page.screenshot({ path: `${folder}/ready-headline-${info.project.name}-${trip}.png` });
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
       await expect(page.locator('.astrid-vision')).toBeHidden();
@@ -376,7 +384,7 @@ test('headline remains normal full-column flow on cold entry, reload and viewpor
   for (const viewport of [{ width: 390, height: 844 }, { width: 390, height: 664 },
     { width: 320, height: 664 }, { width: 414, height: 844 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
-    await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+    await expect(page.locator('#astrid-vision-title')).toHaveText(displayedHeadline(feed.vision.title));
     const before = await hero(page);
     const style = await page.locator('#astrid-vision-title').evaluate(node => ({
       wrap: getComputedStyle(node).getPropertyValue('text-wrap'),
@@ -388,7 +396,7 @@ test('headline remains normal full-column flow on cold entry, reload and viewpor
     expect.soft(Math.abs(style.width - style.column)).toBeLessThanOrEqual(1);
     expect.soft(style.overflow).toBe(false);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+    await expect(page.locator('#astrid-vision-title')).toHaveText(displayedHeadline(feed.vision.title));
     const after = await hero(page);
     expect.soft(after).toEqual(before);
     snapshots.push({ viewport, before, after, style });
@@ -699,9 +707,9 @@ test('feedback follow-up arrows use free gutters and fall back on narrow screens
   }
   record(`feedback-arrow-gutters-${info.project.name}`, records);
   await dialog.locator('.astrid-vision-details-next').click();
-  await expect(dialog).toHaveAccessibleName(feed.pillars[1].title);
+  await expect(dialog).toHaveAccessibleName(displayedSubject(feed.pillars[1]).title);
   await dialog.locator('.astrid-vision-details-previous').click();
-  await expect(dialog).toHaveAccessibleName(feed.pillars[0].title);
+  await expect(dialog).toHaveAccessibleName(displayedSubject(feed.pillars[0]).title);
   await expect(dialog.locator('.astrid-vision-details-previous')).toBeDisabled();
   await page.screenshot({ path: `${folder}/feedback-exterior-arrows-${info.project.name}.png` });
   await page.keyboard.press('Escape');
@@ -762,7 +770,7 @@ test('closing native dialog preserves a subsequent explicit focus handoff', asyn
   record(`focus-handoff-${info.project.name}`, result);
   await expect(target).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog')).toHaveAccessibleName(feed.principles[0].title);
+  await expect(page.getByRole('dialog')).toHaveAccessibleName(displayedSubject(feed.principles[0]).title);
 });
 
 
@@ -873,7 +881,12 @@ test.describe('paired scrolled desktop brand', () => {
   test('wordmark accompanies the mink from the condensed Vision header', async ({ page, request }, info) => {
     test.setTimeout(120000);
     const response = await request.get(FEED); expect(response.ok()).toBe(true);
-    const feed = await response.json();
+    const feed = await response.json() as PublicVisionContent;
+    // This case pins the live feed. Its newest published patch can advance
+    // beyond the offline release used by the journey fixture.
+    const release = feed.roadmap?.flatMap(m => m.releases)
+      .filter(r => r.number >= 18 && r.state === 'Released' && r.version).at(-1);
+    const expectedVersion = release?.version ?? '0.1.2';
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1026,7 +1039,7 @@ test.describe('paired scrolled desktop brand', () => {
       expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--astrid-brand-beta-to'))).toBe('');
       expect(await page.evaluate(() => Array.from(document.documentElement.style)
         .filter(property => property.startsWith('--astrid-brand-word-') || property.startsWith('--astrid-brand-mink-')))).toEqual([]);
-      await expect(page.locator('.astrid-beta-tag')).toHaveText('BETA');
+      await expect(page.locator('.astrid-beta-tag')).toHaveText(expectedVersion);
     }
   });
 });

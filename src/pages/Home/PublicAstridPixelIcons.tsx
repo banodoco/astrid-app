@@ -37,3 +37,13 @@ function PixelIcon({ grid }: { grid: PixelGrid }) {
 
 export const PixelCopyIcon = () => <PixelIcon grid={COPY} />;
 export const PixelCheckIcon = () => <PixelIcon grid={CHECK} />;
+
+export function PixelDownIcon() {
+  return (
+    <svg width="21" height="26" viewBox="0 0 21 26" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
+      <rect x="9" width="3" height="3" opacity=".3" />
+      <rect x="9" y="5" width="3" height="3" fill="#ed722b" />
+      <path d="M9 10h3v9h3v-3h3v3h-3v3h-3v3H9v-3H6v-3H3v-3h3v3h3z" />
+    </svg>
+  );
+}

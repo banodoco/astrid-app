@@ -6,6 +6,7 @@ import { acquirePaneControlsHost } from '@/shared/state/paneControlsHost';
 import { UI_Z_LAYERS } from '@/shared/lib/uiLayers';
 import { EDITOR_TOUR_ANCHORS, editorTourSelector } from '../anchors';
 import { EDITOR_TOUR_MEDIA } from '../tourMedia';
+import * as editorDevice from '../runner/useIsDesktopEditor';
 import { TOUR_MOVE_EASE, TOUR_MOVE_MS } from '../runner/useSettledRects';
 import { EditorTourGenerationsPane } from './EditorTourGenerationsPane';
 import { EDITOR_TOUR_GALLERY_LABELS } from './tourGalleryItems';
@@ -200,6 +201,25 @@ describe('EditorTourGenerationsPane', () => {
     const template = real.container.querySelector<HTMLElement>('.grid')!.style.gridTemplateColumns;
     expect(template).toMatch(/^repeat\(\d+, minmax\(0, 1fr\)\)$/);
     expect(template).not.toBe('repeat(4, minmax(0, 1fr))');
+  });
+
+  it('shows the four phone stills in two rows above the card, keeping the anchor fixed when Details opens', () => {
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    const device = vi.spyOn(editorDevice, 'useEditorDeviceClass').mockReturnValue('phone');
+    try {
+      const view = render(<EditorTourGenerationsPane open animate={false} />);
+      const { container } = view;
+      const bottom = anchor(container)!.style.bottom;
+      expect(bottom).toContain('164px');
+      expect(container.querySelector<HTMLElement>('.grid')!.style.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))');
+      expect(pane(container)).toHaveClass('-translate-y-[var(--tour-gallery-space)]');
+      view.rerender(<EditorTourGenerationsPane open offset={65} animate={false} />);
+      expect(anchor(container)!.style.bottom).toBe(bottom);
+      expect(view.getByTestId('editor-tour-generations').style.getPropertyValue('--tour-gallery-space')).toContain('65px');
+    } finally {
+      device.mockRestore();
+    }
   });
 
   it('shows no pager for four items', () => {

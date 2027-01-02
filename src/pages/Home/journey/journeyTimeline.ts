@@ -1,10 +1,13 @@
 import type { AssetRegistry, TimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import { LIGHT_STUDY_METADATA } from '../content/light-study-v1/metadata.ts';
 import { createPublicAstridDataProvider, type PublicAstridExampleBundle } from '../publicAstridExample.tsx';
 import {
-  ARRANGED_SECONDS,
+  SHOT_SECONDS,
+  OPENING_SECONDS,
+  HOLD_SECONDS,
   JOURNEY_DOWNBEATS,
-  MIDDLE_RETIME,
+  ENDING_RETIME,
   MUSIC_SHA256,
   MUSIC_URL,
   SCORE_SECONDS,
@@ -12,11 +15,11 @@ import {
 } from './journeyTiming.ts';
 
 const lakes = {
-  'lake-01': '527b02c17e6b684ffdaf365a0a1753038974c507ea8085b1ba8ac1b8dcb903c7',
-  'lake-02': '08ba10b81fe1c7be3cf0f68244b01e4bc14c53e8b96fa4911c465355be62d425',
-  'lake-03': '27742a8f301fb7cc68f20b7c624bc6f4740a85486da7633a1ad0122f1029fbd1',
-  'lake-04': '072bd4172f0c0d993e6c9e1ac825968f2d399bbcc66e7796d0b4c9dfce80b118',
-  'lake-05': 'e5038c34ba950da131544fa3e71556a9030f1bb372cd1566dd207dfa441fdb17',
+  'lake-01': 'bcf7c28baf1f1b2f6a0e9f075e17c98bcc6bf69dc8e8ad306fe8389725051b1f',
+  'lake-02': 'b7b75ff7a3ed59d80b86e889b88d7d6db4605c0fb64baf51775226dca2d78921',
+  'lake-03': 'a333ed6fda35f2cc0567977e3196cf105b0f7f935c5a50796cde563fd6f5166c',
+  'lake-04': '16798282fb5d9842dd0e0f623b62c26a97c0985c25a9abda7299f8d03baa76b2',
+  'lake-05': 'a358ff9cddaf2695fc035ac97dd0c79f3f4cc65b63a008574b7739db7ca70cd9',
 };
 
 function extendRegistry(base: AssetRegistry): AssetRegistry {
@@ -33,7 +36,7 @@ function extendRegistry(base: AssetRegistry): AssetRegistry {
       file: `/astrid/journey/${id}.mp4`,
       thumbnailUrl: `/astrid/journey/${id}.webp`,
       type: 'video/mp4',
-      duration: 5,
+      duration: SHOT_SECONDS,
       resolution: '360x640',
       fps: 24,
       content_sha256: hash,
@@ -46,10 +49,51 @@ function extendRegistry(base: AssetRegistry): AssetRegistry {
 export function journeySnapshot(base: TimelineConfig, section: number, step: number): TimelineConfig {
   const config = structuredClone(base);
   if (section === 1) return config;
-  const edit = section >= 4 ? step : 0;
+  // Light study stays on V1 as the opening shots give way to the lake footage.
+  const edit = section === EXTEND || section === 5 ? 6 : section === EDIT ? step : 0;
   const { volume, fade } = mixAt(edit);
-  const tracks = (config.tracks ??= []);
-  tracks.push({ id: 'A1', kind: 'audio', label: 'Music' });
+  config.output = { ...config.output, file: 'lake-at-dawn.mp4', resolution: '1080x1920' };
+  config.tracks = [
+    { id: 'V1', kind: 'visual', label: base.tracks?.find((track) => track.id === 'V1')?.label ?? LIGHT_STUDY_METADATA.timelineName },
+    { id: 'A1', kind: 'audio', label: 'Music' },
+  ];
+  config.clips = Object.keys(lakes).map((id, i) => ({
+    id,
+    asset: id,
+    track: 'V1',
+    label: id,
+    at: i * SHOT_SECONDS,
+    from: 0,
+    to: SHOT_SECONDS,
+    volume: 0,
+  }));
+  const [first, second, third, fourth, last] = config.clips;
+  if (edit >= 1) first.to = OPENING_SECONDS;
+  if (edit >= 2) {
+    for (const clip of [second, third, fourth, last]) clip.at -= SHOT_SECONDS - OPENING_SECONDS;
+  }
+  if (edit >= 3) {
+    // Keep the visitor's cut. Astrid places the next three cuts on
+    // real peaks in the music, preserving each clip's original in point.
+    const [a, b, c] = JOURNEY_DOWNBEATS;
+    second.to = a - second.at;
+    third.at = a;
+    third.to = b - a;
+    fourth.at = b;
+    fourth.to = c - b;
+    last.at = c;
+  }
+  if (edit >= 5) {
+    // Keep enough of the incoming shot for the dissolve before its
+    // in point. Revealing half a second at half speed adds one second.
+    const { sourceSeconds, speed } = ENDING_RETIME;
+    fourth.speed = last.speed = speed;
+    fourth.to = sourceSeconds;
+    last.at = fourth.at + sourceSeconds / speed;
+    const end = SCORE_SECONDS - (edit === 6 ? 0 : HOLD_SECONDS);
+    last.from = SHOT_SECONDS - (end - last.at) * speed;
+    last.transition = { type: 'crossfade', duration: fade };
+  }
   config.clips.push({
     id: 'music',
     asset: 'music',
@@ -60,48 +104,15 @@ export function journeySnapshot(base: TimelineConfig, section: number, step: num
     from: 0,
     to: SCORE_SECONDS,
   });
-  if (section === 2) return config;
-
-  tracks.push({ id: 'V2', kind: 'visual', label: 'Lake at dawn', role: 'source', volume: 0 });
-  const landed = section === 3 ? Math.max(0, step - 2) : 5;
-  Object.keys(lakes)
-    .slice(0, landed)
-    .forEach((id, i) => {
-      config.clips.push({ id, asset: id, track: 'V2', label: id, at: i * 5, from: 0, to: 5, volume: 0 });
-    });
-
-  const [first, middle, last] = config.clips;
-  const trimmedOpening = ARRANGED_SECONDS - 12 - 8;
-  if (edit >= 1) first.to = trimmedOpening;
-  if (edit >= 2) {
-    middle.at = trimmedOpening;
-    last.at = middle.at + 12;
-  }
-  if (edit >= 3) {
-    const [opening, cut, end] = JOURNEY_DOWNBEATS;
-    first.to = opening;
-    middle.at = opening;
-    middle.to = cut - opening;
-    last.at = cut;
-    last.to = end - cut;
-  }
-  if (edit >= 5) {
-    // Nine source seconds stretch to fifteen. The incoming fade supplies its own pre-roll.
-    middle.speed = MIDDLE_RETIME.speed;
-    middle.to = MIDDLE_RETIME.sourceSeconds;
-    last.at = middle.at + middle.to / middle.speed;
-    last.from = edit >= 6 ? 2 : 3;
-    last.transition = { type: 'crossfade', duration: fade };
-  }
   return config;
 }
 
 function snapshotKey(section: number, step: number) {
   if (section === 1) return 'home';
-  if (section === 2) return 'music';
-  // The wide, portrait and animation previews share an empty source track.
-  if (section === 3) return 'sources-' + Math.max(0, step - 2);
-  if (step === 0) return 'sources-5';
+  // The empty landing guides in Generate and the first Edit frame use
+  // one layout. Changing their appearance never remounts the real cells.
+  if (section === GENERATE) return 'edit-0';
+  if (section === EXTEND || section === 5) return 'edit-6';
   return 'edit-' + step;
 }
 

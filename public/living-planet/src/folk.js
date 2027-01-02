@@ -7,6 +7,7 @@ import {waterGarden} from './watering.js'
 import {anglerRig} from './fishing.js'
 import {apron,workArm} from './market.js'
 import {guideArm,neckerchief,pitch} from './observatory.js'
+import {studio} from './listening.js'
 import {artistLook} from './starwork.js'
 import {artistTail,artistLimb,headphones} from './studio.js'
 import {walkRoad,travelPack,trailMap} from './hike.js'
@@ -234,7 +235,7 @@ for(let j of [-1,1]){
   const period=4.32+.78*cos(phase)
   const cycle=(t+phase*.721)%period
   const shut=step(0,.058,cycle)*step(.164,.087,cycle)
-  const blink=Math.max(shut,old?stillness(t):0)
+  const blink=Math.max(shut,old?stillness(t):0,art?step(-.19,-.45,studio.pulse):0)
   eyes.scale.y=1-.928*blink
   eyes.position.z=eye.z-.004*blink
  })

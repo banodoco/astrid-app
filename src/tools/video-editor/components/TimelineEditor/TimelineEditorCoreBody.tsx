@@ -222,6 +222,10 @@ export function resolveHostWaveformAudioSrc(
 export interface TimelineEditorCoreProps {
   /** Optional host presentation override; app timelines keep the 36px default. */
   rowHeight?: number;
+  /** Read-only presentations can reserve less space for an empty track. */
+  readOnlyTrackHeights?: Readonly<Record<string, number>>;
+  /** Embedded previews can leave wheel and pinch gestures entirely to the browser. */
+  gestureZoom?: boolean;
   onOpenSequenceCreator?: () => void;
   onOpenExtensionManager?: () => void;
   onOpenElementCreationPrompt?: (prompt: string) => void;
@@ -299,6 +303,8 @@ function TimelineEditorCoreComponent({
   durationLimitSeconds,
   hardDurationSeconds,
   rowHeight = ROW_HEIGHT,
+  readOnlyTrackHeights,
+  gestureZoom = true,
 }: TimelineEditorCoreBodyProps) {
   useRenderDiagnostic('TimelineEditorCore');
   const readOnly = useOptionalVideoEditorRuntime()?.timelineEditability?.checkTimeline?.().allowed === false;
@@ -925,6 +931,7 @@ function TimelineEditorCoreComponent({
           scaleSplitCount={5}
           startLeft={getTimelineLabelWidth(deviceClass)}
           rowHeight={rowHeight}
+          readOnlyTrackHeights={readOnlyTrackHeights}
           minScaleCount={timelineExtent.scaleCount}
           maxScaleCount={timelineExtent.scaleCount}
           selectedTrackId={selectedTrackId}
@@ -966,7 +973,7 @@ function TimelineEditorCoreComponent({
           onAddTrack={readOnly ? undefined : handleAddTrack}
           onAddEffectLayerAt={readOnly ? undefined : handleAddEffectLayerAt}
           onOpenElementCreationPrompt={readOnly ? undefined : onOpenElementCreationPrompt}
-          onScaleWidthChange={setScaleWidth}
+          onScaleWidthChange={gestureZoom ? setScaleWidth : undefined}
           unusedTrackCount={unusedTrackCount}
           onClearUnusedTracks={readOnly ? undefined : handleClearUnusedTracks}
           newTrackDropLabel={newTrackDropLabel}

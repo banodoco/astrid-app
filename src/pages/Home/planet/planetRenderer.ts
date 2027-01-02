@@ -2,8 +2,8 @@
 // On a software WebGL renderer that single frame starves the thread for tens of
 // seconds (SwiftShader at 1440×900: three animation frames, then no timer for the
 // next 30 s; held before its first frame, one 5 s stall). Such machines are served
-// the graded poster canvases instead — the same picture the embed freezes on under
-// reduced motion (see PublicAstridPlanet). Hardware GPUs keep the live engine.
+// the compact scene on demand. No idle frames or full simulation are needed to
+// preserve the local camera and let the visitor turn the planet.
 const softwareRendererMarkers = [
   'swiftshader',
   'llvmpipe',

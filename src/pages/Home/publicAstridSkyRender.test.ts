@@ -240,6 +240,16 @@ describe('public Astrid sky', () => {
       return x >= x0 && x < x1 && y >= y0 && y < y1;
     };
 
+    it('keeps the closing moon identical when the headline mask arrives', () => {
+      const moon = {
+        columns, rows, state: skyState(1, OCTOBER), phase: 0.5, intensity: 0.5, layer: 'sky', path: 'arc', moonScale: 0.6,
+      } as const;
+      const plain = renderPublicAstridSky(moon);
+      const quiet = quietBlock(0, 0, columns, rows);
+      expect(renderPublicAstridSky({ ...moon, quiet }).some((v, i) => v !== plain[i])).toBe(true);
+      expect(renderPublicAstridSky({ ...moon, quiet, preserveMoonDetail: true }).every((v, i) => v === plain[i])).toBe(true);
+    });
+
     it('fades the moon\'s craters and seas evenly across their shapes, and never changes the moon itself', () => {
       const frame = (quiet?: Uint8Array) => renderPublicAstridSky({
         columns, rows, state: skyState(1, OCTOBER), phase: 0.5, intensity: 0.5, layer: 'sky', path: 'arc', moonScale: 0.6, quiet,

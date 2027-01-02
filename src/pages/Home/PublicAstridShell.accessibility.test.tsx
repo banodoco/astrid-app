@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { StrictMode, useEffect, useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
@@ -11,6 +11,7 @@ let prefersReducedMotion = false;
 
 vi.mock('./PublicAstridMountedEditor.tsx', async () => {
   const React = await import('react');
+  const { ConversationContents } = await import('./journey/ConversationWindow');
   return {
     PublicAstridMountedEditor: ({
       onConversationReady,
@@ -19,6 +20,7 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
     }: {
       onConversationReady: (attempt: number) => void;
       onOpenVerifiedResult: () => void;
+      attempt: number;
       example: unknown;
     }) => {
       const [playing, setPlaying] = React.useState(false);
@@ -27,9 +29,16 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       return (
         <>
           <div data-astrid-preview-frame-ready="true" />
-          <div className="astrid-timeline-surface" />
+          <div className="astrid-timeline-surface"><div className="timeline-scroll" /></div>
           <div data-astrid-inspector-ready="true" />
-          <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
+          <aside className="astrid-chat-surface">
+            <ConversationContents home>{null}</ConversationContents>
+          </aside>
+          <div className="astrid-preview-transport-outlet">
+            <div className="astrid-preview-transport">
+              <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
+            </div>
+          </div>
           {exposeTestHandoff && (
             <button type="button" onClick={() => {
               userSelectTimelineClip('light-study-02', { additive: false });
@@ -156,6 +165,26 @@ describe('PublicAstridShell route announcements', () => {
     announcements.disconnect();
   });
 
+  it('keeps one sentence, the shared words and a focused switch in both modes', () => {
+    const { container } = render(<PublicAstridShell />);
+    const copy = container.querySelector<HTMLElement>('.astrid-hero-subtitle')!;
+    const shared = within(copy).getByText('for open models,');
+    const phrase = within(copy).getByRole('button', { name: 'Switch to Agent' });
+    expect(copy).toHaveTextContent(/^An extensible video editor for open models, powered by a creative agent\.$/);
+    expect(phrase.querySelector('em')).toHaveTextContent('creative agent');
+    phrase.focus();
+    fireEvent.click(phrase);
+    expect(copy).toHaveTextContent(/^An extensible creative agent for open models, embedded in a video editor\.$/);
+    expect(phrase).toHaveAccessibleName('Switch to App');
+    expect(phrase.querySelector('em')).toHaveTextContent('video editor');
+    expect(phrase).toHaveFocus();
+    expect(within(copy).getByText('for open models,')).toBe(shared);
+    fireEvent.click(phrase);
+    expect(phrase).toHaveFocus();
+    expect(phrase).toHaveAccessibleName('Switch to Agent');
+    expect(within(copy).getByText('for open models,')).toBe(shared);
+  });
+
   it('announces each audience change only after its route motion settles', async () => {
     render(<PublicAstridShell />);
     expect(readRouteStatus()).toBe('App.');
@@ -180,26 +209,17 @@ describe('PublicAstridShell route announcements', () => {
     announcements.disconnect();
   });
 
-  it('links each named open-source integration without switching away from Agent', async () => {
+  it('names the open-source tools with a single chapter destination', async () => {
     vi.useRealTimers();
     render(<PublicAstridShell />);
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    for (const [name, repository] of [
-      ['ComfyUI', 'Comfy-Org/ComfyUI'],
-      ['Wan2GP', 'deepbeepmeep/Wan2GP'],
-      ['HyperFrames', 'heygen-com/hyperframes'],
-      ['AI Toolkit', 'ostris/ai-toolkit'],
-    ]) {
-      const link = await screen.findByRole('link', { name: `${name} on GitHub` }, { timeout: 4_500 });
-      expect(link).toHaveAttribute('href', `https://github.com/${repository}`);
-      expect(link).toHaveAttribute('target', '_blank');
-      link.focus();
-      expect(link).toHaveFocus();
-      fireEvent.click(link);
-      expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'agent');
-    }
-    expect(screen.getByText('For example:')).toBeInTheDocument();
-    expect(screen.getByText('It works with popular tools, but you can also integrate anything you’d like.')).toBeInTheDocument();
+    const tools = await screen.findByRole('list', { name: 'Open-source integrations' }, { timeout: 4_500 });
+    expect(within(tools).getAllByRole('img').map(item => item.getAttribute('alt'))).toEqual([
+      'ComfyUI', 'Wan2GP', 'HyperFrames', 'AI Toolkit',
+    ]);
+    const card = within(tools.closest('article')!);
+    expect(card.getByRole('link')).toHaveAccessibleName('Open-source tools, go to Unlock Open Models');
+    expect(card.getByRole('link')).toHaveAttribute('href', '#generate');
   });
 
   it('cancels a stale announcement when a switch is reversed mid-motion', async () => {
@@ -289,6 +309,27 @@ describe('PublicAstridShell route announcements', () => {
     await flushAnnouncementObserver();
     expect(announcements.messages).toEqual([]);
     announcements.disconnect();
+  });
+
+  it('keeps the launcher opening Agent after stepping back from Generate', async () => {
+    vi.useRealTimers();
+    configureMotionPreference(true);
+    const { container } = render(<PublicAstridShell />);
+    const page = screen.getByRole('main');
+    const thread = container.querySelector('.j-thread');
+    const launcher = await screen.findByRole('button', { name: 'Open Agent' }, { timeout: 4_500 });
+    expect(page).toHaveAttribute('data-chapter-deck');
+    fireEvent.click(page.querySelector('.j-page-links a:last-of-type')!);
+    expect(page).toHaveAttribute('data-journey', '2');
+    fireEvent.click(page.querySelector('.j-page-links a:first-of-type')!);
+    expect(page).toHaveAttribute('data-journey', '1');
+    expect(launcher).toHaveAccessibleName('Open Agent');
+    fireEvent.click(launcher);
+    expect(page).toHaveAttribute('data-audience', 'agent');
+    expect(container.querySelector('.astrid-chat-surface .j-thread')).toBe(thread);
+    expect(thread).not.toHaveAttribute('inert');
+    expect(screen.queryByRole('button', { name: 'All messages' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Minimize conversation' })).toBeEnabled();
   });
 
   it('switches Agent to App when the receded editor behind the conversation is clicked', async () => {

@@ -141,6 +141,7 @@ export interface TimelineCanvasProps {
   scaleSplitCount: number;
   startLeft: number;
   rowHeight: number;
+  readOnlyTrackHeights?: Readonly<Record<string, number>>;
   minScaleCount: number;
   maxScaleCount: number;
   selectedTrackId: string | null;
@@ -351,6 +352,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   onRemoveTrack,
   onTrackDragEnd,
   readOnly = false,
+  readOnlyTrackHeights,
   showReadOnlyTrackName = false,
   trackSensors,
   onCursorDrag,
@@ -646,7 +648,6 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     retimeMode: activeRetime,
     onSourceLimitExceeded: retimeEnabled ? setRetimeOffer : undefined,
   });
-  const actionHeight = Math.max(12, rowHeight - ACTION_VERTICAL_MARGIN * 2);
   // Only the same visible lanes that DataLaneList mounts may affect viewport
   // geometry. Their temporal extent expands scrollable canvas space without
   // changing the project's authoritative duration or export range.
@@ -658,7 +659,8 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     tracks, lanes: laneDataForDisplay?.dataLanes,
     placement: mountedEditorData?.data?.resolvedConfig?.app?.timelineDataLanePlacement,
     mediaRowHeight: rowHeight,
-  }), [tracks, laneDataForDisplay?.dataLanes, mountedEditorData?.data?.resolvedConfig?.app?.timelineDataLanePlacement, rowHeight]);
+    trackHeights: readOnly ? readOnlyTrackHeights : undefined,
+  }), [tracks, laneDataForDisplay?.dataLanes, mountedEditorData?.data?.resolvedConfig?.app?.timelineDataLanePlacement, rowHeight, readOnly, readOnlyTrackHeights]);
   useLayoutEffect(() => {
     const node = scrollContainerRef.current;
     if (!node) return;
@@ -909,11 +911,11 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         left: timeToPixel(start),
         top: (rowLayout.trackRects.get(group.rowId)?.top ?? 0) + ACTION_VERTICAL_MARGIN,
         width: Math.max((end - start) * pixelsPerSecond, 1),
-        height: actionHeight,
+        height: Math.max(12, (rowLayout.trackRects.get(group.rowId)?.height ?? rowHeight) - ACTION_VERTICAL_MARGIN * 2),
         ...(group.canonicalIdentity ? { canonicalIdentity: group.canonicalIdentity } : {}),
       }];
     });
-  }, [actionHeight, activeTaskClipIds, finalVideoMap, pixelsPerSecond, resizePreviewSnapshot, rowLayout, rowHeight, rows, tracks, shotGroups, staleShotGroupIds, timeToPixel]);
+  }, [activeTaskClipIds, finalVideoMap, pixelsPerSecond, resizePreviewSnapshot, rowLayout, rowHeight, rows, tracks, shotGroups, staleShotGroupIds, timeToPixel]);
   const [hoveredShotGroupKey, setHoveredShotGroupKey] = useState<string | null>(null);
   const updateHoveredShotGroup = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch') return;

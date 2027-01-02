@@ -1,5 +1,6 @@
-import type { Chapter } from './JourneyContext';
-import { conversations, exchangeAt } from './journeyScript';
+import { editResultDelay, pocketResultAt, stillsReady, stillTiming } from './journeyMotion';
+import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
+import { conversations, exchangeAt, layers } from './journeyScript';
 
 export type Message = {
   chapter: number;
@@ -30,30 +31,46 @@ export function delivery(
       },
       delay: null,
     };
-  if (chapter === 4 && index === 0 && step < 2)
+  if (chapter === EDIT && index === 0 && step < 2)
     return { message: { ...message, pending: 'Closing the gap' }, delay: null };
-  if (chapter === 3 && step >= 2 && step < 7)
-    return { message: { ...message, pending: 'Animating the five shots' }, delay: null };
-  if (!live) return { message, delay: 0 };
-  if (chapter === 2) {
-    const pending = ['Building the view', 'Finding downbeats', 'Installing LTX-Video'][index];
-    return { message: { ...message, pending }, delay: [2520, 2760, 2810][index] };
-  }
-  if (chapter === 3 && step < 2)
+  if (chapter === GENERATE && step >= 2 && step < 7)
     return {
-      message: { ...message, pending: step ? 'Reframing' : 'Making five stills' },
-      delay: step ? 1550 : 2700,
+      message: { ...message, pending: 'Animating the five shots' },
+      delay: null,
     };
-  if (chapter === 4) {
-    if (step === 3) return { message: { ...message, pending: 'Lining up the cuts' }, delay: 2000 };
-    if (step === 5) return { message: { ...message, pending: 'Editing' }, delay: 820 };
+  if (!live) return { message, delay: 0 };
+  if (chapter === EXTEND) {
+    const { pending } = layers[index];
+    return {
+      message: { ...message, pending },
+      delay: pocketResultAt[index],
+    };
+  }
+  if (chapter === GENERATE && step < 2)
+    return {
+      message: {
+        ...message,
+        pending: step ? 'Reframing' : 'Making five stills',
+      },
+      delay: step ? stillTiming.crop : stillsReady,
+    };
+  if (chapter === EDIT) {
+    // The user finishes the trim before Astrid slides the four later
+    // shots together. A pause must hold the acknowledgement as well.
+    if (step === 2) return { message: { ...message, pending: 'Closing the gap' }, delay: editResultDelay(step) };
+    if (step === 3)
+      return {
+        message: { ...message, pending: 'Lining up the cuts' },
+        delay: editResultDelay(step),
+      };
+    if (step === 5) return { message: { ...message, pending: 'Editing' }, delay: editResultDelay(step) };
   }
   return { message, delay: 0 };
 }
 
 // One turn per request. Astrid’s first acknowledgement is already part
 // of the conversation. A quick scroll can leave it without a result.
-// On returning, update the same row without reordering or recounting it.
+// Delivery updates the existing row. Only a new foreground cue may move it.
 // An editor loading or failing is only a placeholder, never a reply.
 export function addMessage(thread: Message[], next: Message): Message[] {
   const last = thread.at(-1);

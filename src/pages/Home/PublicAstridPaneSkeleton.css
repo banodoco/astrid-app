@@ -1,0 +1,112 @@
+/* Each mask travels with its own pane, including the three background
+   panes behind Agent. The compact phone has its own rail and chips. */
+.astrid-pane-skeleton { display: none; }
+@media (width > 640px) {
+  .astrid-public-site[data-journey='1'] .astrid-editor-stage {
+    --ghost-paper: color-mix(in srgb, var(--astrid-panel) 84%, var(--astrid-line));
+    --ghost-line: color-mix(in srgb, var(--astrid-ink) 12%, var(--ghost-paper));
+    --ghost-fill: color-mix(in srgb, var(--ghost-line) 58%, var(--ghost-paper));
+
+    .astrid-pane-skeleton {
+      display: grid;
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      overflow: hidden;
+      pointer-events: none;
+      background: var(--ghost-paper);
+      visibility: hidden;
+      opacity: 0;
+      transition: none;
+    }
+    .astrid-editor-loading img { display: none; }
+    &:not([data-revealed='true'], [data-editor-load-state='failed'], [data-editor-load-state='loading']) {
+      .astrid-editor-tilt { opacity: 1; pointer-events: none; }
+      .astrid-surface { pointer-events: none; }
+      .astrid-surface > :not(.astrid-pane-skeleton, [data-astrid-mink-circle]),
+      .astrid-preview-transport-outlet { visibility: hidden; }
+      .astrid-player-surface > [data-astrid-mink-circle] {
+        inset: 50% auto auto 50%;
+        translate: -50% -50%;
+      }
+      .astrid-pane-skeleton { visibility: inherit; opacity: 1; }
+    }
+    /* A switch to Agent can beat its separately loaded conversation. */
+    &[data-audience='agent'] .astrid-chat-surface:has(.astrid-conversation-loading) .astrid-pane-skeleton {
+      visibility: visible;
+      opacity: 1;
+      transition: none;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      &[data-revealed='true'] .astrid-surface > .astrid-pane-skeleton {
+        transition: opacity 180ms ease-out, visibility 0s 180ms;
+      }
+    }
+  }
+
+  .astrid-pane-skeleton i {
+    display: block;
+    border-radius: 5px;
+    background: var(--ghost-line);
+  }
+  .astrid-player-surface .astrid-pane-skeleton {
+    padding: 8px;
+    i:first-child { background: var(--ghost-fill); }
+    i:not(:first-child) { display: none; }
+    &::before, &::after {
+      content: '';
+      position: absolute;
+      bottom: 7%;
+      width: min(8%, 38px);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: var(--ghost-line);
+      left: 50%;
+    }
+    &::before { translate: -130% 0; scale: .8; }
+  }
+
+  .astrid-inspector-surface .astrid-pane-skeleton {
+    grid-template-rows: 9% 23% 7% 7%;
+    gap: 12%;
+    padding: 8%;
+    i:first-child { width: 52%; }
+    i:nth-child(2) { background: var(--ghost-fill); }
+    i:nth-child(3) { width: 80%; }
+    i:last-child { width: 63%; }
+  }
+
+  .astrid-timeline-surface .astrid-pane-skeleton {
+    grid-template-columns: 16% 28% 42% 1fr;
+    grid-template-rows: 18% 30% 1fr;
+    gap: 4px;
+    &::before {
+      content: '';
+      grid-column: 2 / -1;
+      border-bottom: 1px solid var(--ghost-line);
+      background: repeating-linear-gradient(to right, var(--ghost-line) 0 1px, transparent 1px 5%) left bottom / 100% 6px no-repeat;
+    }
+    i:first-child { grid-column: 1; align-self: center; justify-self: center; width: 57%; height: 7px; }
+    i:nth-child(n+3) { background: var(--ghost-fill); }
+  }
+  [data-audience='app'] .astrid-timeline-surface .astrid-pane-skeleton::after {
+    content: '';
+    position: absolute;
+    bottom: 5%;
+    right: 1%;
+    aspect-ratio: 1;
+    height: min(33%, 48px);
+    border-radius: 50%;
+    background: var(--ghost-fill);
+  }
+
+  .astrid-chat-surface .astrid-pane-skeleton {
+    padding: 6%;
+    grid-template-rows: 7% 18% 23% 1fr 15%;
+    gap: 7%;
+    i:first-child { align-self: center; width: 26%; height: 9px; }
+    i:nth-child(2) { justify-self: end; width: 66%; border-radius: 12px 12px 3px 12px; }
+    i:nth-child(3) { width: 75%; background: var(--ghost-fill); border-radius: 12px 12px 12px 3px; }
+    i:last-child { grid-row: 5; border-radius: 1.5rem; }
+  }
+}

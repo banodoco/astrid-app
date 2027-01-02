@@ -11,6 +11,14 @@ describe('mixed timeline row layout', () => {
     expect(ids()).toEqual(['track-v', 'track-a', 'data-lane-astrid.transcript']);
     expect(buildTimelineRowLayout({ tracks, lanes: [], mediaRowHeight: 48 }).totalHeight).toBe(96);
   });
+  it('fits a compact picture lane without moving the audio header away from its row', () => {
+    const layout = buildTimelineRowLayout({
+      tracks, mediaRowHeight: 108, trackHeights: { v: 40, a: -1 }, lanes: [lane()], placement: placement('a'),
+    });
+    expect(layout.rows.map(row => [row.top, row.height])).toEqual([[0, 40], [40, 24], [64, 108]]);
+    expect(layout.trackRects.get('a')).toMatchObject({ top: 64, height: 108 });
+    expect(layout.totalHeight).toBe(172);
+  });
   it('materializes above, between, below at actual shallow/overlap heights', () => {
     expect(ids(placement('v'))[0]).toBe('data-lane-astrid.transcript');
     const layout = buildTimelineRowLayout({ tracks, lanes: [lane(undefined, 72)], placement: placement('a'), mediaRowHeight: 48 });

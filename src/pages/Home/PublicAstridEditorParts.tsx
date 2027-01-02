@@ -7,6 +7,7 @@ import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackConte
 import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
+import { useHeroFrame } from './useHeroFrame.ts';
 
 function usePublicAstridTimelineObservations() {
   const {silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes} = usePublicAstridExample();
@@ -60,7 +61,8 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
  * Mount these siblings under one PublicAstridEditorProvider. The heavy parts are memoised: they read their
  * data from context, so switching App/Agent (which re-renders the mounted editor) doesn't re-render them.
  */
-export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet, previewRef, playerContainerRef}: {
+export const PublicAstridPreview = memo(function PublicAstridPreview({atHero = true, transportOutlet, previewRef, playerContainerRef}: {
+  atHero?: boolean;
   transportOutlet: HTMLElement | null;
   // The standalone public surface owns its player handles; the mount point creates them
   // once and shares them with the playback coordinator.
@@ -84,6 +86,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
     if (resolvedConfig && !hasSeparateSoundtrack) hero.current = resolvedConfig;
   }, [resolvedConfig, hasSeparateSoundtrack]);
   const playback = hasSeparateSoundtrack ? hero.current : resolvedConfig;
+  useHeroFrame(playerContainerRef, atHero, !!playback);
   if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   // A silent film should play even on a device with no audio output. Only
   // opt in when every clip still matches the example's verified files.
@@ -96,6 +99,10 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
       ref={previewRef}
       config={playback}
       silentPreview={silentPreview}
+      firstFrameCover="host"
+      // This embedded monitor is sized by the shell, including below the
+      // standalone editor's 220px minimum in the Agent background.
+      minHeightPx={0}
       initialTime={currentTime}
       currentTime={currentTime}
       onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
@@ -108,17 +115,25 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   );
 });
 
-export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight}: {
+export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight, trackHeights}: {
   active: boolean;
   onReady: () => void;
   rowHeight: number;
+  trackHeights?: Readonly<Record<string, number>>;
 }) {
   const hostObservations = usePublicAstridTimelineObservations();
   useEffect(() => {
     if (active) onReady();
   }, [active, onReady]);
   // Use real, taller rows for the close-up so the labels retain their proportions.
-  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} />;
+  return (
+    <TimelineEditorCoreBody
+      hostObservations={hostObservations}
+      rowHeight={rowHeight}
+      readOnlyTrackHeights={trackHeights}
+      gestureZoom={false}
+    />
+  );
 });
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */
@@ -130,7 +145,9 @@ export function PublicAstridInitialSelection() {
   const selectClip = useTimelineOpsSelector(ops => ops.selectClip);
   useEffect(() => {
     const firstClip = resolvedConfig?.clips[0];
-    if (!firstClip || selectedClipId) return;
+    // The journey replaces the opening shots with lake footage on the same track.
+    // A clip ID left over from the previous movie leaves the inspector empty.
+    if (!firstClip || resolvedConfig?.clips.some(clip => clip.id === selectedClipId)) return;
     const frame = window.requestAnimationFrame(() => selectClip(firstClip.id));
     return () => window.cancelAnimationFrame(frame);
   }, [resolvedConfig, selectedClipId, selectClip]);

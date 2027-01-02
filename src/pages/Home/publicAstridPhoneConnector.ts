@@ -2,6 +2,15 @@
 // Retract along the curve already on screen, follow the bottom of the
 // moving label, then draw the new curve as the conversation lands.
 export const PHONE_FOLD_MS = 540;
+export const PHONE_FOLD_ID = 'astrid-phone-fold';
+export const PHONE_LAUNCHER_SIZE = 42;
+
+// The App button overhangs the lower-right corner of the miniature.
+// Both ways out of Agent meet the button at this exact screen position.
+export function phoneLauncher(edge: Pick<DOMRect, 'right' | 'bottom'>, frame: Pick<DOMRect, 'right'>, size = PHONE_LAUNCHER_SIZE) {
+  // Keep the icon inside the frame and clear of the centered lower card.
+  return { x: Math.min(edge.right + size * .3, frame.right - size / 2), y: edge.bottom - size * .06 };
+}
 
 export function isLowerPhoneLabel(id?: string) {
   return id === 'tools' || id === 'models';
